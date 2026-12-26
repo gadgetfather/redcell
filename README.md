@@ -20,7 +20,7 @@ Unpack it and move Redcell to Applications. It is signed and checked by Apple, a
 - **Row and column inserts and deletes**, with every formula following along.
 - **An app window** with charts, pivot tables, filters, highlights, input rules, comments, links and printing, and with copies of unsaved work in case of a crash.
 - **Files**: opens and saves Excel `.xlsx`, CSV, JSON and its own [plain-text format](docs/format.md), opens Apple Numbers, older Excel `.xls` and LibreOffice `.ods`, and writes PDF and Markdown. It tells you what a format can't hold.
-- **Fast**: opens 100,000 rows in half a second. On the same Mac, Apple Numbers takes one second for its own file and nine for an Excel file, which it converts first. [How we measured](docs/benchmarks.md).
+- **Fast**: opens 100,000 rows in about half a second. On the same Mac, Apple Numbers takes 1.4 seconds for its own file and over nine for an Excel file, which it converts first. [How we measured](docs/benchmarks.md).
 - **Made for agents too**: a [command line tool and MCP server](docs/agents.md) that read and edit spreadsheets as JSON. They come inside the app.
 
 ## Build it

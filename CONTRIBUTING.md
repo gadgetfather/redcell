@@ -18,7 +18,7 @@ blood check && blood lint
 
 - Keep each one about a single change, and say why it is needed.
 - Add a test that fails without your change.
-- If you change recalculation, storage or references, run `blood run --release bench.main` before and after, and include both results.
+- If you change recalculation, storage or references, run `sh bench/guard.sh` on Linux, or `blood run --release bench.main` before and after, and include the results. Every change is compared with the last release on GitHub, and one that takes over 10% more work fails. If that is worth it, say why in `bench/allowed.txt`.
 - Add a line to [CHANGELOG.md](CHANGELOG.md) if someone using Redcell would notice.
 
 ## Add a function

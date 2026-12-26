@@ -333,7 +333,7 @@ pub fn parse_input_as(input: str, way: DateWay) -> Typed {
         let inner = parse_input_as(s[1..s.len() - 1].clone(), way)
         if inner.content is .Num(x) && x >= 0.0 && inner.code.is_empty() { inner.content = .Num(0.0 - x); return inner }
     }
-    if parse_mixed(s) is .Some((x, code)) { return Typed { content: .Num(x), format: .Some(.Code), code } }
+    if (is_digit(first) || first == '-') && parse_mixed(s) is .Some((x, code)) { return Typed { content: .Num(x), format: .Some(.Code), code } }
     if parse_moment(s, way) is .Some((x, format, code)) { return Typed { content: .Num(x), format: .Some(format), code } }
     let up = if s.len() == 4 || s.len() == 5 { std.text.ascii_upper_str(s) } else { "" }
     if up == "TRUE" || up == "FALSE" { return Typed { content: .Bool(up == "TRUE") } }
@@ -382,6 +382,18 @@ pub fn push_general(mut s: str, x: f64) {
 /// Appends a number with up to 15 digits: written out if that takes at most `most` characters, and else as `1.5E+20`.
 pub fn push_exact(mut s: str, x: f64, most: u64) {
     if x == x.trunc() && x.abs() < 1e15 { s.push_i64(x.to_i64()); return }
+    // Most numbers have a few decimals, and don't need the long way.
+    let scaled = (x.abs() * 10000.0).round()
+    if scaled < 1e13 && scaled >= 1.0 && scaled / 10000.0 == x.abs() {
+        let n = scaled.to_u64()
+        if x < 0.0 { s.push_byte('-') }
+        s.push_u64(n / 10000)
+        s.push_byte('.')
+        let rest = n % 10000
+        let unit: u64 = 1000
+        while rest > 0 { s.push_byte((48 + rest / unit).to_u8() & 127); rest %= unit; unit /= 10 }
+        return
+    }
     let sci = std.text.fmt_f64_sci(x.abs(), 14)
     let cut = sci.find("e") ?? sci.len()
     let power = if cut < sci.len() { std.num.parse_i64(sci[cut + 1..].clone().replace("+", "")) ?? 0 } else { 0 }
@@ -413,7 +425,7 @@ pub fn push_exact(mut s: str, x: f64, most: u64) {
 
 /// A positive number with a fixed count of decimals. It rounds what people see, as Excel does: 1.005, which is a hair less inside, is 1.01.
 fn fixed_digits(x: f64, decimals: u64) -> str {
-    let near = x.abs() < 1e14 && decimals < 15 && x.abs() * std.f64.pow(10.0, decimals.to_f64()) < 1e14
+    let near = decimals < 10 && x.abs() < 1e4 || x.abs() < 1e14 && decimals < 15 && x.abs() * std.f64.pow(10.0, decimals.to_f64()) < 1e14
     std.text.fmt_f64_fixed(if near { x * 1.0000000000000004 } else { x }, decimals)
 }
 

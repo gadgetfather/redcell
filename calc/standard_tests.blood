@@ -33,3 +33,12 @@ test "numbers in brackets, mixed fractions, and dates in texts the way this pers
     d.set_way(DateWay { first: 'd' })
     assert d.book.value(Pos.new(1, 0)) == .Num(45323.0)
 }
+
+test "short decimals print like long ones" {
+    let cases: [(f64, str); 9] = [(0.5, "0.5"), (-12.25, "-12.25"), (0.0001, "0.0001"), (0.00012, "0.00012"), (3.1005, "3.1005"), (99999999.9999, "99999999.9999"), (0.1 + 0.2, "0.3"), (1234567890.5, "1234567890.5"), (-0.07, "-0.07")]
+    for c in cases {
+        let s: str = ""
+        push_general(mut s, c.0)
+        assert s == c.1
+    }
+}

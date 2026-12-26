@@ -1,0 +1,44 @@
+/// Fixed pieces of work for `guard.sh`, which counts how many steps the processor takes for each.
+namespace bench
+
+const RECORDS: u64 = 2_000
+
+/// Does the work of that name, after everything it needs. Answers false if there is none.
+fn work(name: str) -> bool fails { files.Error } {
+    if name == "start" { return true }
+    let text = "Date,Region,Product,Units,Price,Note\n"
+    for i in 0..RECORDS { text.push("2026-${1 + i % 12}-${1 + i % 28},Region ${i % 7},Product ${i * 7919 % 311},${i % 97},${i % 13}.25,row $i\n") }
+    let csv = std.bytes.of_str(text)
+    if name == "text" { return true }
+
+    let d = files.open(csv, "a.csv")?
+    if name == "open csv" { return true }
+
+    let formulas: str = ""
+    for i in 0..RECORDS {
+        let r = i + 2
+        formulas.push("=D$r*E$r\t=IF(D$r>50,\"many\",\"few\")\t=SUM(D$$2:D$r)\t=COUNTIF(B$$2:B$$200,B$r)\n")
+    }
+    let _ = d.paste_text(calc.Pos.new(1, 6), formulas)
+    if name == "formulas" { return true }
+
+    if name == "calculate" { let _ = d.book.recalc_all(); return true }
+    if name == "edit" { for i in 0u32..50 { let _ = d.type_in(calc.Pos.new(1_500 + i, 3), "$i") }; return true }
+    if name == "undo" {
+        for i in 0u32..50 { let _ = d.type_in(calc.Pos.new(1_500 + i, 3), "$i") }
+        for _ in 0..50 { let _ = d.undo() }
+        return true
+    }
+    if name == "sort" { return d.sort(calc.Area.of(calc.Pos.new(1, 0), calc.Pos.new(RECORDS.to_u32(), 9)), [(2, true), (3, false)]) }
+    if name == "find" { return !d.find_everywhere(calc.Query { text: "product 77" }).is_empty() }
+    if name == "show" {
+        let size: u64 = 0
+        for r in 0..RECORDS { for c in 0u32..10 { size += d.shown(calc.Pos.new(r.to_u32(), c)).len() } }
+        return size > 0
+    }
+    if name == "save json" { return !files.save(d, .Redcell, 0)?.is_empty() }
+    if name == "open json" { let _ = files.open(files.save(d, .Redcell, 0)?, "a.redcell")?; return true }
+    if name == "save xlsx" { return !files.save(d, .Xlsx, 0)?.is_empty() }
+    if name == "open xlsx" { let _ = files.open(files.save(d, .Xlsx, 0)?, "a.xlsx")?; return true }
+    false
+}
