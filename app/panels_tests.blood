@@ -174,3 +174,25 @@ test "number formats from the panel" {
     let _ = h.s.doc.undo()
     assert h.shown("A3") == "2026-12-26" && h.s.sheet().cols.size(0) < 150.0
 }
+
+test "any color, and borders with their own line" {
+    for c in [("#3b82f6", 0x3b82f6u32), ("3B82F6", 0x3b82f6), ("#38f", 0x3388ff), ("59, 130, 246", 0x3b82f6), ("rgb(0,0,255)", 0xff)] { assert read_color(c.0) == .Some(c.1) }
+    for t in ["", "red", "#12", "1,2", "1,2,3,4", "256,0,0"] { assert read_color(t).is_none() }
+    let h = Hand.new([("A1", "1"), ("B1", "2")])
+    h.click("B1")
+    h.panel(.Fill)
+    h.form(.A("#123456")); h.form(.UseHex)
+    assert h.s.doc.style(at("B1")).fill == .Some(0x123456)
+    h.panel(.Border)
+    h.form(.Line(.Double)); h.form(.Color(.Some(0xff0000)))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Border(.Outside)), mut cmds)
+    let line = calc.Border { rgb: 0xff0000, kind: .Double }
+    assert h.s.doc.style(at("B1")).left == .Some(line) && h.s.doc.style(at("B1")).fill == .Some(0x123456)
+    // Taking the borders of A1 away takes the one it shares with B1, and one undo brings it back.
+    h.click("A1")
+    update(mut h.s, .Do(.Border(.None)), mut cmds)
+    assert h.s.doc.style(at("B1")).left.is_none() && h.s.doc.style(at("B1")).top == .Some(line)
+    let _ = h.s.doc.undo()
+    assert h.s.doc.style(at("B1")).left == .Some(line)
+}

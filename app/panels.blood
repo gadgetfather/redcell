@@ -41,6 +41,8 @@ pub enum FormMsg {
     Column(u32), AddRule, DropRule(u64), MatchAny(bool), DropFilter
     SortBy(u32), SortFlip(u64), SortDrop(u64), SortHead, SortGo
     Kind(u64), Money(u64), Code(str), UseCode
+    /// A color from the panel, for what the panel is about, and the line that borders are drawn with.
+    Color(Option<u32>), UseHex, Line(calc.LineKind)
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
 
@@ -67,6 +69,12 @@ fn open_form(mut s: State) {
         // One line can be changed in place. Longer ones only get more lines.
         s.form.at = .Some(s.cursor)
         if s.doc.comment_at(s.cursor) is .Some(c) && !c.text.contains("\n") { s.form.a = c.text }
+    }
+    if s.panel is .Fill | .Ink | .Border {
+        let look = s.doc.style(s.cursor)
+        let now: Option<u32> = match s.panel { .Fill => look.fill, .Ink => look.ink, _ => .Some(s.pen.rgb) }
+        if now is .Some(rgb) { s.form.a = color_text(rgb) }
+        return
     }
     if s.panel is .Number {
         let look = s.doc.style(s.cursor)
@@ -224,6 +232,9 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .Code(code) => use_code(mut s, code)
         .UseCode => use_code(mut s, s.form.a.trim())
+        .Color(x) => use_color(mut s, x)
+        .UseHex => if read_color(s.form.a) is .Some(rgb) { use_color(mut s, .Some(rgb)) } else { s.note = "Write a color as six digits and letters, such as #3b82f6, or as three numbers, such as 59, 130, 246." }
+        .Line(kind) => s.pen = calc.Border { kind, ..s.pen }
         .Column(c) => s.form.col = c
         .AddRule => {
             let f = s.sheet().filter.clone() ?? calc.Filter { area: s.form.table }
@@ -308,6 +319,47 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         }
     }
     s.sync_field()
+}
+
+/// `#3b82f6`.
+priv fn color_text(rgb: u32) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('#')
+    b.push_hex(rgb.to_u64(), 6, .Lower)
+    b.into_str_lossy()
+}
+
+/// A color as people write it: `#3b82f6`, `3b82f6`, `#38f` or `59, 130, 246`.
+fn read_color(text: str) -> Option<u32> {
+    let t = std.text.ascii_lower_str(text.trim()).replace("rgb(", "").replace(")", "").replace("#", "").clone()
+    if t.contains(",") {
+        let out: u32 = 0
+        let n: u64 = 0
+        for part in t.split(",") {
+            let x = std.num.parse_i64(part.trim()) ?? return .None
+            if x < 0 || x > 255 { return .None }
+            out = out * 256 + x.to_u32()
+            n += 1
+        }
+        return if n == 3 { .Some(out) } else { .None }
+    }
+    if t.len() != 6 && t.len() != 3 { return .None }
+    let out: u32 = 0
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        let d: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
+        out = out * 16 + d.to_u32()
+        if t.len() == 3 { out = out * 16 + d.to_u32() }
+    }
+    .Some(out)
+}
+
+priv fn use_color(mut s: State, x: Option<u32>) {
+    s.form.a = if x is .Some(rgb) { color_text(rgb) } else { "" }
+    if s.panel is .Border { if x is .Some(rgb) { s.pen = calc.Border { rgb, ..s.pen } }; return }
+    let before = s.doc.edits()
+    for a in s.areas() { let _ = s.doc.style_area(a, if s.panel is .Fill { calc.Patch { fill: .Some(x) } } else { calc.Patch { ink: .Some(x) } }) }
+    s.doc.join(s.doc.edits() - before)
 }
 
 /// Gives the selected cells the number format of a code.
@@ -437,6 +489,84 @@ fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
         let h = s.sheet().highlights[i].clone()
         rule_line(s, mut v, c, "rule", i, calc.cut(when_text(s.doc, h.when, h.area.first()), 12.5, PANEL_W - 110.0), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
     }
+}
+
+/// Shades from light to dark, for gray and nine hues. The order across is that of `PALETTE`.
+const SHADES: [[u32; 8]; 6] = [
+    [0xffffff, 0xfbd5d5, 0xfde3c5, 0xfdf3c0, 0xd3efd8, 0xcdeee9, 0xd5e5fd, 0xe9d8f5]
+    [0xe6e3e4, 0xf5a9a9, 0xfac58a, 0xfae57a, 0xa1dcab, 0x92d9d0, 0xa9c8fb, 0xd0ade9]
+    [0xb9b3b5, 0xed7a7c, 0xf6a957, 0xf5d547, 0x73c581, 0x55c2b5, 0x73a6f8, 0xb07ed8]
+    [0x8d8589, 0xe5484d, 0xf28c28, 0xd9b31c, 0x46a758, 0x12a594, 0x3b82f6, 0x8e4ec6]
+    [0x5a5456, 0xb42318, 0xb54708, 0x8a6100, 0x1a7f37, 0x0b7a70, 0x1f5fcc, 0x6f36a3]
+    [0x1d1a1b, 0x7a1610, 0x7a3006, 0x5c4100, 0x11552a, 0x07524b, 0x153f8a, 0x4a236e]
+]
+const HUES: [str; 8] = ["Gray", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple"]
+
+priv fn swatch(mut v: ui.View<Msg>, c: Colors, key: str, name: str, rgb: u32, on: bool) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: 5.0, border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { c.accent } else { c.edge }) })
+    v.stack(key, ui.Box { w: .Fixed(25.0), h: .Fixed(25.0), style: st }) { mut v =>
+        v.on_click(.Form(.Color(.Some(rgb))))
+        named(mut v, name)
+    }
+}
+
+/// Colors to pick from, those in use on this sheet, and a field for any other.
+priv fn draw_colors(s: State, mut v: ui.View<Msg>, c: Colors, now: Option<u32>) {
+    section(mut v, c, "Color")
+    for r in 0..SHADES.len() {
+        v.row_at("shades", r, ui.Box { w: .Fill, h: .Fixed(25.0), gap: 5.8 }) { mut v =>
+            for i in 0..8u64 { swatch(mut v, c, "c$i", "${HUES[i]} ${r + 1}", SHADES[r][i], now == .Some(SHADES[r][i])) }
+        }
+    }
+    let used = s.doc.book.colors()
+    used.retain { x => !SHADES.any({ row => row.any({ y => y == x }) }) }
+    if !used.is_empty() {
+        section(mut v, c, "Also in this document")
+        v.row("used", ui.Box { w: .Fill, h: .Fixed(25.0), gap: 5.8 }) { mut v => for i in 0..std.num.min(used.len(), 8) { swatch(mut v, c, "u$i", color_text(used[i]), used[i], now == .Some(used[i])) } }
+    }
+    section(mut v, c, "Any other")
+    v.row("any", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 6.0, align: .Center }) { mut v =>
+        swatch(mut v, c, "seen", "This color", read_color(s.form.a) ?? 0xffffff, false)
+        input_line(mut v, c, "hex", "#3b82f6", s.form.a, .UseHex, { move t => .Form(.A(t)) })
+        tool(mut v, c, mut 0.0, "use", "Use", 48.0, false, 0, .Form(.UseHex))
+    }
+}
+
+fn draw_color_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    target(s, mut v, c)
+    let look = s.doc.style(s.cursor)
+    let fill = s.panel is .Fill
+    let now = if fill { look.fill } else { look.ink }
+    choices(mut v, c, "none", 1, [Pick { label: if fill { "No fill" } else { "Automatic" }, on: now.is_none(), msg: .Form(.Color(.None)) }])
+    draw_colors(s, mut v, c, now)
+}
+
+fn draw_border_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    target(s, mut v, c)
+    section(mut v, c, "Line")
+    let i: u64 = 0
+    while i < calc.LINE_KINDS.len() {
+        v.row_at("line", i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0 }) { mut v =>
+            for k in i..i + 2 {
+                let (kind, _, name) = calc.LINE_KINDS[k]
+                let on = s.pen.kind == kind
+                let w = (PANEL_W - 34.0) / 2.0
+                let st = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.edge }), bg: .Some(if on { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover) })
+                v.stack("l$k", ui.Box { w: .Fixed(w), h: .Fixed(28.0), style: st }) { mut v =>
+                    v.on_click(.Form(.Line(kind)))
+                    named(mut v, name)
+                    v.stack("line", ui.Box { w: .Fill, h: .Fill }) { mut v => edge_mark(mut v, 12.0, 13.0, w - 24.0, false, calc.Border { kind, ..s.pen }, s.dark) }
+                }
+            }
+        }
+        i += 2
+    }
+    section(mut v, c, "Draw it")
+    let list: Vec<Pick> = []
+    for e in [("All", calc.Edges.All), ("Outside", .Outside), ("Top", .Top), ("Bottom", .Bottom), ("Left", .Left), ("Right", .Right)] { list.push(Pick { label: e.0, on: false, msg: .Do(.Border(e.1)) }) }
+    choices(mut v, c, "edge", 3, list)
+    ui.kit.button(mut v, "clear", "No borders", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Do(.Border(.None)))
+    draw_colors(s, mut v, c, .Some(s.pen.rgb))
 }
 
 /// A number that shows what a format does: the cell's own, if it suits.

@@ -180,7 +180,7 @@ priv fn keys_of(op: str) -> str {
     match op {
         "set" => "cell range value values cells raw"
         "clear" | "merge" | "unmerge" | "clearHighlights" | "clearInputRules" => "range!"
-        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign format currency border borderColor"
+        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign format currency border borderColor borderLine"
         "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => "at! count"
         "addSheet" => "name"
         "renameSheet" => "name!"
@@ -261,7 +261,9 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
                     "none" => .None, "all" => .All, "outside" => .Outside, "top" => .Top, "bottom" => .Bottom, "left" => .Left, "right" => .Right
                     _ => fail Error.Refused("\"border\" is one of none, all, outside, top, bottom, left and right.")
                 }
-                let _ = d.border(a, edges, color(e, "borderColor") ?? 0x808080)
+                let line = text(e, "borderLine")
+                let kind = if line.is_empty() { calc.LineKind.Thin } else { line_kind(line) ?? fail Error.Refused("\"borderLine\" is one of thin, medium, thick, double, dashed, mediumDashed, dotted and dashDot.") }
+                let _ = d.border(a, edges, calc.Border { rgb: color(e, "borderColor") ?? 0x808080, kind })
             }
         }
         "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => {

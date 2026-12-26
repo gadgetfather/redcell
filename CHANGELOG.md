@@ -19,6 +19,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - The `redcell` command comes inside the Mac app.
 - Redcell says so when an Excel file has headers, margins, print areas, tables and other things it leaves out, and saves `.xlsm` files that Excel opens.
 - Errors say what went wrong and where, in the window and to agents, and each reference in a formula gets its own color while it is edited.
+- Any color for cells, text and borders, and borders that are thick, double, dashed or dotted. Files keep them.
 - A Number format panel with date and time styles, fractions, scientific and accounting formats, 20 currencies, red or bracketed negatives, and formats of your own.
 - Columns grow when a formatted number would not fit.
 - Dates can be typed the way your country writes them, such as 26/12/2026, and keep the look you typed. CSV files with such dates are read when the day and month are plain to see, and are saved back the same.

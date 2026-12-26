@@ -344,10 +344,10 @@ priv fn draw_part(d: Doc, s: Sheet, facts: Vec<Facts>, meter: Meter, k: Sketch, 
             if blank && d.look(p) == 0 && facts.is_empty() && s.inputs.is_empty() { continue }
             let (x0, y0, x1, y1) = (k.x + x.1 * z, k.y + y.1 * z, k.x + (x.1 + x.2) * z, k.y + (y.1 + y.2) * z)
             let raw = d.style(p)
-            if raw.top is .Some(i) { edges.push(.Stroke { a: (x0, y0), b: (x1, y0), width: 0.8, ink: i }) }
-            if raw.bottom is .Some(i) { edges.push(.Stroke { a: (x0, y1), b: (x1, y1), width: 0.8, ink: i }) }
-            if raw.left is .Some(i) { edges.push(.Stroke { a: (x0, y0), b: (x0, y1), width: 0.8, ink: i }) }
-            if raw.right is .Some(i) { edges.push(.Stroke { a: (x1, y0), b: (x1, y1), width: 0.8, ink: i }) }
+            if raw.top is .Some(e) { rule(e, (x0, y0), (x1, y0), z, mut edges) }
+            if raw.bottom is .Some(e) { rule(e, (x0, y1), (x1, y1), z, mut edges) }
+            if raw.left is .Some(e) { rule(e, (x0, y0), (x0, y1), z, mut edges) }
+            if raw.right is .Some(e) { rule(e, (x1, y0), (x1, y1), z, mut edges) }
             if merges.any({ m => m.0.contains(p) }) { continue }
             let look = d.style_shown(p, s.highlights, facts)
             if look.fill is .Some(i) { out.push(.Fill { x: x0, y: y0, w: x1 - x0, h: y1 - y0, radius: 0.0, ink: i }) }
@@ -389,6 +389,20 @@ priv fn draw_part(d: Doc, s: Sheet, facts: Vec<Facts>, meter: Meter, k: Sketch, 
 }
 
 /// The text of a cell, or the box of a checkbox, as the window shows it.
+/// A border on paper, from left to right or from top to bottom.
+priv fn rule(e: Border, a: (f32, f32), b: (f32, f32), z: f32, mut out: Vec<Mark>) {
+    let down = a.0 == b.0
+    let long = if down { b.1 - a.1 } else { b.0 - a.0 }
+    let z = std.num.max(z, 0.2)
+    for r in e.kind.rails() {
+        let off = (r.0 + (r.1 - 1.0) / 2.0) * z
+        for p in e.kind.parts(long / z) {
+            let (from, to) = (p.0 * z, p.1 * z)
+            out.push(.Stroke { a: if down { (a.0 + off, a.1 + from) } else { (a.0 + from, a.1 + off) }, b: if down { (a.0 + off, a.1 + to) } else { (a.0 + to, a.1 + off) }, width: 0.8 * r.1, ink: e.rgb })
+        }
+    }
+}
+
 priv fn draw_text(d: Doc, s: Sheet, meter: Meter, k: Sketch, p: Pos, look: Style, r: (f32, f32, f32, f32), mut out: Vec<Mark>) {
     let z = k.scale
     let value = d.book.value(p)

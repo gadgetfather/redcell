@@ -351,7 +351,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
             Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
             act("More decimals", "\u{2318}]", .MoreDecimals), act("Fewer decimals", "\u{2318}[", .FewerDecimals), gap()
-            under("Number", .Format), under("Font", .Font), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
+            under("Number", .Format), under("Font", .Font), under("Text size", .Size), under("Text color", .Ink), under("Fill color", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight))
         ]
         .Format => [
@@ -386,11 +386,13 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
                 let rgb: Option<u32> = .Some(p.1)
                 out.push(Item { on: now == rgb, swatch: rgb, ..act(p.0, "", if fill { .Fill(rgb) } else { .Ink(rgb) }) })
             }
+            out.push(gap())
+            out.push(act("More colors\u{2026}", "", .Panel(if fill { .Fill } else { .Ink })))
             out
         }
         .Border => [
             act("All borders", "", .Border(.All)), act("Outside", "", .Border(.Outside)), act("Top", "", .Border(.Top)), act("Bottom", "", .Border(.Bottom))
-            act("Left", "", .Border(.Left)), act("Right", "", .Border(.Right)), gap(), act("No borders", "", .Border(.None))
+            act("Left", "", .Border(.Left)), act("Right", "", .Border(.Right)), gap(), act("No borders", "", .Border(.None)), gap(), act("Line and color\u{2026}", "", .Panel(.Border))
         ]
         .Align => [
             Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
@@ -497,7 +499,7 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
 priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .None => "" }
+    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .Fill => "Fill color", .Ink => "Text color", .Border => "Borders", .None => "" }
     v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
             v.text("title", name, title)
@@ -516,6 +518,8 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
                 .Filter => draw_filter_panel(s, mut v, c)
                 .Sort => draw_sort_panel(s, mut v, c)
                 .Number => draw_number_panel(s, mut v, c)
+                .Fill | .Ink => draw_color_panel(s, mut v, c)
+                .Border => draw_border_panel(s, mut v, c)
                 .None => {}
             }
         }

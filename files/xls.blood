@@ -353,8 +353,9 @@ priv fn read_globals(mut d: calc.Doc, mut p: Pack, mut old: Old, all: [u8]) fail
         for i in 0..4u64 {
             let (kind, color) = lines[i]
             if kind == 0 { continue }
-            if kind != 1 && kind != 7 { p.lose("Thick, double or dashed borders, which show as thin lines") }
-            let c: Option<u32> = .Some(old.color(color) ?? 0)
+            let line: calc.LineKind = match kind { 2 => .Medium, 3 => .Dashed, 4 => .Dotted, 5 => .Thick, 6 => .Double, 8 => .LongDashed, 9 | 10 | 11 | 12 | 13 => .DashDot, _ => .Thin }
+            if kind > 9 { p.lose("Borders of dashes and dots, which show in a plainer way") }
+            let c: Option<calc.Border> = .Some(calc.Border { rgb: old.color(color) ?? 0, kind: line })
             match i { 0 => { s.left = c }, 1 => { s.right = c }, 2 => { s.top = c }, _ => { s.bottom = c } }
         }
         if (sides >> 30) != 0 { p.lose("Diagonal borders") }

@@ -23,7 +23,7 @@ pub enum Cmd {
 pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number }
+pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number, Fill, Ink, Border }
 
 @derive(Copy, Eq)
 pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, Choice, Filter }
@@ -176,6 +176,8 @@ pub struct State {
     /// The line of the menu that the arrow keys are on.
     pub menu_row: Option<u64> = .None
     pub panel: Panel = .None
+    /// The line that borders are drawn with.
+    pub pen: calc.Border = calc.Border { rgb: 0x444444 }
     pub filter: Option<FilterMenu> = .None
     pub renaming: Option<(u32, str)> = .None
     pub jump: Option<str> = .None

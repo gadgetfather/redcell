@@ -304,8 +304,12 @@ priv fn Pack.border(mut p: Pack, mut s: calc.Style, n: Node) {
         let Some(k) = n.kid(side) else { continue }
         let kind = k.attr("style")
         if kind.is_empty() || kind == "none" { continue }
-        if kind != "thin" && kind != "hair" { p.lose("Thick, double or dashed borders, which show as thin lines") }
-        let c = p.color(k.at("color")) ?? 0
+        let line: calc.LineKind = match kind {
+            "hair" => .Thin
+            "mediumDashDot" | "slantDashDot" | "dashDotDot" | "mediumDashDotDot" => { p.lose("Borders of dashes and dots, which show in a plainer way"); .DashDot }
+            _ => line_kind(kind) ?? .Thin
+        }
+        let c = calc.Border { rgb: p.color(k.at("color")) ?? 0, kind: line }
         match side { "top" => { s.top = .Some(c) }, "right" => { s.right = .Some(c) }, "bottom" => { s.bottom = .Some(c) }, _ => { s.left = .Some(c) } }
     }
     if n.flag("diagonalUp", false) || n.flag("diagonalDown", false) { p.lose("Diagonal borders") }

@@ -127,8 +127,8 @@ test "styles of cells and columns" {
     assert d.style_area(whole, Patch { format: .Some(.Percent), decimals: .Some(0), bold: .Some(true) })
     let _ = d.type_in(at("B900"), "0.5")
     assert d.shown(at("B900")) == "50%"
-    assert d.border(span("A1", "C3"), .Outside, 0)
-    assert d.style(at("A1")).left == .Some(0) && d.style(at("B2")).left == .None && d.style(at("B1")).bold
+    assert d.border(span("A1", "C3"), .Outside, Border { rgb: 0 })
+    assert d.style(at("A1")).left == .Some(Border { rgb: 0 }) && d.style(at("B2")).left == .None && d.style(at("B1")).bold
     let _ = d.undo()
     assert d.style(at("A1")).left == .None
 }

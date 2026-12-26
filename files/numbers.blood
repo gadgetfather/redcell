@@ -707,8 +707,8 @@ priv fn Apple.merges(a: Apple, t: Table) -> Vec<calc.Area> {
 /// Borders. Each layer is one row or column, with runs of lines along it. Later lines cover earlier ones.
 priv fn Apple.read_lines(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
     let side = a.f.follow(t.model, 49)
-    // Order, side, row or column, first cell, last cell and color.
-    let lines: Vec<(u64, u64, u64, u64, u64, Option<u32>)> = []
+    // Order, side, row or column, first cell, last cell and line.
+    let lines: Vec<(u64, u64, u64, u64, u64, Option<calc.Border>)> = []
     for no in 4u64..8 {
         for l in a.f.all(side, no) {
             let layer = a.f.object(a.f.num(l, 1)).1
@@ -726,8 +726,8 @@ priv fn Apple.read_lines(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
                 let kind = a.f.num(a.f.sub(s, 6), 1)
                 let width = a.f.f32(s, 2)
                 let seen = width > 0.0 && kind != 2
-                if seen && (width > 1.4 || kind == 0) { p.lose("Thick, double or dashed borders, which show as thin lines") }
-                lines.push((a.f.num(r, 4), no, a.f.num(layer, 1), origin, std.num.min(origin + count, most) - 1, if seen { .Some(a.f.color(a.f.sub(s, 1)) ?? 0) } else { .None }))
+                let look: calc.LineKind = if kind == 0 { if width > 1.4 { .LongDashed } else { .Dashed } } else if width > 2.4 { .Thick } else if width > 1.4 { .Medium } else { .Thin }
+                lines.push((a.f.num(r, 4), no, a.f.num(layer, 1), origin, std.num.min(origin + count, most) - 1, if seen { .Some(calc.Border { rgb: a.f.color(a.f.sub(s, 1)) ?? 0, kind: look }) } else { .None }))
             }
         }
     }
@@ -748,7 +748,7 @@ priv fn Apple.read_lines(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
     }
 }
 
-priv fn line(mut b: calc.Book, at: calc.Pos, side: u64, color: Option<u32>) {
+priv fn line(mut b: calc.Book, at: calc.Pos, side: u64, color: Option<calc.Border>) {
     let s = b.style(at)
     let old = s
     match side { 4 => { s.left = color }, 5 => { s.right = color }, 6 => { s.top = color }, _ => { s.bottom = color } }

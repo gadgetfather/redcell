@@ -172,7 +172,7 @@ priv fn dress(mut book: calc.Book, mut p: Pack, mut s: calc.Style, n: Node, size
     if c.has("background-color") { s.fill = hash_color(c.attr("background-color")) }
     for side in ["border", "border-top", "border-right", "border-bottom", "border-left"] {
         if !c.has(side) { continue }
-        let line = border_color(mut p, c.attr(side))
+        let line = border_line(c.attr(side))
         if side == "border" || side == "border-top" { s.top = line }
         if side == "border" || side == "border-right" { s.right = line }
         if side == "border" || side == "border-bottom" { s.bottom = line }
@@ -203,17 +203,20 @@ priv fn dress(mut book: calc.Book, mut p: Pack, mut s: calc.Style, n: Node, size
     if t.has("font-name") { s.font = if t.attr("font-name") == font { 0 } else { book.font_of(t.attr("font-name")) } }
 }
 
-/// The color in a border such as `0.74pt solid #808080`.
-priv fn border_color(mut p: Pack, t: str) -> Option<u32> {
+/// The line in a border such as `0.74pt solid #808080`.
+priv fn border_line(t: str) -> Option<calc.Border> {
     if t.is_empty() || t == "none" || t == "hidden" { return .None }
-    let out: Option<u32> = .Some(0)
+    let rgb: u32 = 0
+    let width: f64 = 0.0
+    let kind: calc.LineKind = .Thin
     for word in t.split(" ") {
-        if hash_color(word) is .Some(c) { out = .Some(c) }
-        if (word.ends_with("pt") && (length_of(word) ?? 0.0) > 1.4) || word == "dashed" || word == "dotted" || word == "double" {
-            p.lose("Thick, double or dashed borders, which show as thin lines")
-        }
+        if hash_color(word) is .Some(c) { rgb = c }
+        if word.ends_with("pt") { width = length_of(word) ?? 0.0 }
+        match word { "dashed" | "fine-dashed" => { kind = .Dashed }, "dotted" => { kind = .Dotted }, "dash-dot" | "dash-dot-dot" => { kind = .DashDot }, "double" | "double-thin" => { kind = .Double }, _ => {} }
     }
-    out
+    if kind is .Thin { if width > 2.8 { kind = .Thick } else if width > 1.4 { kind = .Medium } }
+    if kind is .Dashed && width > 1.4 { kind = .LongDashed }
+    .Some(calc.Border { rgb, kind })
 }
 
 /// A number style as a format code. A style can hand some numbers to other styles, as the sections

@@ -136,11 +136,11 @@ pub fn Doc.style_area(mut d: Doc, a: Area, patch: Patch) -> bool { restyle(mut d
 @derive(Copy, Eq, Show)
 pub enum Edges { None, All, Outside, Top, Bottom, Left, Right }
 
-/// Draws or removes borders.
-pub fn Doc.border(mut d: Doc, area: Area, edges: Edges, rgb: u32) -> bool {
+/// Draws or removes borders. A cell next to the area gives up its own line where they touch.
+pub fn Doc.border(mut d: Doc, area: Area, edges: Edges, line: Border) -> bool {
     let a = if area.is_cols() || area.is_rows() { d.used(area) ?? return false } else { area }
     let cells: Vec<Saved> = []
-    let ink: Option<u32> = .Some(rgb)
+    let ink: Option<Border> = .Some(line)
     for r in a.r0..=a.r1 {
         for c in a.c0..=a.c1 {
             let p = Pos.new(r, c)
@@ -163,6 +163,16 @@ pub fn Doc.border(mut d: Doc, area: Area, edges: Edges, rgb: u32) -> bool {
             let look = d.book.look_of(s)
             if look != d.book.look(p) { cells.push(Saved { pos: p, content: d.book.content(p), look }) }
         }
+    }
+    let whole = edges is .None | .All | .Outside
+    let (first, last) = (a.first().local_col(), Pos.new(0, a.c1).local_col())
+    for r in a.r0..=a.r1 {
+        if (whole || edges is .Left) && first > 0 { let p = Pos.new(r, a.c0 - 1); let s = d.style(p); if s.right.is_some() { cells.push(Saved { pos: p, content: d.book.content(p), look: d.book.look_of(Style { right: .None, ..s }) }) } }
+        if (whole || edges is .Right) && last.to_u64() + 1 < MAX_COLS { let p = Pos.new(r, a.c1 + 1); let s = d.style(p); if s.left.is_some() { cells.push(Saved { pos: p, content: d.book.content(p), look: d.book.look_of(Style { left: .None, ..s }) }) } }
+    }
+    for c in a.c0..=a.c1 {
+        if (whole || edges is .Top) && a.r0 > 0 { let p = Pos.new(a.r0 - 1, c); let s = d.style(p); if s.bottom.is_some() { cells.push(Saved { pos: p, content: d.book.content(p), look: d.book.look_of(Style { bottom: .None, ..s }) }) } }
+        if (whole || edges is .Bottom) && a.r1.to_u64() + 1 < MAX_ROWS { let p = Pos.new(a.r1 + 1, c); let s = d.style(p); if s.top.is_some() { cells.push(Saved { pos: p, content: d.book.content(p), look: d.book.look_of(Style { top: .None, ..s }) }) } }
     }
     if cells.is_empty() { return false }
     d.apply([.Cells(cells)], a)

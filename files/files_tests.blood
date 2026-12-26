@@ -163,3 +163,16 @@ test "dates in tables are read when the month is plain to see, and go back the s
     assert d.book.value(calc.Pos.new(2, 2)) == .Num(calc.date_serial(2026, 1, 2).to_f64())
     assert std.text.from_utf8_lossy(save(d, .Csv, 0)?) == text
 }
+
+test "border lines come back from files" {
+    let d = calc.Doc.new()
+    for i in 0..calc.LINE_KINDS.len() { let p = calc.Pos.new(i.to_u32() * 2 + 1, 1); let _ = d.border(calc.Area.of(p, p), .All, calc.Border { rgb: 0x336699, kind: calc.LINE_KINDS[i].0 }) }
+    for kind in [Kind.Redcell, .Xlsx] {
+        let e = open(save(d, kind, 0)?, if kind is .Xlsx { "a.xlsx" } else { "a.redcell" })?
+        assert e.losses.is_empty()
+        for i in 0..calc.LINE_KINDS.len() {
+            let s = e.style(calc.Pos.new(i.to_u32() * 2 + 1, 1))
+            assert s.top == .Some(calc.Border { rgb: 0x336699, kind: calc.LINE_KINDS[i].0 }) && s.top == s.left && s.top == s.right && s.top == s.bottom
+        }
+    }
+}

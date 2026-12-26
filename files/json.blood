@@ -41,6 +41,23 @@ fn Out.num(mut o: Out, name: str, v: f64) { o.near(name); push_num(mut o.b, v) }
 fn Out.yes(mut o: Out, name: str, v: bool) { if v { o.near(name); o.b.push_str("true") } }
 fn Out.color(mut o: Out, name: str, c: Option<u32>) { if c is .Some(rgb) { o.str(name, hex(rgb)) } }
 
+/// A border: its color, with its line if that isn't a thin one.
+fn Out.edge(mut o: Out, name: str, e: Option<calc.Border>) {
+    let Some(x) = e else { return }
+    if x.kind is .Thin { o.str(name, hex(x.rgb)); return }
+    o.near(name)
+    o.b.push_byte('{')
+    o.first = true
+    o.str("color", hex(x.rgb))
+    o.str("line", line_name(x.kind))
+    o.b.push_byte('}')
+    o.first = false
+}
+
+fn line_name(k: calc.LineKind) -> str { for x in calc.LINE_KINDS { if x.0 == k { return x.1.clone() } }; "thin" }
+
+fn line_kind(t: str) -> Option<calc.LineKind> { for x in calc.LINE_KINDS { if x.1 == t { return .Some(x.0) } }; .None }
+
 fn hex(rgb: u32) -> str {
     let b = std.bytes.Bytes.new()
     b.push_byte('#')
@@ -97,10 +114,10 @@ fn write_style(mut o: Out, d: calc.Doc, s: calc.Style) {
     if s.currency != '$' { let c: str = ""; c.push_scalar(s.currency); o.str("currency", c) }
     o.color("fill", s.fill)
     o.color("color", s.ink)
-    o.color("borderTop", s.top)
-    o.color("borderRight", s.right)
-    o.color("borderBottom", s.bottom)
-    o.color("borderLeft", s.left)
+    o.edge("borderTop", s.top)
+    o.edge("borderRight", s.right)
+    o.edge("borderBottom", s.bottom)
+    o.edge("borderLeft", s.left)
     o.b.push_byte('}')
     o.first = false
 }
@@ -443,6 +460,11 @@ fn text(n: std.json.DocNode, key: str) -> str {
 fn number(n: std.json.DocNode, key: str) -> Option<f64> { if n.get(key) is .Some(v) { v.as_f64() } else { .None } }
 fn count(n: std.json.DocNode, key: str, limit: u64) -> u32 { std.num.clamp(number(n, key) ?? 0.0, 0.0, limit.to_f64()).to_u32() }
 fn yes(n: std.json.DocNode, key: str) -> bool { if n.get(key) is .Some(v) { v.as_bool() ?? false } else { false } }
+fn edge(n: std.json.DocNode, key: str) -> Option<calc.Border> {
+    let e = n.get(key) ?? return .None
+    if e.is_object() { .Some(calc.Border { rgb: color(e, "color") ?? 0, kind: line_kind(text(e, "line")) ?? .Thin }) } else { .Some(calc.Border { rgb: color(n, key)? }) }
+}
+
 fn color(n: std.json.DocNode, key: str) -> Option<u32> { from_hex(text(n, key)) }
 
 /// Runs `f` over the items of an array member, if there is one.
@@ -499,7 +521,7 @@ priv fn read_style(mut d: calc.Doc, n: std.json.DocNode) -> calc.Style {
         bold: yes(n, "bold"), italic: yes(n, "italic"), underline: yes(n, "underline"), strike: yes(n, "strike"), wrap: yes(n, "wrap")
         size: count(n, "size", 400), decimals: if n.get("decimals").is_some() { count(n, "decimals", 9) } else { 2 }
         fill: color(n, "fill"), ink: color(n, "color")
-        top: color(n, "borderTop"), right: color(n, "borderRight"), bottom: color(n, "borderBottom"), left: color(n, "borderLeft")
+        top: edge(n, "borderTop"), right: edge(n, "borderRight"), bottom: edge(n, "borderBottom"), left: edge(n, "borderLeft")
     }
     let font = text(n, "font")
     if !font.is_empty() { s.font = d.book.font_of(font) }

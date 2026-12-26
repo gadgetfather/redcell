@@ -212,8 +212,8 @@ priv fn write_border(s: calc.Style) -> str {
     o.push_str("<border>")
     for side in [("left", s.left), ("right", s.right), ("top", s.top), ("bottom", s.bottom)] {
         if side.1 is .Some(c) {
-            o.push_str("<${side.0} style=\"thin\">")
-            put_color(mut o, "color", c)
+            o.push_str("<${side.0} style=\"${line_name(c.kind)}\">")
+            put_color(mut o, "color", c.rgb)
             o.push_str("</${side.0}>")
         } else { o.push_str("<${side.0}/>") }
     }

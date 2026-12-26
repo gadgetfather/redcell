@@ -43,7 +43,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Filters with rules, matching all or any
 - [x] Date and time styles, and dates typed the way each country writes them
 - [x] Fractions, scientific and accounting formats, more currencies, and custom formats in the window
-- [ ] Any color, and border colors, thickness and line styles
+- [x] Any color, and border colors, thickness and line styles
 - [x] Highlights by date, by another cell's value, and with text styles
 - [ ] Chart axis names, gridlines, value labels, colors and legend
 - [ ] More print settings: margins, scale, headers and footers

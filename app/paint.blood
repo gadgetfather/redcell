@@ -137,10 +137,10 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
             let pos = calc.Pos.on(s.tab, y.0, x.0)
             if s.doc.look(pos) == 0 { continue }
             let t = s.doc.style(pos)
-            if t.top is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, x.2 + 1.0, 1.0, border_ink(k, s.dark)) }
-            if t.bottom is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 + y.2 - 1.0, x.2 + 1.0, 1.0, border_ink(k, s.dark)) }
-            if t.left is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, 1.0, y.2 + 1.0, border_ink(k, s.dark)) }
-            if t.right is .Some(k) { rect_mark(mut v, x.1 + x.2 - 1.0, y.1 - 1.0, 1.0, y.2 + 1.0, border_ink(k, s.dark)) }
+            if t.top is .Some(e) { edge_mark(mut v, x.1 - 1.0, y.1 - 1.0, x.2 + 1.0, false, e, s.dark) }
+            if t.bottom is .Some(e) { edge_mark(mut v, x.1 - 1.0, y.1 + y.2 - 1.0, x.2 + 1.0, false, e, s.dark) }
+            if t.left is .Some(e) { edge_mark(mut v, x.1 - 1.0, y.1 - 1.0, y.2 + 1.0, true, e, s.dark) }
+            if t.right is .Some(e) { edge_mark(mut v, x.1 + x.2 - 1.0, y.1 - 1.0, y.2 + 1.0, true, e, s.dark) }
         }
     }
     for y in ys {
@@ -193,6 +193,16 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
     }
     v.end(move inner)
     v.end(move outer)
+}
+
+/// A border from a point to the right, or down.
+fn edge_mark(mut v: ui.View<Msg>, x: f32, y: f32, long: f32, down: bool, e: calc.Border, dark: bool) {
+    let ink = border_ink(e.rgb, dark)
+    for r in e.kind.rails() {
+        for p in e.kind.parts(long) {
+            if down { rect_mark(mut v, x + r.0, y + p.0, r.1, p.1 - p.0, ink) } else { rect_mark(mut v, x + p.0, y + r.0, p.1 - p.0, r.1, ink) }
+        }
+    }
 }
 
 priv fn border_ink(rgb: u32, dark: bool) -> ui.Color {

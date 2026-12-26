@@ -235,6 +235,16 @@ pub fn Book.code_of(mut s: Book, code: str) -> u32 {
 /// The format code in a slot that `code_of` answered.
 pub fn Book.code_at(s: Book, slot: u32) -> str { s.codes[slot.to_u64()].clone() }
 
+/// The colors of cells and their text, the newest first.
+pub fn Book.colors(s: Book) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..s.looks.len() {
+        let look = s.looks[s.looks.len() - 1 - i]
+        for c in [look.fill, look.ink] { if c is .Some(rgb) && !out.contains(rgb) { out.push(rgb) } }
+    }
+    out
+}
+
 /// The slot of a font in this book, added if it is new.
 pub fn Book.font_of(mut s: Book, name: str) -> u32 {
     for i in 0..s.fonts.len() { if s.fonts[i] == name { return i.to_u32() } }
