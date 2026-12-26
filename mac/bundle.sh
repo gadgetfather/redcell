@@ -21,6 +21,22 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
-# Signed for this Mac only. A download for others needs a Developer ID.
-codesign --force --sign - "$app"
-echo "$app"
+# Without REDCELL_IDENTITY (a "Developer ID Application" certificate) the app is only for this Mac.
+if [ -z "${REDCELL_IDENTITY:-}" ]; then
+  codesign --force --sign - "$app"
+  echo "$app"
+  exit
+fi
+codesign --force --options runtime --timestamp --sign "$REDCELL_IDENTITY" "$app"
+codesign --verify --strict "$app"
+# REDCELL_PROFILE names a login saved with `xcrun notarytool store-credentials`. Apple checks the app and
+# its answer is attached, so that it opens on other Macs without a warning, even offline.
+if [ -n "${REDCELL_PROFILE:-}" ]; then
+  ditto -c -k --keepParent "$app" dist/check.zip
+  xcrun notarytool submit dist/check.zip --keychain-profile "$REDCELL_PROFILE" --wait --timeout 30m
+  rm dist/check.zip
+  xcrun stapler staple "$app"
+  spctl -a -vv "$app"
+fi
+ditto -c -k --keepParent "$app" dist/Redcell.zip
+echo "$app dist/Redcell.zip"
