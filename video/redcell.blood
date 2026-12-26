@@ -455,8 +455,8 @@ priv fn Film.window(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodsho
     let close = bloodshot.whip_window(t, at(WINDOW + 2.5), bloodshot.ms(900)) - bloodshot.whip_window(t, at(WINDOW + 5.7), bloodshot.ms(900))
     let scale = 0.80 + 0.70 * close
     // The window rests low, under its title; close up, the edited cell comes to the middle.
-    let cx = 480.0 + (480.0 - 316.0) * scale * close
-    let cy = 324.0 + (1.0 - rise) * 420.0 + ((270.0 - 236.0) * scale - 54.0) * close
+    let cx = 480.0 + (480.0 - 320.0) * scale * close
+    let cy = 324.0 + (1.0 - rise) * 420.0 + ((270.0 - 188.0) * scale - 54.0) * close
     stage.layer_begin(v, bloodshot.gpu.LayerTransform {
         anchor_x: 480.0, anchor_y: 270.0, tx: cx - 480.0, ty: cy - 270.0, sx: scale, sy: scale
         rotate_deg: 2.5 * (1.0 - rise)

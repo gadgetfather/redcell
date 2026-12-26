@@ -39,7 +39,7 @@ priv fn stage(mut s: State, shot: u64) {
 priv fn ignore(mut _s: State, move _m: Msg, mut _c: ui.Cmds<Msg>) {}
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.Printer, mac.Desk.Live } {
         let shot: u64 = 0
         for i in 0..5u64 { if (try { std.sys.Fs.exists("/tmp/state$i")? } catch { _ => false }) { shot = i } }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
