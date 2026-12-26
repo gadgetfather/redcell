@@ -1,0 +1,138 @@
+/// Pivot tables: groups the records of an area and sums them up on a tab of their own.
+namespace calc
+
+priv struct Tally { count: u64 = 0, sum: f64 = 0.0, low: f64 = 0.0, high: f64 = 0.0, filled: u64 = 0 }
+
+priv fn Tally.add(mut t: Tally, v: Value) {
+    if !(v is .Empty) { t.filled += 1 }
+    let .Num(x) = v else { return }
+    if t.count == 0 || x < t.low { t.low = x }
+    if t.count == 0 || x > t.high { t.high = x }
+    t.count += 1
+    t.sum += x
+}
+
+priv fn Tally.result(t: Tally, s: Summary) -> Content {
+    match s {
+        .Count => .Num(t.filled.to_f64())
+        _ if t.count == 0 => .Empty
+        .Sum => .Num(t.sum)
+        .Average => .Num(t.sum / t.count.to_f64())
+        .Min => .Num(t.low)
+        .Max => .Num(t.high)
+    }
+}
+
+/// A record's values in some columns, and a text that is the same for equal ones.
+priv fn group(d: Doc, row: u32, first: u32, cols: Vec<u32>) -> (Vec<Value>, str) {
+    let values: Vec<Value> = []
+    let key: str = ""
+    for c in cols {
+        let v = d.book.value(Pos.new(row, first + c))
+        key.push(std.text.show(v))
+        key.push("\n")
+        values.push(v)
+    }
+    (values, key)
+}
+
+priv fn order_all(a: Vec<Value>, b: Vec<Value>) -> Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let o = sort_order(a[i], b[i])
+        if !(o is .Equal) { return o }
+    }
+    .Equal
+}
+
+/// The cells of a pivot table, row by row, with the look of the source values for the numbers.
+priv fn pivot_cells(d: Doc, p: Pivot, tab: u32, bold: u32) -> Vec<Saved> {
+    let out: Vec<Saved> = []
+    let Some(a) = d.used(p.source) else { return out }
+    let rows: Vec<(Vec<Value>, str)> = []
+    let cols: Vec<(Vec<Value>, str)> = []
+    let seen_rows: Set<str> = Set.new()
+    let seen_cols: Set<str> = Set.new()
+    let cells: Map<str, Tally> = Map.new()
+    for r in a.r0 + 1..a.r1 + 1 {
+        let g = group(d, r, a.c0, p.rows)
+        let h = group(d, r, a.c0, p.cols)
+        let v = d.book.value(Pos.new(r, a.c0 + p.value))
+        // Totals live under an empty row key, an empty column key, or both.
+        let places = ["${g.1}\t${h.1}", "${g.1}\t*", "*\t${h.1}", "*\t*"]
+        for place in places {
+            let t = cells.get(place) ?? Tally {}
+            t.add(v)
+            cells.insert(place.clone(), t)
+        }
+        if seen_rows.insert(g.1.clone()) { rows.push(g) }
+        if seen_cols.insert(h.1.clone()) { cols.push(h) }
+    }
+    rows.sort_by { x, y => order_all(x.0, y.0) }
+    cols.sort_by { x, y => order_all(x.0, y.0) }
+    let what = match p.summary { .Sum => "Sum", .Count => "Count", .Average => "Average", .Min => "Lowest", .Max => "Highest" }
+    let split = !p.cols.is_empty()
+    let lead = p.rows.len().to_u32()
+    for i in 0..lead { out.push(Saved { pos: Pos.on(tab, 0, i), content: .Text(d.shown(Pos.new(a.r0, a.c0 + p.rows[i.to_u64()]))), look: bold }) }
+    let value_look = if p.summary is .Count { 0 } else { d.look(Pos.new(a.r0 + 1, a.c0 + p.value)) }
+    let title: str = "$what of ${d.shown(Pos.new(a.r0, a.c0 + p.value))}"
+    if split {
+        for j in 0..cols.len() {
+            let label: Vec<str> = []
+            for v in cols[j].0 { label.push(v.show_as(d.style(Pos.new(a.r0 + 1, a.c0 + p.cols[0])))) }
+            out.push(Saved { pos: Pos.on(tab, 0, lead + j.to_u32()), content: .Text(std.text.join(label, " / ")), look: bold })
+        }
+        out.push(Saved { pos: Pos.on(tab, 0, lead + cols.len().to_u32()), content: .Text(title), look: bold })
+    } else {
+        out.push(Saved { pos: Pos.on(tab, 0, lead), content: .Text(title), look: bold })
+    }
+    for i in 0..rows.len() + 1 {
+        let total = i == rows.len()
+        let row = (i + 1).to_u32()
+        let key = if total { "*" } else { rows[i].1.clone() }
+        if total { out.push(Saved { pos: Pos.on(tab, row, 0), content: .Text("Total"), look: bold }) }
+        else {
+            for k in 0..lead {
+                let c = p.rows[k.to_u64()]
+                out.push(Saved {
+                    pos: Pos.on(tab, row, k), content: as_content(rows[i].0[k.to_u64()])
+                    look: d.look(Pos.new(a.r0 + 1, a.c0 + c))
+                })
+            }
+        }
+        let count = if split { cols.len() + 1 } else { 1 }
+        for j in 0..count {
+            let end = !split || j == cols.len()
+            let place = if end { "$key\t*" } else { "$key\t${cols[j].1}" }
+            let t = cells.get(place) ?? Tally {}
+            out.push(Saved { pos: Pos.on(tab, row, lead + j.to_u32()), content: t.result(p.summary), look: value_look })
+        }
+    }
+    out
+}
+
+/// Fills a pivot table's tab from its source again. Answers false if the tab has none, or if
+/// nothing changed.
+pub fn Doc.refresh_pivot(mut d: Doc, tab: u32) -> bool {
+    let p = d.sheet(tab).pivot.clone()
+    let Some(pivot) = p else { return false }
+    let bold = d.book.look_of(Style { bold: true })
+    let cells = pivot_cells(d, pivot, tab, bold)
+    let new: Set<u64> = Set.new()
+    for c in cells { let _ = new.insert(c.pos.key()) }
+    d.book.each_used(Area.all(tab)) { q => if !new.contains(q.key()) { cells.push(Saved { pos: q, content: .Empty, look: 0 }) } }
+    cells.retain { c => d.book.content(c.pos) != c.content || d.book.look(c.pos) != c.look }
+    if cells.is_empty() { return false }
+    d.apply([.Cells(cells)], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
+/// Adds a tab with a pivot table, as one edit. Answers the tab.
+pub fn Doc.add_pivot(mut d: Doc, p: Pivot) -> Option<u32> {
+    if p.source.rows() < 2 || p.value.to_u64() >= p.source.cols() || p.rows.is_empty() { return .None }
+    for c in p.rows { if c.to_u64() >= p.source.cols() { return .None } }
+    for c in p.cols { if c.to_u64() >= p.source.cols() { return .None } }
+    let tab = d.add_tab("Pivot")?
+    let _ = d.set_sheet(tab, Sheet { pivot: .Some(p.clone()), frozen_rows: 1, ..Sheet {} }, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+    let filled = d.refresh_pivot(tab)
+    d.join(if filled { 3 } else { 2 })
+    .Some(tab)
+}

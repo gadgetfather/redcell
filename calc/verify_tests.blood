@@ -122,7 +122,7 @@ test "deleting lines, then putting back what was lost, changes nothing" {
         let rows = t.bool()
         let lost = b.reshape(0, if rows { .DeleteRows { at, count } } else { .DeleteCols { at, count } }) ?? []
         let _ = b.reshape(0, if rows { .InsertRows { at, count } } else { .InsertCols { at, count } })
-        for saved in lost { b.put(saved.pos, saved.content); b.set_style(saved.pos, saved.style) }
+        for saved in lost { b.put(saved.pos, saved.content); b.set_look(saved.pos, saved.look) }
         let _ = b.recalc_all()
         same(b, before)
     }
@@ -161,5 +161,53 @@ test "any formula text compiles or is refused, and never traps" {
         let _ = b.shown(Pos.new(7, 7))
         let _ = rename_tab(src, "Sheet", "")
         rewrite(src, .Copied { rows: 0, cols: 0 }, Scope { tabs: ["Sheet 1"], home: 0, target: 0 }).len() > 0
+    }
+}
+
+priv fn draw_area(mut t: std.Tape) -> Area { let a = draw_pos(mut t); Area.of(a, draw_pos(mut t)) }
+
+/// Makes one random edit of any kind.
+priv fn draw_edit(mut t: std.Tape, mut d: Doc) {
+    let a = draw_area(mut t)
+    let at = t.pick(SPAN).to_u32()
+    let count = t.pick(3).to_u32() + 1
+    match t.pick(16) {
+        0 => { let _ = d.clear(a) }
+        1 => { let _ = d.style_area(a, Patch { bold: .Some(t.bool()), fill: .Some(.Some(t.pick(3).to_u32())) }) }
+        2 => { let clip = d.clip(a, t.bool()); let _ = d.paste(draw_area(mut t), clip, .All) }
+        3 => { let _ = d.fill(a, Area { r1: a.r1 + count, ..a }) }
+        4 => { let _ = d.sort(a, [(a.c0, t.bool())]) }
+        5 => { let _ = d.merge(a, t.bool()) }
+        6 => { let _ = d.reshape(0, .InsertRows { at, count }) }
+        7 => { let _ = d.reshape(0, .DeleteRows { at, count }) }
+        8 => { let _ = d.reshape(0, .InsertCols { at, count }) }
+        9 => { let _ = d.reshape(0, .DeleteCols { at, count }) }
+        10 => { let s = d.layout(0); s.rows.resize(at, at + count, 40.0); s.frozen_rows = at; let _ = d.set_sheet(0, s, a) }
+        11 => { let _ = d.set_filter(0, .Some(Filter { area: a, hidden: [(a.c0, ["3", "word"])] })) }
+        _ => { let p = draw_pos(mut t); let c = draw_content(mut t); let _ = d.type_in(p, c.input()) }
+    }
+}
+
+test "undoing every edit gives back each state, and redoing does too" {
+    verify.property(seed: 31, trials: 300) { mut t =>
+        let d = Doc.new()
+        let states: Vec<(Book, Sheet)> = [(rebuilt(d.book), d.layout(0))]
+        for _i in 0..t.pick(10) + 1 {
+            let before = d.rev
+            draw_edit(mut t, mut d)
+            if d.rev != before { states.push((rebuilt(d.book), d.layout(0))) }
+        }
+        let good = true
+        let n = states.len()
+        for i in 1..n {
+            let _ = d.undo()
+            if !same(d.book, states[n - 1 - i].0) || d.layout(0) != states[n - 1 - i].1 { good = false }
+        }
+        if d.can_undo() { good = false }
+        for i in 1..n {
+            let _ = d.redo()
+            if !same(d.book, states[i].0) || d.layout(0) != states[i].1 { good = false }
+        }
+        good
     }
 }

@@ -202,7 +202,8 @@ pub fn Book.restore_tab(mut s: Book, slot: u32, name: str, at: u64) {
     recompile_qualified(mut s)
 }
 
-priv fn look_slot(mut s: Book, style: Style) -> u32 {
+/// The slot of a style in this book, added if it is new. Comparing slots compares styles.
+pub fn Book.look_of(mut s: Book, style: Style) -> u32 {
     if style == (Style {}) { return 0 }
     let known = s.look_slots.get(style) ?? 0
     if known != 0 { return known }
@@ -270,6 +271,24 @@ pub fn Book.value(s: Book, p: Pos) -> Value { cell_value(s, read_cell(s, p)) }
 
 pub fn Book.style(s: Book, p: Pos) -> Style { s.looks[(read_cell(s, p).meta >> 3).to_u64()] }
 
+/// The slot of a cell's style.
+pub fn Book.look(s: Book, p: Pos) -> u32 { read_cell(s, p).meta >> 3 }
+
+/// The style in a slot that `look` or `look_of` answered.
+pub fn Book.style_at(s: Book, look: u32) -> Style { s.looks[look.to_u64()] }
+
+pub fn Book.set_look(mut s: Book, p: Pos, look: u32) {
+    let cell = read_cell(s, p)
+    let meta = (cell.meta & 7) | (look << 3)
+    if meta != cell.meta { write_cell(mut s, p, Cell { meta, ..cell }) }
+}
+
+/// Whether a cell has no content. A formula that shows nothing still counts as content.
+pub fn Book.is_blank(s: Book, p: Pos) -> bool {
+    let cell = read_cell(s, p)
+    cell.meta & 7 == KIND_EMPTY && cell.formula == 0
+}
+
 /// What was put in a cell.
 pub fn Book.content(s: Book, p: Pos) -> Content {
     let cell = read_cell(s, p)
@@ -290,9 +309,8 @@ pub fn Book.shown(s: Book, p: Pos) -> str {
 }
 
 pub fn Book.set_style(mut s: Book, p: Pos, style: Style) {
-    let cell = read_cell(s, p)
-    let meta = (cell.meta & 7) | (look_slot(mut s, style) << 3)
-    if meta != cell.meta { write_cell(mut s, p, Cell { meta, ..cell }) }
+    let look = s.look_of(style)
+    s.set_look(p, look)
 }
 
 /// How many of a tab's rows and columns hold content or a style: one past the last of each.
@@ -739,10 +757,25 @@ priv fn moved_pos(p: Pos, m: Move) -> Option<Pos> {
     }
 }
 
-/// A cell as it was, to put back.
-pub struct Saved { pub pos: Pos, pub content: Content, pub style: Style }
+/// Where an area lies after its tab changes shape, or nothing if none of it is left.
+pub fn Area.after(a: Area, m: Move) -> Option<Area> {
+    let tab = Pos.new(a.r0, a.c0).tab()
+    let first = Pos.on(tab, 0, 0).col
+    let (c0, c1) = (a.c0 - first, a.c1 - first)
+    let out = match m {
+        .Copied { rows, cols } => (moved(a.r0, rows, MAX_ROWS)?, moved(c0, cols, MAX_COLS)?, moved(a.r1, rows, MAX_ROWS)?, moved(c1, cols, MAX_COLS)?)
+        .InsertRows { at, count } => (after_insert(a.r0, at, count, MAX_ROWS)?, c0, after_insert(a.r1, at, count, MAX_ROWS) ?? (MAX_ROWS - 1).to_u32(), c1)
+        .InsertCols { at, count } => (a.r0, after_insert(c0, at, count, MAX_COLS)?, a.r1, after_insert(c1, at, count, MAX_COLS) ?? (MAX_COLS - 1).to_u32())
+        .DeleteRows { at, count } => { let (lo, hi) = after_delete(a.r0, a.r1, at, count)?; (lo, c0, hi, c1) }
+        .DeleteCols { at, count } => { let (lo, hi) = after_delete(c0, c1, at, count)?; (a.r0, lo, a.r1, hi) }
+    }
+    .Some(Area { r0: out.0, c0: first + out.1, r1: out.2, c1: first + out.3 })
+}
 
-pub fn Book.save(s: Book, p: Pos) -> Saved { Saved { pos: p, content: s.content(p), style: s.style(p) } }
+/// A cell as it was, to put back.
+pub struct Saved { pub pos: Pos, pub content: Content, pub look: u32 = 0 }
+
+pub fn Book.save(s: Book, p: Pos) -> Saved { Saved { pos: p, content: s.content(p), look: s.look(p) } }
 
 /// Inserts or deletes a tab's rows or columns. Cells move, and references in every formula follow
 /// them. Answers what the opposite move alone would not bring back: the deleted cells, and formulas

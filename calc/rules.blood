@@ -1,0 +1,211 @@
+/// What a document can attach to areas: filters, highlights, input rules and charts.
+namespace calc
+
+
+/// Hides rows whose cell in a column shows one of the listed texts. The first row is a header.
+@derive(Eq, Show)
+pub struct Filter {
+    pub area: Area
+    pub hidden: Vec<(u32, Vec<str>)> = []
+}
+
+fn Filter.moved_to(f: Filter, area: Area, m: Move) -> Filter {
+    let hidden: Vec<(u32, Vec<str>)> = []
+    for item in f.hidden {
+        let cell = Area { r0: area.r0, c0: item.0, r1: area.r0, c1: item.0 }
+        let col: Option<Area> = match m { .InsertCols { .. } | .DeleteCols { .. } => cell.after(m), _ => .Some(cell) }
+        if col is .Some(c) { hidden.push((c.c0, item.1.clone())) }
+    }
+    Filter { area, hidden }
+}
+
+/// Which cells a highlight applies to.
+@derive(Eq, Show)
+pub enum When {
+    Greater(f64)
+    Less(f64)
+    Between(f64, f64)
+    Equal(str)
+    NotEqual(str)
+    Contains(str)
+    Blank
+    NotBlank
+    Duplicate
+    /// Every number, colored from the lowest to the highest.
+    Scale { low: u32, high: u32 }
+}
+
+/// Conditional formatting: changes the look of the cells that match.
+@derive(Eq, Show)
+pub struct Highlight {
+    pub area: Area
+    pub when: When
+    pub fill: Option<u32> = .None
+    pub ink: Option<u32> = .None
+    pub bold: bool = false
+}
+
+/// What a cell accepts.
+@derive(Eq, Show)
+pub enum Accept {
+    /// One of these, offered in a menu.
+    OneOf(Vec<str>)
+    /// One of the values in an area, offered in a menu.
+    OneIn(Area)
+    Number { min: Option<f64>, max: Option<f64>, whole: bool }
+    Date
+    /// TRUE or FALSE, shown as a box to tick.
+    Checkbox
+}
+
+@derive(Eq, Show)
+pub struct InputRule { pub area: Area, pub accept: Accept, pub message: str = "" }
+
+@derive(Copy, Eq, Show)
+pub enum ChartKind { Column, Bar, Line, Area, Pie, Scatter }
+
+@derive(Eq, Show)
+pub struct Chart {
+    pub id: u32
+    pub kind: ChartKind
+    /// Categories in the first column, one series in each other column, names in the first row.
+    pub area: Area
+    pub title: str = ""
+    /// Place on the tab, in points.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 480.0
+    pub h: f64 = 300.0
+}
+
+/// What an area holds, worked out once so checking a cell is quick.
+pub struct Facts {
+    low: f64 = 0.0
+    high: f64 = 0.0
+    counts: Map<str, u64> = Map.new()
+}
+
+pub fn Doc.facts(d: Doc, h: Highlight) -> Facts {
+    let f = Facts {}
+    let wants = match h.when { .Duplicate => true, .Scale { .. } => true, _ => false }
+    if !wants { return f }
+    let any = false
+    d.book.each_used(h.area) { p =>
+        if h.when is .Duplicate {
+            let t = std.text.lower(d.book.shown(p))
+            if !t.is_empty() { let n = f.counts.get(t) ?? 0; f.counts.insert(t.clone(), n + 1) }
+        } else if d.book.value(p) is .Num(x) {
+            if !any || x < f.low { f.low = x }
+            if !any || x > f.high { f.high = x }
+            any = true
+        }
+    }
+    f
+}
+
+priv fn blend(low: u32, high: u32, t: f64) -> u32 {
+    let out: u32 = 0
+    for shift in [0u32, 8, 16] {
+        let a = ((low >> shift) & 255).to_f64()
+        let b = ((high >> shift) & 255).to_f64()
+        out |= (a + (b - a) * t).round().to_u32() << shift
+    }
+    out
+}
+
+/// The fill a highlight gives a cell with this value, or `.None` if it does not match. The inner
+/// option is empty when it matches but leaves the fill alone.
+pub fn Highlight.check(h: Highlight, v: Value, shown: str, f: Facts) -> Option<Option<u32>> {
+    let hit = match h.when {
+        .Greater(x) => v is .Num(n) && n > x
+        .Less(x) => v is .Num(n) && n < x
+        .Between(a, b) => v is .Num(n) && n >= a && n <= b
+        .Equal(t) => matches(v, shown, t)
+        .NotEqual(t) => !(v is .Empty) && !matches(v, shown, t)
+        .Contains(t) => std.text.lower(shown).contains(std.text.lower(t))
+        .Blank => shown.is_empty()
+        .NotBlank => !shown.is_empty()
+        .Duplicate => !shown.is_empty() && (f.counts.get(std.text.lower(shown)) ?? 0) > 1
+        .Scale { low, high } => {
+            if v is .Num(n) {
+                let t = if f.high > f.low { (n - f.low) / (f.high - f.low) } else { 0.5 }
+                return .Some(.Some(blend(low, high, std.num.clamp(t, 0.0, 1.0))))
+            }
+            false
+        }
+    }
+    if hit { .Some(h.fill) } else { .None }
+}
+
+priv fn matches(v: Value, shown: str, want: str) -> bool {
+    if v is .Num(n) && parse_input(want).content is .Num(x) { return n == x }
+    std.text.lower(shown) == std.text.lower(want)
+}
+
+/// The input rule on a cell. A later rule wins over an earlier one.
+pub fn Doc.input_rule(d: Doc, p: Pos) -> Option<InputRule> {
+    let rules = d.sheet(p.tab()).inputs.len()
+    while rules > 0 {
+        rules -= 1
+        if d.sheet(p.tab()).inputs[rules].area.contains(p) { return .Some(d.sheet(p.tab()).inputs[rules].clone()) }
+    }
+    .None
+}
+
+/// What a cell's menu offers.
+pub fn Doc.choices(d: Doc, p: Pos) -> Vec<str> {
+    match d.input_rule(p) {
+        .Some(r) => match r.accept {
+            .OneOf(list) => list.clone()
+            .OneIn(a) => {
+                let out: Vec<str> = []
+                let seen: Set<str> = Set.new()
+                d.book.each_used(a) { q =>
+                    let t = d.shown(q)
+                    if !t.is_empty() && out.len() < 1000 && seen.insert(t.clone()) { out.push(t) }
+                }
+                out
+            }
+            _ => []
+        }
+        .None => []
+    }
+}
+
+/// Why a cell does not accept this, or nothing if it does. Blank and formulas are always fine.
+pub fn Doc.refusal(d: Doc, p: Pos, c: Content) -> Option<str> {
+    let r = d.input_rule(p)?
+    if c is .Empty | .Formula(_) { return .None }
+    let ok = match r.accept {
+        .OneOf(_) | .OneIn(_) => {
+            let v: Value = match c { .Num(x) => .Num(x), .Bool(b) => .Bool(b), .Text(t) => .Text(t.clone()), _ => .Empty }
+            let t = std.text.lower(v.show_as(d.style(p)))
+            d.choices(p).any { x => std.text.lower(x) == t }
+        }
+        .Number { min, max, whole } => c is .Num(x) && x >= (min ?? x) && x <= (max ?? x) && (!whole || x == x.trunc())
+        .Date => c is .Num(x) && x >= 0.0 && x < LAST_DATE + 1.0
+        .Checkbox => c is .Bool(_)
+    }
+    if ok { return .None }
+    if !r.message.is_empty() { return .Some(r.message.clone()) }
+    .Some(match r.accept {
+        .OneOf(_) | .OneIn(_) => "Choose a value from the cell's list."
+        .Number { whole, .. } => if whole { "Enter a whole number in the allowed range." } else { "Enter a number in the allowed range." }
+        .Date => "Enter a date, such as 2026-12-26."
+        .Checkbox => "Enter TRUE or FALSE."
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Summary { Sum, Count, Average, Min, Max }
+
+/// A pivot table, which fills its tab from `source`. Columns count from the source's first.
+@derive(Eq, Show)
+pub struct Pivot {
+    /// Names in the first row, one record in each other row.
+    pub source: Area
+    pub rows: Vec<u32>
+    pub cols: Vec<u32> = []
+    pub value: u32
+    pub summary: Summary = .Sum
+}

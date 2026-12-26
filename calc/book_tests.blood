@@ -82,7 +82,7 @@ test "deleting rows and undoing it by hand" {
     let .Some(lost) = b.reshape(0, .DeleteRows { at: 1, count: 1 }) else { fail_test(); return }
     assert b.content(at2("B4")) == .Formula("=SUM(A1:A2)+#REF!")
     let _ = b.reshape(0, .InsertRows { at: 1, count: 1 })
-    for saved in lost { b.put(saved.pos, saved.content); b.set_style(saved.pos, saved.style) }
+    for saved in lost { b.put(saved.pos, saved.content); b.set_look(saved.pos, saved.look) }
     let _ = b.recalc_all()
     assert b.shown(at2("B5")) == "8"
 }

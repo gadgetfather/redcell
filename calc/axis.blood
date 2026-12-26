@@ -1,0 +1,148 @@
+/// The sizes of rows or columns, and where each one starts.
+namespace calc
+
+/// A row or column that differs from the rest.
+@derive(Copy, Eq, Show)
+pub struct Line {
+    pub ix: u32
+    /// In points; 0 is the axis's normal size.
+    pub size: f32 = 0.0
+    /// Hidden by hand.
+    pub hidden: bool = false
+    /// Hidden by a filter.
+    pub filtered: bool = false
+}
+
+/// Only lines that differ take memory, so a million plain rows cost nothing.
+@derive(Eq, Show)
+pub struct Axis {
+    pub normal: f32
+    pub limit: u32
+    /// Sorted by index.
+    priv lines: Vec<Line> = []
+    /// How much further each line starts than it would if all before it were normal.
+    priv extra: Vec<f64> = []
+}
+
+pub fn Axis.new(normal: f32, limit: u64) -> Axis { Axis { normal, limit: limit.to_u32() } }
+
+pub fn Axis.lines(a: Axis) -> Vec<Line> { a.lines.clone() }
+
+/// The number of kept lines with an index below `ix`.
+priv fn below(a: Axis, ix: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = a.lines.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if a.lines[mid].ix < ix { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn shown_size(a: Axis, l: Line) -> f32 {
+    if l.hidden || l.filtered { 0.0 } else if l.size > 0.0 { l.size } else { a.normal }
+}
+
+pub fn Axis.line(a: Axis, ix: u32) -> Line {
+    let k = below(a, ix)
+    if k < a.lines.len() && a.lines[k].ix == ix { a.lines[k] } else { Line { ix } }
+}
+
+/// How much room a line takes: nothing if it is hidden.
+pub fn Axis.size(a: Axis, ix: u32) -> f32 { shown_size(a, a.line(ix)) }
+
+/// Where a line starts, in points from the first.
+pub fn Axis.start(a: Axis, ix: u32) -> f64 {
+    let k = below(a, ix)
+    let plain = ix.to_f64() * a.normal.to_f64()
+    if k == 0 { return plain }
+    let l = a.lines[k - 1]
+    plain + a.extra[k - 1] + (shown_size(a, l) - a.normal).to_f64()
+}
+
+/// The line that covers a point: the last one that starts at or before it and is not hidden.
+pub fn Axis.at(a: Axis, y: f64) -> u32 {
+    if !(y > 0.0) { return a.next_shown(0, true) }
+    let lo: u32 = 0
+    let hi = a.limit - 1
+    while lo < hi {
+        let mid = lo + (hi - lo + 1) / 2
+        if a.start(mid) <= y { lo = mid } else { hi = mid - 1 }
+    }
+    a.next_shown(lo, false)
+}
+
+/// `ix`, or the nearest line that shows: forward first, or backward first.
+pub fn Axis.next_shown(a: Axis, ix: u32, forward: bool) -> u32 {
+    for way in [forward, !forward] {
+        let at = ix
+        loop {
+            if a.size(at) > 0.0 { return at }
+            if way { if at + 1 >= a.limit { break }; at += 1 } else { if at == 0 { break }; at -= 1 }
+        }
+    }
+    ix
+}
+
+priv fn measure(mut a: Axis) {
+    a.lines.retain { l => l.size > 0.0 || l.hidden || l.filtered }
+    let total: f64 = 0.0
+    let extra: Vec<f64> = Vec.with_capacity(a.lines.len())
+    for l in a.lines {
+        extra.push(total)
+        total += (shown_size(a, l) - a.normal).to_f64()
+    }
+    a.extra = extra
+}
+
+/// Puts lines in, replacing those with the same index. They must be sorted by index.
+pub fn Axis.put(mut a: Axis, new: Vec<Line>) {
+    let out: Vec<Line> = Vec.with_capacity(a.lines.len() + new.len())
+    let i: u64 = 0
+    for l in new {
+        while i < a.lines.len() && a.lines[i].ix < l.ix { out.push(a.lines[i]); i += 1 }
+        if i < a.lines.len() && a.lines[i].ix == l.ix { i += 1 }
+        out.push(l)
+    }
+    while i < a.lines.len() { out.push(a.lines[i]); i += 1 }
+    a.lines = out
+    measure(mut a)
+}
+
+/// Sizes lines `from..=to`. A size of 0 goes back to normal.
+pub fn Axis.resize(mut a: Axis, from: u32, to: u32, size: f32) {
+    let new: Vec<Line> = []
+    for ix in from..=to { new.push(Line { size, ..a.line(ix) }) }
+    a.put(new)
+}
+
+pub fn Axis.hide(mut a: Axis, from: u32, to: u32, hidden: bool) {
+    let new: Vec<Line> = []
+    for ix in from..=to { new.push(Line { hidden, ..a.line(ix) }) }
+    a.put(new)
+}
+
+/// Hides exactly these lines by filter, sorted, and shows any others a filter hid.
+pub fn Axis.filter(mut a: Axis, gone: Vec<u32>) {
+    let old: Vec<Line> = []
+    for l in a.lines { if l.filtered { old.push(Line { filtered: false, ..l }) } }
+    a.put(old)
+    let new: Vec<Line> = Vec.with_capacity(gone.len())
+    for ix in gone { new.push(Line { filtered: true, ..a.line(ix) }) }
+    a.put(new)
+}
+
+/// Makes room for `count` lines at `at`, or takes them out.
+pub fn Axis.shift(mut a: Axis, at: u32, count: u32, insert: bool) {
+    let out: Vec<Line> = []
+    for l in a.lines {
+        if l.ix < at { out.push(l); continue }
+        if insert {
+            if l.ix < a.limit - count { out.push(Line { ix: l.ix + count, ..l }) }
+        } else if l.ix >= at + count {
+            out.push(Line { ix: l.ix - count, ..l })
+        }
+    }
+    a.lines = out
+    measure(mut a)
+}

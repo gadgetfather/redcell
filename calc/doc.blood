@@ -1,0 +1,324 @@
+/// A document: a book, how each tab is laid out, and its history.
+namespace calc
+
+
+pub const ROW_HEIGHT: f32 = 24.0
+pub const COL_WIDTH: f32 = 100.0
+
+/// Everything about a tab besides its cells. Areas use the same columns as `Pos`.
+@derive(Eq, Show)
+pub struct Sheet {
+    pub rows: Axis = Axis.new(ROW_HEIGHT, MAX_ROWS)
+    pub cols: Axis = Axis.new(COL_WIDTH, MAX_COLS)
+    /// Rows and columns that stay in view.
+    pub frozen_rows: u32 = 0
+    pub frozen_cols: u32 = 0
+    /// Cells shown as one. The top left cell holds the content.
+    pub merges: Vec<Area> = []
+    /// Styles of whole columns, by local column: a cell without a style of its own shows this.
+    pub col_looks: Vec<(u32, u32)> = []
+    pub filter: Option<Filter> = .None
+    pub highlights: Vec<Highlight> = []
+    pub inputs: Vec<InputRule> = []
+    pub charts: Vec<Chart> = []
+    /// Set on a tab that a pivot table fills.
+    pub pivot: Option<Pivot> = .None
+}
+
+/// A change that can be applied. Applying one answers the change that reverses it.
+pub enum Step {
+    /// Puts these cells. No place may appear twice.
+    Cells(Vec<Saved>)
+    Layout { tab: u32, sheet: Sheet }
+    /// Inserts or deletes rows or columns, then puts cells back where they were.
+    Shape { tab: u32, move_by: Move, cells: Vec<Saved>, sheet: Option<Sheet> }
+    AddTab { name: str }
+    RemoveTab { tab: u32 }
+    RestoreTab { tab: u32, name: str, at: u64, cells: Vec<Saved>, sheet: Sheet }
+    RenameTab { tab: u32, name: str }
+    MoveTab { tab: u32, at: u64 }
+}
+
+/// One edit, as the steps that reverse it, and the cells it was about.
+priv struct Entry { steps: Vec<Step>, area: Area, id: u64 }
+
+priv const HISTORY: u64 = 200
+
+pub struct Doc {
+    pub book: Book
+    priv sheets: Vec<Sheet> = [Sheet {}]
+    priv done: Vec<Entry> = []
+    priv undone: Vec<Entry> = []
+    /// Counts edits, undo and redo, so a view knows when to look again.
+    pub rev: u64 = 0
+    priv next_id: u64 = 1
+    priv saved_id: u64 = 0
+    /// What an opened file had that this document cannot hold, in words for a person.
+    pub losses: Vec<str> = []
+}
+
+pub fn Doc.new() -> Doc { Doc { book: Book.new() } }
+
+pub fn Doc.sheet(d: Doc, tab: u32) -> view Sheet { d.sheets[tab.to_u64()] }
+
+/// A tab's layout to change and hand to `set_sheet`.
+pub fn Doc.layout(d: Doc, tab: u32) -> Sheet { d.sheets[tab.to_u64()].clone() }
+
+/// Replaces a tab's layout without history, for loading files.
+pub fn Doc.load_sheet(mut d: Doc, tab: u32, sheet: Sheet) {
+    while d.sheets.len() <= tab.to_u64() { d.sheets.push(Sheet {}) }
+    d.sheets[tab.to_u64()] = sheet.clone()
+}
+
+/// The style slot a cell shows: its own, or its column's.
+pub fn Doc.look(d: Doc, p: Pos) -> u32 {
+    let own = d.book.look(p)
+    if own != 0 { return own }
+    let col = p.local_col()
+    for item in d.sheets[p.tab().to_u64()].col_looks { if item.0 == col { return item.1 } }
+    0
+}
+
+pub fn Doc.style(d: Doc, p: Pos) -> Style { d.book.style_at(d.look(p)) }
+
+/// The text a cell shows.
+pub fn Doc.shown(d: Doc, p: Pos) -> str {
+    match d.book.value(p) {
+        .Empty => ""
+        v => v.show_as(d.style(p))
+    }
+}
+
+/// Whether there are changes since `mark_saved`.
+pub fn Doc.is_changed(d: Doc) -> bool { last_id(d) != d.saved_id }
+
+pub fn Doc.mark_saved(mut d: Doc) { d.saved_id = last_id(d) }
+
+priv fn last_id(d: Doc) -> u64 { if d.done.is_empty() { 0 } else { d.done[d.done.len() - 1].id } }
+
+priv fn put_cells(mut d: Doc, cells: Vec<Saved>) {
+    let places: Vec<Pos> = Vec.with_capacity(cells.len())
+    for c in cells {
+        if d.book.content(c.pos) != c.content { d.book.put(c.pos, c.content); places.push(c.pos) }
+        d.book.set_look(c.pos, c.look)
+    }
+    if !places.is_empty() { let _ = d.book.recalc(places) }
+}
+
+priv fn opposite(m: Move) -> Move {
+    match m {
+        .InsertRows { at, count } => .DeleteRows { at, count }
+        .DeleteRows { at, count } => .InsertRows { at, count }
+        .InsertCols { at, count } => .DeleteCols { at, count }
+        .DeleteCols { at, count } => .InsertCols { at, count }
+        .Copied { rows, cols } => .Copied { rows: -rows, cols: -cols }
+    }
+}
+
+/// Moves everything in a layout that points at rows or columns.
+priv fn reshape_sheet(mut s: Sheet, m: Move) {
+    match m {
+        .InsertRows { at, count } => { s.rows.shift(at, count, true); if at < s.frozen_rows { s.frozen_rows += count } }
+        .DeleteRows { at, count } => {
+            s.rows.shift(at, count, false)
+            if at < s.frozen_rows { s.frozen_rows -= std.num.min(count, s.frozen_rows - at) }
+        }
+        .InsertCols { at, count } => { s.cols.shift(at, count, true); if at < s.frozen_cols { s.frozen_cols += count } }
+        .DeleteCols { at, count } => {
+            s.cols.shift(at, count, false)
+            if at < s.frozen_cols { s.frozen_cols -= std.num.min(count, s.frozen_cols - at) }
+        }
+        .Copied { .. } => return
+    }
+    s.merges = moved_areas(s.merges, m)
+    s.merges.retain { a => a.rows() > 1 || a.cols() > 1 }
+    let looks: Vec<(u32, u32)> = []
+    for item in s.col_looks {
+        let a = Area { r0: 0, c0: item.0, r1: 0, c1: item.0 }
+        if m is .InsertCols { .. } | .DeleteCols { .. } {
+            if a.after(m) is .Some(b) { looks.push((b.c0, item.1)) }
+        } else { looks.push(item) }
+    }
+    s.col_looks = looks
+    if s.filter is .Some(f) {
+        s.filter = if f.area.after(m) is .Some(area) { .Some(f.moved_to(area, m)) } else { .None }
+        if s.filter.is_none() { s.rows.filter([]) }
+    }
+    let highlights: Vec<Highlight> = []
+    for h in s.highlights { if h.area.after(m) is .Some(area) { highlights.push(Highlight { area, ..h.clone() }) } }
+    s.highlights = highlights
+    let inputs: Vec<InputRule> = []
+    for r in s.inputs {
+        let rule = r.clone()
+        if r.area.after(m) is .Some(area) { rule.area = area } else { continue }
+        inputs.push(rule)
+    }
+    s.inputs = inputs
+    let charts: Vec<Chart> = []
+    for c in s.charts { if c.area.after(m) is .Some(area) { charts.push(Chart { area, ..c.clone() }) } }
+    s.charts = charts
+    if s.pivot is .Some(p) {
+        s.pivot = if p.source.after(m) is .Some(source) { .Some(Pivot { source, ..p.clone() }) } else { .None }
+    }
+}
+
+priv fn moved_areas(areas: Vec<Area>, m: Move) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for a in areas { if a.after(m) is .Some(b) { out.push(b) } }
+    out
+}
+
+/// Applies a step and answers the one that reverses it, or nothing if it cannot be done.
+priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
+    match step {
+        .Cells(cells) => {
+            let old: Vec<Saved> = Vec.with_capacity(cells.len())
+            for c in cells { old.push(d.book.save(c.pos)) }
+            put_cells(mut d, cells)
+            .Some(.Cells(old))
+        }
+        .Layout { tab, sheet } => {
+            let old = std.mem.replace(mut d.sheets[tab.to_u64()], sheet.clone())
+            .Some(.Layout { tab, sheet: old })
+        }
+        .Shape { tab, move_by, cells, sheet } => {
+            let lost = d.book.reshape(tab, move_by)?
+            let old = d.sheets[tab.to_u64()].clone()
+            if sheet is .Some(s) { d.sheets[tab.to_u64()] = s.clone() } else { reshape_sheet(mut d.sheets[tab.to_u64()], move_by) }
+            put_cells(mut d, cells)
+            .Some(.Shape { tab, move_by: opposite(move_by), cells: lost, sheet: .Some(old) })
+        }
+        .AddTab { name } => {
+            let tab = d.book.add_tab(name)?
+            d.load_sheet(tab, Sheet {})
+            .Some(.RemoveTab { tab })
+        }
+        .RemoveTab { tab } => {
+            let at = d.book.tabs().index_of(tab) catch { NotFound {} => return .None }
+            let cells: Vec<Saved> = []
+            d.book.each_used(Area.all(tab)) { p => cells.push(d.book.save(p)) }
+            // Formulas elsewhere that name this tab are about to lose their references.
+            d.book.each_formula { p, src => if p.tab() != tab && src.contains("!") { cells.push(d.book.save(p)) } }
+            let name = d.book.tab_name(tab)
+            if !d.book.remove_tab(tab) { return .None }
+            let sheet = std.mem.replace(mut d.sheets[tab.to_u64()], Sheet {})
+            .Some(.RestoreTab { tab, name, at, cells, sheet })
+        }
+        .RestoreTab { tab, name, at, cells, sheet } => {
+            d.book.restore_tab(tab, name, at)
+            d.load_sheet(tab, sheet)
+            put_cells(mut d, cells)
+            .Some(.RemoveTab { tab })
+        }
+        .RenameTab { tab, name } => {
+            let old = d.book.tab_name(tab)
+            d.book.rename_tab(tab, name)
+            .Some(.RenameTab { tab, name: old })
+        }
+        .MoveTab { tab, at } => {
+            let old = d.book.tabs().index_of(tab) catch { NotFound {} => return .None }
+            d.book.move_tab(tab, at)
+            .Some(.MoveTab { tab, at: old })
+        }
+    }
+}
+
+priv fn turn_all(mut d: Doc, steps: Vec<Step>) -> Option<Vec<Step>> {
+    let back: Vec<Step> = []
+    for step in steps {
+        if turn(mut d, step) is .Some(b) { back.push(b); continue }
+        // Leave nothing half done.
+        back.reverse()
+        for b in back { let _ = turn(mut d, b) }
+        return .None
+    }
+    back.reverse()
+    .Some(back)
+}
+
+/// Makes one edit, which `undo` takes back as a whole. Answers whether it could be done.
+pub fn Doc.apply(mut d: Doc, steps: Vec<Step>, area: Area) -> bool {
+    if steps.is_empty() { return false }
+    let Some(back) = turn_all(mut d, steps) else { return false }
+    d.undone.clear()
+    if d.done.len() >= HISTORY { let _ = d.done.try_remove(0) }
+    d.done.push(Entry { steps: back, area, id: d.next_id })
+    d.next_id += 1
+    d.rev += 1
+    true
+}
+
+/// Takes back the last edit and answers the cells it was about.
+pub fn Doc.undo(mut d: Doc) -> Option<Area> {
+    let e = d.done.try_pop()?
+    if turn_all(mut d, e.steps) is .Some(back) { d.undone.push(Entry { steps: back, area: e.area, id: e.id }) }
+    d.rev += 1
+    .Some(e.area)
+}
+
+pub fn Doc.redo(mut d: Doc) -> Option<Area> {
+    let e = d.undone.try_pop()?
+    if turn_all(mut d, e.steps) is .Some(back) { d.done.push(Entry { steps: back, area: e.area, id: e.id }) }
+    d.rev += 1
+    .Some(e.area)
+}
+
+/// Makes the last `n` edits undo as one.
+fn Doc.join(mut d: Doc, n: u64) {
+    let steps: Vec<Step> = []
+    let last = std.num.min(n, d.done.len())
+    if last < 2 { return }
+    let kept: Option<Entry> = .None
+    for _i in 0..last {
+        if d.done.try_pop() is .Some(e) {
+            for s in e.steps { steps.push(s.clone()) }
+            if kept.is_none() { kept = .Some(e) }
+        }
+    }
+    if kept is .Some(e) { d.done.push(Entry { steps, area: e.area, id: e.id }) }
+}
+
+pub fn Doc.can_undo(d: Doc) -> bool { !d.done.is_empty() }
+pub fn Doc.can_redo(d: Doc) -> bool { !d.undone.is_empty() }
+
+/// The merged area a cell is in, or the cell alone.
+pub fn Doc.merged(d: Doc, p: Pos) -> Area {
+    for a in d.sheets[p.tab().to_u64()].merges { if a.contains(p) { return a } }
+    Area.of(p, p)
+}
+
+/// `a`, grown until it cuts through no merged area.
+pub fn Doc.whole(d: Doc, a: Area) -> Area {
+    let out = a
+    loop {
+        let before = out
+        for m in d.sheets[Pos.new(a.r0, a.c0).tab().to_u64()].merges {
+            if m.overlaps(out) { out = out.union(m) }
+        }
+        if out == before { return out }
+    }
+}
+
+pub fn Area.overlaps(a: Area, b: Area) -> bool { a.r0 <= b.r1 && b.r0 <= a.r1 && a.c0 <= b.c1 && b.c0 <= a.c1 }
+
+pub fn Area.union(a: Area, b: Area) -> Area {
+    Area {
+        r0: std.num.min(a.r0, b.r0), c0: std.num.min(a.c0, b.c0)
+        r1: std.num.max(a.r1, b.r1), c1: std.num.max(a.c1, b.c1)
+    }
+}
+
+pub fn Area.first(a: Area) -> Pos { Pos.new(a.r0, a.c0) }
+pub fn Area.tab(a: Area) -> u32 { a.first().tab() }
+/// Whether it covers every row, or every column, of its tab.
+pub fn Area.is_cols(a: Area) -> bool { a.rows() == MAX_ROWS }
+pub fn Area.is_rows(a: Area) -> bool { a.cols() == MAX_COLS }
+
+/// The part of an area within the used cells of its tab, so work on whole columns stays small.
+pub fn Doc.used(d: Doc, a: Area) -> Option<Area> {
+    let (rows, cols) = d.book.extent(a.tab())
+    if rows == 0 || cols == 0 { return .None }
+    let last = Pos.on(a.tab(), (rows - 1).to_u32(), (cols - 1).to_u32())
+    if a.r0 > last.row || a.c0 > last.col { return .None }
+    .Some(Area { r1: std.num.min(a.r1, last.row), c1: std.num.min(a.c1, last.col), ..a })
+}

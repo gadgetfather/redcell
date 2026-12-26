@@ -28,6 +28,7 @@ On Linux, `calc` needs only Clang. Building `app` there needs Clang 19 and the p
 - A column in a `Pos` counts across tabs. Build one with `Pos.on(tab, row, col)`, and use `local_col` for the letter.
 - Text from a file or a person must never trap. Check sizes before arithmetic; Blood traps on overflow.
 - Never drop something from an opened file silently. Keep it, or tell the person.
+- Do not use Blood's cryptography or TLS, directly or through a package: both are unaudited. Redcell works on local files and needs no network.
 - A change to recalculation or references needs a property in `calc/verify_tests.blood`, not only examples.
 - When a property fails, replay it with the token it prints before changing code.
 

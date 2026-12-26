@@ -1,0 +1,669 @@
+/// The edits a person or an agent makes to a document. Each is one step of undo.
+namespace calc
+
+/// Changes to a style. What is left out stays as it is.
+@derive(Copy, Eq, Show)
+pub struct Patch {
+    pub bold: Option<bool> = .None
+    pub italic: Option<bool> = .None
+    pub underline: Option<bool> = .None
+    pub strike: Option<bool> = .None
+    pub wrap: Option<bool> = .None
+    pub size: Option<u32> = .None
+    pub align: Option<Align> = .None
+    pub format: Option<Format> = .None
+    pub decimals: Option<u32> = .None
+    pub currency: Option<u32> = .None
+    /// `.Some(.None)` takes the color away.
+    pub fill: Option<Option<u32>> = .None
+    pub ink: Option<Option<u32>> = .None
+}
+
+pub fn Patch.on(p: Patch, s: Style) -> Style {
+    Style {
+        bold: p.bold ?? s.bold, italic: p.italic ?? s.italic, underline: p.underline ?? s.underline
+        strike: p.strike ?? s.strike, wrap: p.wrap ?? s.wrap, size: p.size ?? s.size
+        align: p.align ?? s.align, format: p.format ?? s.format
+        decimals: std.num.min(p.decimals ?? s.decimals, 9), currency: p.currency ?? s.currency
+        fill: p.fill ?? s.fill, ink: p.ink ?? s.ink
+        ..s
+    }
+}
+
+/// Puts typed text in a cell. Answers why not, if the cell's input rule refuses it.
+pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
+    let t = parse_input(text)
+    if d.refusal(p, t.content) is .Some(why) { return .Some(why) }
+    if t.content == d.book.content(p) { return .None }
+    let own = d.book.look(p)
+    let style = d.style(p)
+    let look = if t.format.is_some() && t.restyle(style) != style { d.book.look_of(t.restyle(style)) } else { own }
+    let _ = d.apply([.Cells([Saved { pos: p, content: t.content, look }])], Area.of(p, p))
+    .None
+}
+
+/// Puts many contents at once. A place given twice keeps the last.
+pub fn Doc.put_all(mut d: Doc, cells: Vec<(Pos, Content)>) -> bool {
+    if cells.is_empty() { return false }
+    let last: Map<u64, u64> = Map.new()
+    for i in 0..cells.len() { last.insert(cells[i].0.key(), i) }
+    let out: Vec<Saved> = Vec.with_capacity(cells.len())
+    let area = Area.of(cells[0].0, cells[0].0)
+    for i in 0..cells.len() {
+        let p = cells[i].0
+        if (last.get(p.key()) ?? i) != i { continue }
+        out.push(Saved { pos: p, content: cells[i].1.clone(), look: d.book.look(p) })
+        area = area.union(Area.of(p, p))
+    }
+    d.apply([.Cells(out)], area)
+}
+
+fn Pos.key(p: Pos) -> u64 { (p.row.to_u64() << 32) | p.col.to_u64() }
+
+/// The places of an area's used cells.
+priv fn used_places(d: Doc, a: Area) -> Vec<Pos> {
+    let out: Vec<Pos> = []
+    d.book.each_used(a) { p => out.push(p) }
+    out
+}
+
+/// Empties cells and keeps their styles.
+pub fn Doc.clear(mut d: Doc, a: Area) -> bool {
+    let cells: Vec<Saved> = []
+    for p in used_places(d, a) {
+        if !d.book.is_blank(p) { cells.push(Saved { pos: p, content: .Empty, look: d.book.look(p) }) }
+    }
+    if cells.is_empty() { return false }
+    d.apply([.Cells(cells)], a)
+}
+
+/// Applies `change` to the style of every cell in an area. Whole columns get a column style too, so
+/// cells filled in later follow it.
+priv fn restyle(mut d: Doc, a: Area, change: |Style| -> Style) -> bool {
+    let steps: Vec<Step> = []
+    let cells: Vec<Saved> = []
+    // Areas repeat a few styles many times.
+    let known: Map<u32, u32> = Map.new()
+    let places: Vec<Pos> = []
+    if a.is_cols() {
+        let sheet = d.layout(a.tab())
+        let looks: Vec<(u32, u32)> = []
+        let first = a.first().local_col()
+        let last = first + (a.c1 - a.c0)
+        for item in sheet.col_looks { if item.0 < first || item.0 > last { looks.push(item) } }
+        for col in first..=last {
+            let old: u32 = 0
+            for item in sheet.col_looks { if item.0 == col { old = item.1 } }
+            let look = d.book.look_of(change(d.book.style_at(old)))
+            if look != 0 { looks.push((col, look)) }
+        }
+        for p in used_places(d, a) { if d.book.look(p) != 0 { places.push(p) } }
+        sheet.col_looks = looks
+        steps.push(.Layout { tab: a.tab(), sheet })
+    } else {
+        // Whole rows are styled as far as the sheet is used, and a little past the first screen.
+        let (_rows, cols) = d.book.extent(a.tab())
+        let first = Pos.on(a.tab(), 0, 0).col
+        let c1 = if a.is_rows() { first + std.num.max(cols, 40).to_u32() - 1 } else { a.c1 }
+        for r in a.r0..=a.r1 { for c in a.c0..=c1 { places.push(Pos.new(r, c)) } }
+    }
+    for p in places {
+        let old = d.look(p)
+        let look = known.get(old) ?? std.u32.MAX
+        if look == std.u32.MAX {
+            look = d.book.look_of(change(d.book.style_at(old)))
+            known.insert(old, look)
+        }
+        if look != d.book.look(p) { cells.push(Saved { pos: p, content: d.book.content(p), look }) }
+    }
+    if !cells.is_empty() { steps.push(.Cells(cells)) }
+    d.apply(steps, a)
+}
+
+pub fn Doc.style_area(mut d: Doc, a: Area, patch: Patch) -> bool { restyle(mut d, a, { s => patch.on(s) }) }
+
+@derive(Copy, Eq, Show)
+pub enum Edges { None, All, Outside, Top, Bottom, Left, Right }
+
+/// Draws or removes borders.
+pub fn Doc.border(mut d: Doc, area: Area, edges: Edges, rgb: u32) -> bool {
+    let a = if area.is_cols() || area.is_rows() { d.used(area) ?? return false } else { area }
+    let cells: Vec<Saved> = []
+    let ink: Option<u32> = .Some(rgb)
+    for r in a.r0..=a.r1 {
+        for c in a.c0..=a.c1 {
+            let p = Pos.new(r, c)
+            let s = d.style(p)
+            let (t, b, l, e) = (r == a.r0, r == a.r1, c == a.c0, c == a.c1)
+            match edges {
+                .None => { s.top = .None; s.bottom = .None; s.left = .None; s.right = .None }
+                .All => { s.top = ink; s.bottom = ink; s.left = ink; s.right = ink }
+                .Outside => {
+                    if t { s.top = ink }
+                    if b { s.bottom = ink }
+                    if l { s.left = ink }
+                    if e { s.right = ink }
+                }
+                .Top => { if t { s.top = ink } }
+                .Bottom => { if b { s.bottom = ink } }
+                .Left => { if l { s.left = ink } }
+                .Right => { if e { s.right = ink } }
+            }
+            let look = d.book.look_of(s)
+            if look != d.book.look(p) { cells.push(Saved { pos: p, content: d.book.content(p), look }) }
+        }
+    }
+    if cells.is_empty() { return false }
+    d.apply([.Cells(cells)], a)
+}
+
+/// Copied cells, and the same as text for other apps.
+pub struct Clip {
+    pub text: str
+    pub area: Area
+    pub cut: bool = false
+    priv cells: Vec<Saved> = []
+    priv merges: Vec<Area> = []
+}
+
+/// An area as lines of tab-separated text, the way spreadsheets put it on the clipboard.
+pub fn Doc.tsv(d: Doc, a: Area) -> str {
+    let out: str = ""
+    for r in a.r0..=a.r1 {
+        if r > a.r0 { out.push("\n") }
+        for c in a.c0..=a.c1 {
+            if c > a.c0 { out.push("\t") }
+            let t = d.shown(Pos.new(r, c))
+            if t.contains("\t") || t.contains("\n") || t.contains("\"") {
+                out.push("\""); out.push(t.replace("\"", "\"\"")); out.push("\"")
+            } else { out.push(t) }
+        }
+    }
+    out
+}
+
+pub fn Doc.clip(d: Doc, area: Area, cut: bool) -> Clip {
+    let a = if area.is_cols() || area.is_rows() { d.used(area) ?? Area.of(area.first(), area.first()) } else { area }
+    let cells: Vec<Saved> = []
+    for r in a.r0..=a.r1 {
+        for c in a.c0..=a.c1 {
+            let p = Pos.new(r, c)
+            cells.push(Saved { look: d.look(p), ..d.book.save(p) })
+        }
+    }
+    let merges: Vec<Area> = []
+    for m in d.sheet(a.tab()).merges { if a.contains(m.first()) { merges.push(m) } }
+    Clip { text: d.tsv(a), area: a, cut, cells, merges }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Paste { All, Values, Styles }
+
+/// Pastes at `at`. An area that holds the copied one a whole number of times is filled with it.
+/// Answers the area pasted over, or nothing if it does not fit.
+pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> {
+    let (rows, cols) = (clip.area.rows(), clip.area.cols())
+    let bounded = d.sheet(at.tab()).merges.len() == 0 || at != d.merged(at.first())
+    let fits = bounded && at.rows() % rows == 0 && at.cols() % cols == 0 && at.rows() * at.cols() <= 4_000_000 && !clip.cut
+    let (down, across): (u64, u64) = if fits { (at.rows() / rows, at.cols() / cols) } else { (1, 1) }
+    let first = at.first()
+    if first.row.to_u64() + rows * down > MAX_ROWS || first.local_col().to_u64() + cols * across > MAX_COLS { return .None }
+    let target = Area {
+        r0: first.row, c0: first.col
+        r1: first.row + (rows * down - 1).to_u32(), c1: first.col + (cols * across - 1).to_u32()
+    }
+    let steps: Vec<Step> = []
+    if clip.cut {
+        let gone: Vec<Saved> = []
+        for c in clip.cells { gone.push(Saved { pos: c.pos, content: .Empty, look: 0 }) }
+        steps.push(.Cells(gone))
+        let mine: Vec<Area> = []
+        for m in d.sheet(clip.area.tab()).merges { if !clip.area.contains(m.first()) { mine.push(m) } }
+        if mine.len() != d.sheet(clip.area.tab()).merges.len() {
+            steps.push(.Layout { tab: clip.area.tab(), sheet: Sheet { merges: mine, ..d.layout(clip.area.tab()) } })
+        }
+    }
+    let cells: Vec<Saved> = Vec.with_capacity(target.rows() * target.cols())
+    let merges: Vec<Area> = []
+    for i in 0..down {
+        for j in 0..across {
+            let by = (
+                first.row.to_i64() + (i * rows).to_i64() - clip.area.r0.to_i64(),
+                first.col.to_i64() + (j * cols).to_i64() - clip.area.c0.to_i64(),
+            )
+            for c in clip.cells {
+                let p = Pos.new((c.pos.row.to_i64() + by.0).to_u32(), (c.pos.col.to_i64() + by.1).to_u32())
+                let content = match what {
+                    .Styles => d.book.content(p)
+                    .Values => as_content(d.book.value(c.pos))
+                    .All => if clip.cut { c.content.clone() } else { shifted(d, c.content, c.pos, p) }
+                }
+                cells.push(Saved { pos: p, content, look: if what is .Values { d.book.look(p) } else { c.look } })
+            }
+            if !(what is .Values) {
+                for m in clip.merges {
+                    merges.push(Area {
+                        r0: (m.r0.to_i64() + by.0).to_u32(), c0: (m.c0.to_i64() + by.1).to_u32()
+                        r1: (m.r1.to_i64() + by.0).to_u32(), c1: (m.c1.to_i64() + by.1).to_u32()
+                    })
+                }
+            }
+        }
+    }
+    steps.push(.Cells(cells))
+    if !merges.is_empty() && !(clip.cut && clip.area.tab() == target.tab()) {
+        let sheet = d.layout(target.tab())
+        sheet.merges.retain { m => !m.overlaps(target) }
+        sheet.merges.append_copy(merges)
+        steps.push(.Layout { tab: target.tab(), sheet })
+    }
+    if d.apply(steps, target) { .Some(target) } else { .None }
+}
+
+fn as_content(v: Value) -> Content {
+    match v {
+        .Num(x) => .Num(x)
+        .Bool(b) => .Bool(b)
+        .Text(t) => .Text(t.clone())
+        .Err(e) => .Text(e.text())
+        _ => .Empty
+    }
+}
+
+/// Content as it reads after being copied from one place to another.
+fn shifted(d: Doc, c: Content, from: Pos, to: Pos) -> Content {
+    let .Formula(src) = c else { return c.clone() }
+    let m = Move.Copied {
+        rows: to.row.to_i64() - from.row.to_i64()
+        cols: to.local_col().to_i64() - from.local_col().to_i64()
+    }
+    .Formula(rewrite(src, m, Scope { tabs: [], home: from.tab(), target: to.tab() }))
+}
+
+/// Reads tab-separated text into rows.
+priv fn split_tsv(text: str) -> Vec<Vec<str>> {
+    let s = std.bytes.of_str(text)
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let i: u64 = 0
+    loop {
+        let field: str = ""
+        if i < s.len() && s[i] == '"' {
+            i += 1
+            let start = i
+            while i < s.len() {
+                if s[i] != '"' { i += 1; continue }
+                if i + 1 < s.len() && s[i + 1] == '"' {
+                    let part: view str = text[start..=i]
+                    field.push(part)
+                    i += 2
+                    start = i
+                    continue
+                }
+                break
+            }
+            let part: view str = text[start..i]
+            field.push(part)
+            if i < s.len() { i += 1 }
+        }
+        let start = i
+        while i < s.len() && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' { i += 1 }
+        let part: view str = text[start..i]
+        field.push(part)
+        row.push(field)
+        if i < s.len() && s[i] == '\t' { i += 1; continue }
+        rows.push(std.mem.replace(mut row, []))
+        if i < s.len() && s[i] == '\r' { i += 1 }
+        if i < s.len() && s[i] == '\n' { i += 1 }
+        if i >= s.len() { return rows }
+    }
+}
+
+/// Pastes text from another app: tabs separate columns, line ends separate rows.
+pub fn Doc.paste_text(mut d: Doc, at: Pos, text: str) -> Option<Area> {
+    let rows = split_tsv(text)
+    let cells: Vec<Saved> = []
+    let area = Area.of(at, at)
+    for i in 0..rows.len() {
+        for j in 0..rows[i].len() {
+            if at.row.to_u64() + i >= MAX_ROWS || at.local_col().to_u64() + j >= MAX_COLS { return .None }
+            let p = Pos.new(at.row + i.to_u32(), at.col + j.to_u32())
+            let t = parse_input(rows[i][j])
+            let style = d.style(p)
+            let look = if t.restyle(style) != style { d.book.look_of(t.restyle(style)) } else { d.book.look(p) }
+            cells.push(Saved { pos: p, content: t.content, look })
+            area = area.union(Area.of(p, p))
+        }
+    }
+    if d.apply([.Cells(cells)], area) { .Some(area) } else { .None }
+}
+
+priv const MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+priv const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+/// Where a text is in a list of names, in full or by its first three letters.
+priv fn name_index(t: str, names: [str]) -> Option<(u64, bool)> {
+    let low = std.text.lower(t)
+    for i in 0..names.len {
+        let name = std.text.lower(names[i])
+        if low == name { return .Some((i, false)) }
+        if low == name[0..3] { return .Some((i, true)) }
+    }
+    .None
+}
+
+/// Splits `Item 7` into `Item ` and 7.
+priv fn trailing_number(t: str) -> Option<(str, i64)> {
+    let at = t.len()
+    while at > 0 && t.byte(at - 1) >= '0' && t.byte(at - 1) <= '9' { at -= 1 }
+    if at == t.len() || at == 0 || t.len() - at > 15 || (t.byte(at) == '0' && t.len() - at > 1) { return .None }
+    let n = std.num.parse_i64(t[at..]) catch { _ => return .None }
+    .Some((t[0..at].clone(), n))
+}
+
+/// The remainder of a division, never negative.
+priv fn wrap(x: i64, n: i64) -> i64 { ((x % n) + n) % n }
+
+/// The content at `index` of a run of cells that goes on past its end, or before its start.
+priv fn continued(d: Doc, run: Vec<Saved>, index: i64, to: Pos) -> Content {
+    let n = run.len().to_i64()
+    let from = wrap(index, n).to_u64()
+    let laps = (index - wrap(index, n)) / n
+    if run[from].content is .Num(_) {
+        let nums: Vec<f64> = []
+        for c in run { if c.content is .Num(x) { nums.push(x) } }
+        if nums.len() == run.len() {
+            if nums.len() == 1 {
+                let dated = d.book.style_at(run[0].look).format is .Date | .DateTime
+                return .Num(if dated { nums[0] + index.to_f64() } else { nums[0] })
+            }
+            let gap = nums[1] - nums[0]
+            let even = true
+            for i in 2..nums.len() { if ((nums[i] - nums[i - 1]) - gap).abs() > 1e-9 * (1.0 + gap.abs()) { even = false } }
+            // Rounding to 12 places after the point hides the error of steps such as 0.1.
+            if even { return .Num(tidy(nums[0] + gap * index.to_f64())) }
+        }
+        return run[from].content.clone()
+    }
+    match run[from].content {
+        .Formula(_) => shifted(d, run[from].content, run[from].pos, to)
+        .Text(t) => {
+            for months in [true, false] {
+                let names: Vec<str> = []
+                if months { for x in MONTHS { names.push(x.clone()) } } else { for x in DAYS { names.push(x.clone()) } }
+                if name_index(t, names) is .Some((i, short)) {
+                    let jump: i64 = 1
+                    if run.len() > 1 && run[1].content is .Text(u) && name_index(u, names) is .Some((j, _)) && run[0].content is .Text(w) && name_index(w, names) is .Some((k, _)) {
+                        jump = j.to_i64() - k.to_i64()
+                    }
+                    let at = wrap(i.to_i64() + laps * n * jump, names.len().to_i64()).to_u64()
+                    let name = names[at]
+                    return .Text(if short { name[0..3].clone() } else { name.clone() })
+                }
+            }
+            if trailing_number(t) is .Some((head, number)) { return .Text("$head${std.num.max(number + laps * n, 0)}") }
+            .Text(t.clone())
+        }
+        c => c.clone()
+    }
+}
+
+fn tidy(x: f64) -> f64 {
+    if x.abs() < 1e6 { (x * 1e9).round() / 1e9 } else { x }
+}
+
+/// Extends the cells of `from` over `to`, which contains it: number series, dates, months, weekdays
+/// and names ending in a number go on, formulas shift, and the rest repeats.
+pub fn Doc.fill(mut d: Doc, from: Area, to: Area) -> bool {
+    let cells: Vec<Saved> = []
+    let down = to.r0 != from.r0 || to.r1 != from.r1
+    let (first, last) = if down { (from.c0, from.c1) } else { (from.r0, from.r1) }
+    for lane in first..=last {
+        let run: Vec<Saved> = []
+        let (lo, hi, a, b) = if down { (from.r0, from.r1, to.r0, to.r1) } else { (from.c0, from.c1, to.c0, to.c1) }
+        for k in lo..=hi {
+            let p = if down { Pos.new(k, lane) } else { Pos.new(lane, k) }
+            run.push(Saved { look: d.look(p), ..d.book.save(p) })
+        }
+        for k in a..=b {
+            if k >= lo && k <= hi { continue }
+            let p = if down { Pos.new(k, lane) } else { Pos.new(lane, k) }
+            let index = k.to_i64() - lo.to_i64()
+            let look = run[wrap(index, run.len().to_i64()).to_u64()].look
+            cells.push(Saved { pos: p, content: continued(d, run, index, p), look })
+        }
+    }
+    if cells.is_empty() { return false }
+    d.apply([.Cells(cells)], to)
+}
+
+@derive(Eq, Show)
+pub struct Query {
+    pub text: str
+    pub match_case: bool = false
+    pub whole_cell: bool = false
+    /// Look at formulas rather than what they show.
+    pub formulas: bool = false
+}
+
+/// The matching cells in an area, row by row.
+pub fn Doc.find(d: Doc, area: Area, q: Query) -> Vec<Pos> {
+    let out: Vec<Pos> = []
+    if q.text.is_empty() { return out }
+    let want = if q.match_case { q.text.clone() } else { std.text.lower(q.text) }
+    d.book.each_used(area) { p =>
+        let t = if q.formulas { d.book.content(p).input() } else { d.shown(p) }
+        if !q.match_case { t = std.text.lower(t) }
+        if (if q.whole_cell { t == want } else { t.contains(want) }) { out.push(p) }
+    }
+    out.sort_by { a, b => a.key().cmp(b.key()) }
+    out
+}
+
+priv fn replaced(text: str, q: Query, with: str) -> str {
+    if q.match_case { return text.replace(q.text, with) }
+    let low = std.text.lower(text)
+    // Lowering can change lengths outside ASCII, and then places no longer line up.
+    if low.len() != text.len() { return text.replace(q.text, with) }
+    let want = std.text.lower(q.text)
+    let out: str = ""
+    let at: u64 = 0
+    loop {
+        let hit = low.find_from(want, at) catch { NotFound {} => break }
+        if !text.is_char_boundary(hit) || !text.is_char_boundary(hit + want.len()) { break }
+        let part: view str = text[at..hit]
+        out.push(part)
+        out.push(with)
+        at = hit + want.len()
+    }
+    let rest: view str = text[at..]
+    out.push(rest)
+    out
+}
+
+/// Replaces a text in the contents of these cells. Answers how many changed.
+pub fn Doc.replace(mut d: Doc, places: Vec<Pos>, q: Query, with: str) -> u64 {
+    let cells: Vec<Saved> = []
+    if q.text.is_empty() || places.is_empty() { return 0 }
+    let area = Area.of(places[0], places[0])
+    for p in places {
+        let old = d.book.content(p)
+        let text = old.input()
+        let new = if q.whole_cell { with.clone() } else { replaced(text, q, with) }
+        if new == text { continue }
+        cells.push(Saved { pos: p, content: parse_input(new).content, look: d.book.look(p) })
+        area = area.union(Area.of(p, p))
+    }
+    let n = cells.len()
+    if n == 0 || !d.apply([.Cells(cells)], area) { return 0 }
+    n
+}
+
+priv fn sort_rank(v: Value) -> u32 {
+    match v { .Num(_) => 0, .Text(_) => 1, .Bool(_) => 2, .Err(_) => 3, _ => 4 }
+}
+
+/// The order sorting puts values in: numbers, text, TRUE and FALSE, errors.
+fn sort_order(a: Value, b: Value) -> Ordering {
+    match (a, b) {
+        (.Num(x), .Num(y)) => if x < y { .Less } else if x > y { .Greater } else { .Equal }
+        (.Text(x), .Text(y)) => std.text.lower(x).cmp(std.text.lower(y))
+        (.Bool(x), .Bool(y)) => x.cmp(y)
+        _ => sort_rank(a).cmp(sort_rank(b))
+    }
+}
+
+/// Sorts the rows of an area by columns, most important first, each up or down. Blank cells go
+/// last either way. Rows that tie keep their order. Refuses areas with merged cells.
+pub fn Doc.sort(mut d: Doc, area: Area, keys: Vec<(u32, bool)>) -> bool {
+    let Some(a) = d.used(area) else { return false }
+    for m in d.sheet(a.tab()).merges { if m.overlaps(a) { return false } }
+    let values: Vec<Vec<Value>> = []
+    let rows: Vec<u32> = []
+    for r in a.r0..=a.r1 {
+        rows.push(r - a.r0)
+        let line: Vec<Value> = []
+        for k in keys { line.push(d.book.value(Pos.new(r, k.0))) }
+        values.push(line)
+    }
+    rows.sort_by { x, y =>
+        let out: Ordering = .Equal
+        for i in 0..keys.len() {
+            let u = values.get_view(x.to_u64())
+            let w = values.get_view(y.to_u64())
+            if u is .Some(p) && w is .Some(q) {
+                if p[i] is .Empty || q[i] is .Empty { out = sort_rank(p[i]).cmp(sort_rank(q[i])) }
+                else { out = if keys[i].1 { sort_order(q[i], p[i]) } else { sort_order(p[i], q[i]) } }
+            }
+            if !(out is .Equal) { break }
+        }
+        out
+    }
+    let cells: Vec<Saved> = []
+    for i in 0..rows.len() {
+        let from = a.r0 + rows[i]
+        let to = a.r0 + i.to_u32()
+        if from == to { continue }
+        for c in a.c0..=a.c1 {
+            let src = Pos.new(from, c)
+            let dst = Pos.new(to, c)
+            cells.push(Saved { pos: dst, content: shifted(d, d.book.content(src), src, dst), look: d.book.look(src) })
+        }
+    }
+    if cells.is_empty() { return true }
+    d.apply([.Cells(cells)], a)
+}
+
+/// Sets, changes or removes a tab's filter.
+pub fn Doc.set_filter(mut d: Doc, tab: u32, filter: Option<Filter>) -> bool {
+    let sheet = d.layout(tab)
+    sheet.rows.filter(if filter is .Some(f) { filtered_rows(d, f) } else { [] })
+    sheet.filter = filter.clone()
+    d.apply([.Layout { tab, sheet }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
+priv fn filtered_rows(d: Doc, f: Filter) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let Some(a) = d.used(f.area) else { return out }
+    let sets: Vec<(u32, Set<str>)> = []
+    for item in f.hidden {
+        let set: Set<str> = Set.new()
+        for t in item.1 { let _ = set.insert(t.clone()) }
+        if set.len() > 0 { sets.push((item.0, set)) }
+    }
+    if sets.is_empty() { return out }
+    for r in a.r0 + 1..a.r1 + 1 {
+        for s in sets { if s.1.contains(d.shown(Pos.new(r, s.0))) { out.push(r); break } }
+    }
+    out
+}
+
+/// The different texts in a column of a filter, sorted, for its menu.
+pub fn Doc.filter_texts(d: Doc, f: Filter, col: u32) -> Vec<str> {
+    let Some(a) = d.used(f.area) else { return [] }
+    let seen: Set<str> = Set.new()
+    let found: Vec<(Value, str)> = []
+    for r in a.r0 + 1..a.r1 + 1 {
+        let p = Pos.new(r, col)
+        let t = d.shown(p)
+        if seen.insert(t.clone()) { found.push((d.book.value(p), t)) }
+    }
+    found.sort_by { x, y => sort_order(x.0, y.0) }
+    let out: Vec<str> = []
+    for item in found { out.push(item.1.clone()) }
+    out
+}
+
+/// Shows an area as one cell, keeping only the first content, or splits merged cells again.
+pub fn Doc.merge(mut d: Doc, area: Area, on: bool) -> bool {
+    let sheet = d.layout(area.tab())
+    let a = d.whole(area)
+    sheet.merges.retain { m => !m.overlaps(a) }
+    let steps: Vec<Step> = []
+    if on {
+        if (a.rows() == 1 && a.cols() == 1) || a.is_cols() || a.is_rows() { return false }
+        sheet.merges.push(a)
+        let kept: Content = .Empty
+        let cells: Vec<Saved> = []
+        for r in a.r0..=a.r1 {
+            for c in a.c0..=a.c1 {
+                let p = Pos.new(r, c)
+                if d.book.is_blank(p) { continue }
+                if kept is .Empty { kept = shifted(d, d.book.content(p), p, a.first()) }
+                if p != a.first() { cells.push(Saved { pos: p, content: .Empty, look: d.book.look(p) }) }
+            }
+        }
+        cells.push(Saved { pos: a.first(), content: kept, look: d.book.look(a.first()) })
+        steps.push(.Cells(cells))
+    } else if sheet.merges.len() == d.sheet(area.tab()).merges.len() { return false }
+    steps.push(.Layout { tab: area.tab(), sheet })
+    d.apply(steps, a)
+}
+
+/// Whether merging an area would drop content.
+pub fn Doc.merge_loses(d: Doc, a: Area) -> bool {
+    let n: u64 = 0
+    d.book.each_used(a) { p => if !d.book.is_blank(p) { n += 1 } }
+    n > 1
+}
+
+/// Changes a tab's layout.
+pub fn Doc.set_sheet(mut d: Doc, tab: u32, sheet: Sheet, area: Area) -> bool {
+    d.apply([.Layout { tab, sheet: sheet.clone() }], area)
+}
+
+/// Inserts or deletes rows or columns. Answers false if cells would fall off the sheet.
+pub fn Doc.reshape(mut d: Doc, tab: u32, m: Move) -> bool {
+    let area = match m {
+        .InsertRows { at, count } => Area.of(Pos.on(tab, at, 0), Pos.on(tab, at + count - 1, (MAX_COLS - 1).to_u32()))
+        .InsertCols { at, count } => Area.of(Pos.on(tab, 0, at), Pos.on(tab, (MAX_ROWS - 1).to_u32(), at + count - 1))
+        .DeleteRows { at, .. } => Area.of(Pos.on(tab, at, 0), Pos.on(tab, at, (MAX_COLS - 1).to_u32()))
+        .DeleteCols { at, .. } => Area.of(Pos.on(tab, 0, at), Pos.on(tab, (MAX_ROWS - 1).to_u32(), at))
+        .Copied { .. } => return false
+    }
+    // Merged areas on other tabs stay; only this tab's layout moves.
+    d.apply([.Shape { tab, move_by: m, cells: [], sheet: .None }], area)
+}
+
+pub fn Doc.add_tab(mut d: Doc, name: str) -> Option<u32> {
+    let before = d.book.tabs()
+    if !d.apply([.AddTab { name: name.clone() }], Area.of(Pos.new(0, 0), Pos.new(0, 0))) { return .None }
+    for t in d.book.tabs() { if !before.contains(t) { return .Some(t) } }
+    .None
+}
+
+pub fn Doc.remove_tab(mut d: Doc, tab: u32) -> bool {
+    if d.book.tabs().len() < 2 { return false }
+    d.apply([.RemoveTab { tab }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
+pub fn Doc.rename_tab(mut d: Doc, tab: u32, name: str) -> bool {
+    d.apply([.RenameTab { tab, name: name.clone() }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
+pub fn Doc.move_tab(mut d: Doc, tab: u32, at: u64) -> bool {
+    d.apply([.MoveTab { tab, at }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
