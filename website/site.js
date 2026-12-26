@@ -1,33 +1,32 @@
 {
-  const { Sheet, parseCSV, parseRef, refName, colName } = RedcellSheet;
-  const small = matchMedia('(max-width:700px)').matches;
-  const COLS = small ? 6 : 7, ROWS = small ? 7 : 9;
+  const { Sheet, parseRef, refName, colName } = RedcellSheet;
   const $ = id => document.getElementById(id);
   const grid = $('grid'), formula = $('formula');
 
+  // The sheet shown in the picture of the app above it.
   const SAMPLE = [
-    ['Site', 'Donors', 'Units', 'Goal', 'Goal %', 'Status'],
-    ['Library', 48, 44, 40],
-    ['Town hall', 61, 57, 60],
-    ['High school', 83, 76, 70],
-    ['Fire station', 35, 33, 45],
-    ['Total', '=SUM(B2:B5)', '=SUM(C2:C5)', '=SUM(D2:D5)']
+    ['Blood drive', 'Goal', 'Units', 'Share', 'Status'],
+    ['Library', 40, 44],
+    ['Town hall', 60, 57],
+    ['High school', 75, 76],
+    ['Fire station', 35, 30],
+    [],
+    ['Total', '=SUM(B2:B5)', '=SUM(C2:C5)']
   ];
   const cells = {}, looks = {};
   SAMPLE.forEach((row, r) => row.forEach((v, c) => { cells[refName(c, r)] = String(v); }));
-  for (let r = 2; r <= 6; r++) {
-    cells['E' + r] = `=C${r}/D${r}`;
-    cells['F' + r] = `=IF(C${r}>=D${r},"Met","Short")`;
-    looks['E' + r] = { pct: true };
+  for (const r of [2, 3, 4, 5, 7]) {
+    cells['D' + r] = r === 7 ? '=SUM(D2:D5)' : `=C${r}/C7`;
+    cells['E' + r] = `=IF(C${r}>=B${r},"Met","Short")`;
+    looks['D' + r] = { pct: true };
+    looks['E' + r] = { right: true };
   }
-  for (const c of 'ABCDEF') {
-    looks[c + 1] = { bold: true, right: 'BCDE'.includes(c) };
-    looks[c + 6] = { ...looks[c + 6], bold: true, fill: true };
-  }
+  for (const c of 'ABCDE') for (const r of [1, 7]) looks[c + r] = { ...looks[c + r], bold: true, right: c !== 'A' };
 
   const sheet = new Sheet(cells);
-  let format = looks, at = { col: 2, row: 3 }, anchor = { ...at }, editor = null, dragging = false;
-  let past = [], future = [], cols = COLS, rows = ROWS, tds = {};
+  let at = { col: 2, row: 2 }, anchor = { ...at }, editor = null, dragging = false;
+  let past = [], future = [];
+  const cols = 5, rows = 7, tds = {};
 
   const here = () => refName(at.col, at.row);
   const box = () => ({ c0: Math.min(at.col, anchor.col), c1: Math.max(at.col, anchor.col), r0: Math.min(at.row, anchor.row), r1: Math.max(at.row, anchor.row) });
@@ -40,7 +39,7 @@
     if (v && v.error) return v.error;
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
     if (typeof v !== 'number') return v;
-    return f.pct ? (v * 100).toLocaleString('en-US', { maximumFractionDigits: 1 }) + '%'
+    return f.pct ? (v * 100).toLocaleString('en-US', { maximumFractionDigits: 0 }) + '%'
       : v.toLocaleString('en-US', { maximumFractionDigits: 4 });
   };
 
@@ -48,7 +47,6 @@
     const head = document.createElement('tr');
     head.append(document.createElement('th'));
     for (let c = 0; c < cols; c++) { const th = document.createElement('th'); th.scope = 'col'; th.textContent = colName(c); head.append(th); }
-    tds = {};
     const body = [head];
     for (let r = 0; r < rows; r++) {
       const tr = document.createElement('tr'), th = document.createElement('th');
@@ -61,45 +59,32 @@
       body.push(tr);
     }
     grid.replaceChildren(...body);
-    grid.style.minWidth = cols > COLS ? cols * 105 + 'px' : '';
   }
 
   function draw() {
     const b = box();
     for (const ref in tds) {
-      const td = tds[ref], v = sheet.value(ref), f = format[ref] || {}, p = parseRef(ref);
+      const td = tds[ref], v = sheet.value(ref), f = looks[ref] || {}, p = parseRef(ref);
       const current = ref === here();
       if (!(editor && td.contains(editor))) td.textContent = show(v, f);
       const inside = p.col >= b.c0 && p.col <= b.c1 && p.row >= b.r0 && p.row <= b.r1;
-      for (const [name, on] of [['n', typeof v === 'number'], ['err', v && v.error], ['r', f.right], ['st', v === 'Met' || v === 'Short'], ['met', v === 'Met'], ['b', f.bold], ['f', f.fill], ['at', current], ['in', inside && !current]]) td.classList.toggle(name, Boolean(on));
+      for (const [name, on] of [['n', typeof v === 'number'], ['err', v && v.error], ['r', f.right], ['b', f.bold], ['at', current], ['in', inside && !current]]) td.classList.toggle(name, Boolean(on));
       td.tabIndex = current ? 0 : -1;
       td.setAttribute('aria-selected', inside);
     }
     [...grid.rows[0].cells].forEach((th, i) => th.classList.toggle('on', i > b.c0 && i <= b.c1 + 1));
     [...grid.rows].forEach((tr, i) => tr.cells[0].classList.toggle('on', i > b.r0 && i <= b.r1 + 1));
     $('ref').textContent = here();
+    $('try').textContent = sheet.get('C3') === '82' ? 'Set Town hall back to 57' : 'Set Town hall to 82';
     if (document.activeElement !== formula) formula.value = sheet.get(here());
-    const f = format[here()] || {};
-    $('bold').setAttribute('aria-pressed', Boolean(f.bold));
-    $('pct').setAttribute('aria-pressed', Boolean(f.pct));
-    $('fill').setAttribute('aria-pressed', Boolean(f.fill));
-    $('undo').disabled = !past.length; $('redo').disabled = !future.length;
     const nums = picked().map(r => sheet.value(r)).filter(v => typeof v === 'number');
     const sum = nums.reduce((a, n) => a + n, 0);
-    $('sum').textContent = nums.length > 1 ? `Sum ${show(sum)}, average ${show(sum / nums.length)}` : '';
+    $('sum').textContent = nums.length > 1 ? `Sum ${show(sum)}` : '';
   }
 
-  const state = () => ({ cells: Object.fromEntries(sheet.raw), format: JSON.parse(JSON.stringify(format)), cols, rows });
+  const state = () => Object.fromEntries(sheet.raw);
   const remember = () => { past.push(state()); if (past.length > 100) past.shift(); future = []; };
-  function restore(s) {
-    sheet.load(s.cells); format = s.format;
-    if (s.cols !== cols || s.rows !== rows) {
-      cols = s.cols; rows = s.rows; build();
-      at = { col: Math.min(at.col, cols - 1), row: Math.min(at.row, rows - 1) }; anchor = { ...at };
-    }
-    draw();
-  }
-  function step(from, to) { if (from.length) { to.push(state()); restore(from.pop()); $('hint').textContent = from === past ? 'Undone.' : 'Redone.'; } }
+  function step(from, to) { if (from.length) { to.push(state()); sheet.load(from.pop()); draw(); $('hint').textContent = from === past ? 'Undone.' : 'Redone.'; } }
 
   function commit(ref, text) {
     if (text === sheet.get(ref)) return;
@@ -181,7 +166,6 @@
     const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
     if (mod) {
       if (key === 'z') { e.preventDefault(); e.shiftKey ? step(future, past) : step(past, future); }
-      else if (key === 'b') { e.preventDefault(); style('bold'); }
     } else if (MOVES[e.key]) {
       e.preventDefault();
       select(at.col + MOVES[e.key][0], at.row + MOVES[e.key][1], e.shiftKey);
@@ -205,48 +189,12 @@
   formula.addEventListener('focus', () => { target = here(); });
   formula.addEventListener('blur', () => { commit(target, formula.value); draw(); });
 
-  function style(name) {
-    const refs = picked(), on = !(format[here()] || {})[name];
-    remember();
-    for (const r of refs) format[r] = { ...format[r], [name]: on };
-    draw();
-  }
-  $('bold').onclick = () => style('bold');
-  $('pct').onclick = () => style('pct');
-  $('fill').onclick = () => style('fill');
-  $('undo').onclick = () => step(past, future);
-  $('redo').onclick = () => step(future, past);
-  $('try').onclick = () => setTimeout(() => {
-    select(2, 3, false, false);
-    tds.C4.focus({ preventScroll: true });
-    const now = sheet.get('C4');
-    if (sheet.get('A6') !== 'Total' || !['76', '82'].includes(now)) return;
-    setTimeout(() => {
-      commit('C4', now === '82' ? '76' : '82');
-      $('hint').textContent += ` Total: ${show(sheet.value('F6'))}.`;
-    }, 500);
-  }, 0);
-  $('open').onclick = () => $('file').click();
-  $('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(sheet.toCSV()); $('hint').textContent = 'CSV copied.'; }
-    catch { $('hint').textContent = 'Your browser blocked copying.'; }
+  $('try').onclick = () => {
+    select(2, 2, false, false);
+    commit('C3', sheet.get('C3') === '82' ? '57' : '82');
+    $('hint').textContent += ` Total: ${show(sheet.value('E7')).toLowerCase()}.`;
   };
-  $('file').onchange = async e => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > 1e6) { $('hint').textContent = 'This preview opens CSV files up to 1 MB.'; return; }
-    const data = parseCSV(await file.text());
-    if (!data.length) { $('hint').textContent = 'That file is empty.'; return; }
-    remember();
-    const wide = data.reduce((m, r) => Math.max(m, r.length), 0);
-    cols = Math.max(COLS, Math.min(26, wide)); rows = Math.max(ROWS, Math.min(100, data.length));
-    const next = {};
-    data.slice(0, rows).forEach((r, y) => r.slice(0, cols).forEach((v, x) => { if (v) next[refName(x, y)] = v; }));
-    sheet.load(next); format = {}; at = { col: 0, row: 0 }; anchor = { ...at };
-    build(); draw();
-    $('hint').textContent = data.length > rows || wide > cols ? `Opened the first ${rows} rows and ${cols} columns of ${file.name}.` : `Opened ${file.name}.`;
-  };
+  $('reset').onclick = () => { remember(); sheet.load(cells); select(2, 2, false, false); $('hint').textContent = 'Back to the start.'; };
 
   build(); draw();
 }
