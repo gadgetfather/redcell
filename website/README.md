@@ -12,6 +12,12 @@ Plain HTML, CSS and JavaScript with no build step. Open `index.html`, or serve t
 
 The look follows the logo: `--red`, `--cream` and a near-black red ground, with nine rounded cells for the features.
 
-"Nine cells, already working" lists only what the development build does. When there is a download or public code, update the opening paragraph, the note under the nine cells and the answers under Questions. Take `app.webp` again when the window changes.
+"Nine cells, already working" lists only what the development build does. The calls under "Your agent skips the window" were sent to `redcell mcp`, and the answers are what came back: run them again if the server changes. Take `app.webp` again when the window changes.
+
+At launch:
+
+- Point the "Download for Mac" button at the file, drop its "Coming soon", and give the closing section its own button, version and size.
+- Add a GitHub link beside "Buy me a coffee", and answer "Where is the source code?" with it.
+- Say how to connect an agent, with the path of the `redcell` command inside the download.
 
 The times under "A big Excel file opens in half a second" come from `docs/benchmarks.md`. Change both together, and link to it beside the numbers once the repository is public. Say "Excel file", not "spreadsheet", and claim nothing about recalculating or scrolling against Numbers.
