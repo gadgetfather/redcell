@@ -19,6 +19,8 @@ On Linux, `calc` needs only Clang. Building `app` there needs Clang 19 and the p
 ## Layout
 
 - `calc/`: the engine. Pure (`caps: []`). `book.blood` storage and recalculation, `parse.blood` formulas to steps, `eval.blood` functions, `refs.blood` references, `format.blood` text to values and back.
+- `files/`: every file format, from bytes to `calc.Doc` and back, and `edits.blood`, the JSON edits agents make. Pure too. `docs/format.md` and `docs/agents.md` describe them: keep them true.
+- `cli/`: the `redcell` command and its MCP server.
 - `app/`: the window. `bench/`: timings. `website/`: the site.
 
 ## Rules
@@ -29,6 +31,7 @@ On Linux, `calc` needs only Clang. Building `app` there needs Clang 19 and the p
 - Text from a file or a person must never trap. Check sizes before arithmetic; Blood traps on overflow.
 - Never drop something from an opened file silently. Keep it, or tell the person.
 - Do not use Blood's cryptography or TLS, directly or through a package: both are unaudited. Redcell works on local files and needs no network.
+- A new thing in a document goes in `sample()` in `files/sample_tests.blood`, so every format is checked for keeping it.
 - A change to recalculation or references needs a property in `calc/verify_tests.blood`, not only examples.
 - When a property fails, replay it with the token it prints before changing code.
 

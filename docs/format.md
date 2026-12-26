@@ -1,0 +1,72 @@
+# The `.redcell` file format
+
+JSON in UTF-8. It holds everything a Redcell document has, and the same document always gives the same
+bytes with one cell a line, so files compare well in git. The smallest document:
+
+```json
+{"format": "redcell", "sheets": [{"name": "Costs", "cells": {"A1": "Rent", "B1": 1200, "B2": {"formula": "=B1*12"}}}]}
+```
+
+At the top: `format` (always `"redcell"`), `version` (now 1; Redcell refuses newer ones),
+`styles` and `sheets`. Anything left out has its usual value. Ranges are written `B2:C9`, `A:C`, `2:5`, or
+with a sheet, `Costs!B2:C9`. Colors are `#rrggbb`. Sizes and places are in points.
+
+## Cells
+
+`cells` maps a place to a value: a number, a text, `true` or `false`. A cell with more to say is an object:
+
+| Key | Meaning |
+|---|---|
+| `value` | What the cell holds. For a formula, its last result, which you can leave out: Redcell calculates it on opening |
+| `formula` | The formula, with or without the `=` |
+| `error` | A formula's result when it is an error, such as `#DIV/0!` |
+| `style` | Which of `styles`, counted from 1 |
+
+Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date format in their style.
+
+## Styles
+
+`bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font`, `align` (`left` `center` `right`), `valign`
+(`top` `middle` `bottom`), `format` (`number` `currency` `percent` `date` `time` `datetime`, or a code with
+`"custom": true`), `decimals` (2 unless given), `currency` (`$` unless given), `fill`, `color`, `borderTop`, `borderRight`,
+`borderBottom` and `borderLeft`.
+
+## Sheets
+
+`name`, `cells`, and:
+
+- `frozenRows`, `frozenColumns`, and `rowHeight`, `columnWidth` for lines without a size of their own
+- `rows`: `{"row": 3, "height": 40, "hidden": true, "style": 1}`
+- `columns`: `{"column": "B", "width": 120}`, with the same extras
+- `merged`: a list of ranges
+- `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column
+- `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`
+- `pivot`: `source` (a range with a header row), `rows` and `columns` (letters), `value` (letters), `summary`
+
+### Highlights
+
+`highlights` color cells by what they hold: `area`, `when`, and `fill`, `color`, `bold`.
+
+| `when` | With |
+|---|---|
+| `greater` `less` `atLeast` `atMost` | `value` |
+| `between` | `value`, `to` |
+| `equal` `notEqual` `contains` | `text` |
+| `blank` `notBlank` `duplicate` | |
+| `scale` | `low`, `high`: the colors of the lowest and highest number |
+
+### Input rules
+
+`inputRules` limit what a cell takes: `area`, `accept`, and `message` to show when something is refused.
+
+| `accept` | With |
+|---|---|
+| `list` | `items`: the texts to choose from |
+| `listFrom` | `from`: a range that holds them |
+| `number` `whole` | `min`, `max` |
+| `date` `checkbox` | |
+
+## Other JSON
+
+A `.json` file without `"format": "redcell"` opens as a table: a list of objects becomes a row each, with
+the keys as headers.

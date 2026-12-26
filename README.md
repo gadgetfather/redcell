@@ -4,7 +4,7 @@ A fast, native, open source spreadsheet for macOS, written in [Blood](https://bl
 [redcell.gadgetfather.in](https://redcell.gadgetfather.in)
 
 > [!WARNING]
-> Redcell is in early development. The engine works and is tested. The app window, file formats and
+> Redcell is in early development. The engine works and is tested. The app window and
 > the rest of the [roadmap](docs/roadmap.md) are being built now. Don't keep your only copy of
 > anything in it yet.
 
@@ -13,6 +13,8 @@ A fast, native, open source spreadsheet for macOS, written in [Blood](https://bl
 - **A calculation engine** with tabs, 80+ functions, references across tabs, dates, and errors that behave as in other spreadsheets.
 - **Recalculation that runs only what changed.** Editing one of a million inputs under a `SUM` of the whole column takes milliseconds. [How it works](docs/architecture.md).
 - **Row and column inserts and deletes**, with every formula following along.
+- **Files**: opens and saves Excel `.xlsx`, CSV, JSON and its own [plain-text format](docs/format.md), and writes Markdown. It tells you what a format can't hold.
+- **Made for agents too**: a [command line tool and MCP server](docs/agents.md) that read and edit spreadsheets as JSON.
 
 ## Build it
 
@@ -25,6 +27,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 blood pkg fetch                           # Blood packages, once
 blood test                                # everything
+blood build --release cli_app.main -o redcell  # the command line tool
 blood run --release bench.main            # speed of the engine on this machine
 ```
 

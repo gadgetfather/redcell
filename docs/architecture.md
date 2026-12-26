@@ -5,7 +5,9 @@ uses `calc`, and `calc` uses nothing from the host.
 
 | Package | What it does | Can touch |
 |---|---|---|
-| `calc` | Cells, formulas, recalculation | Nothing: no files, clock or window |
+| `calc` | Cells, formulas, recalculation, and the document around them: styles, undo, filters, charts | Nothing: no files, clock or window |
+| `files` | Turns file bytes into a document and back, and carries out JSON edits | Nothing |
+| `cli` | The `redcell` command and MCP server | Files, standard input and output |
 | `app` | The window over a `calc.Book` | Window, files, clipboard |
 | `bench` | Times `calc` on large books | Standard output |
 

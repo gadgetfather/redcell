@@ -1,0 +1,82 @@
+# Redcell for agents
+
+The `redcell` command reads, edits and converts spreadsheets without opening a window. Results are
+JSON on standard output. Errors are one line on standard error, with exit code 1.
+
+```sh
+blood build --release cli_app.main -o redcell
+
+redcell info book.xlsx                      # sheets, used ranges, errors, anything it could not read
+redcell read book.xlsx                      # the first sheet, as rows of values
+redcell read book.xlsx 'Costs!A1:D20' --full  # with formulas, and the text cells show
+redcell find book.xlsx invoice
+redcell set book.xlsx A1=5 'B1==A1*2'       # everything after the first = is what you would type
+redcell edit book.xlsx edits.json --out new.xlsx
+redcell convert book.xlsx book.md
+```
+
+Formats, by file ending: `.xlsx`, `.csv`, `.tsv`, `.json`, `.redcell`, and `.md` for writing. The best one
+for an agent to read, compare or write by hand is [`.redcell`](format.md), which is plain JSON and keeps everything.
+
+When a format can't hold something, or a file had something Redcell can't read, the answer has a
+`losses` list that says what. Pass it on to the person you work for.
+
+## MCP server
+
+`redcell mcp` serves the same work as tools over standard input and output: `info`, `read`, `find`,
+`edit` and `convert`.
+
+```json
+{"mcpServers": {"redcell": {"command": "/path/to/redcell", "args": ["mcp"]}}}
+```
+
+It can read and write any file your account can, so start it only for agents you trust with that.
+
+## Edits
+
+A JSON list, carried out in order. If one is refused, nothing is saved, and the message says which and why.
+A misspelt key is refused, not ignored.
+
+```json
+[
+  {"op": "set", "range": "A1", "values": [["Item", "Qty", "Price"], ["Pens", 4, 1.5]]},
+  {"op": "set", "cell": "D2", "value": "=B2*C2"},
+  {"op": "format", "range": "C2:D2", "format": "currency", "currency": "$"},
+  {"op": "chart", "range": "A1:B2", "kind": "column", "title": "Quantities"}
+]
+```
+
+Any edit also takes `sheet`, a sheet's name. Without it, or a name in the range (`Costs!A1`), the first sheet
+is meant. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026-01-31"` a date. Add
+`"raw": true` to keep text as it is.
+
+| op | needs | may have |
+|---|---|---|
+| `set` | `cell` or `range` with `value`; or `range` with `values` (rows); or `cells` (`{"A1": 5}`) | `raw` |
+| `clear` | `range` | |
+| `format` | `range` | `bold` `italic` `underline` `strike` `wrap` `size` `font` `decimals` `fill` `color` `align` `valign` `format` `currency` `border` `borderColor` |
+| `insertRows` `deleteRows` | `at` (row number) | `count` |
+| `insertColumns` `deleteColumns` | `at` (letters) | `count` |
+| `addSheet` | | `name` |
+| `renameSheet` | `name` | |
+| `copySheet` | | `name` |
+| `moveSheet` | `to` (1 is first) | |
+| `deleteSheet` | | |
+| `merge` `unmerge` | `range` | |
+| `fill` | `from`, `to` (contains `from`) | |
+| `sort` | `range`, `by` (a column, or a list of `{"column", "descending"}`) | `header` `descending` |
+| `filter` | `range` | `show` or `hide`: `{"Column": ["text"]}` |
+| `clearFilter` | | |
+| `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
+| `freeze` | | `rows` `columns` |
+| `size` | `row` or `column` | `to` `size` (points) `hidden` |
+| `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `title` `stacked` `x` `y` `width` `height` |
+| `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |
+| `highlight` | `range`, `when` | as in [the format](format.md#highlights) |
+| `inputRule` | `range`, `accept` | as in [the format](format.md#input-rules) |
+| `clearHighlights` `clearInputRules` | `range` | |
+
+- `format` is `general`, `number`, `currency`, `percent`, `date`, `time`, `datetime`, or a code as in Excel, such as `"0.000"`.
+- `border` is `none`, `all`, `outside`, `top`, `bottom`, `left` or `right`.
+- `summary` is `sum`, `count`, `average`, `min` or `max`.
+- In `sort`, `filter` and `pivot`, a column is its letters or the text of its header.
