@@ -35,8 +35,13 @@ static NSMenu *menu_called(NSMenu *bar, NSString *title) {
     }
     NSMenuItem *top = [[NSMenuItem alloc] init];
     top.submenu = [[NSMenu alloc] initWithTitle:title];
-    // View and Window stay last.
+    // View, Window and Help stay last.
     NSInteger at = bar.numberOfItems;
+    if ([title isEqualToString:@"Help"]) {
+        NSApp.helpMenu = top.submenu;
+        [bar addItem:top];
+        return top.submenu;
+    }
     for (NSInteger i = 1; i < bar.numberOfItems; i++) {
         NSString *name = [bar itemAtIndex:i].submenu.title;
         bool early = [title isEqualToString:@"File"];

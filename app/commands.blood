@@ -12,7 +12,18 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     match c {
         .New => { leave(mut s, .New); return }
         .Open => { leave(mut s, .Open); return }
-        .Save | .SaveAs | .Export(_) | .Print => { s.asks.push(.Command(c)); return }
+        .Save | .SaveAs | .Export(_) | .Print | .Support => { s.asks.push(.Command(c)); return }
+        .Shortcuts => {
+            tell(mut s, "Keyboard shortcuts", [
+                "Return, or just type: edit the cell. Escape: leave it as it was."
+                "Tab and the arrow keys: move. Hold shift to select, or \u{2318} to jump to the edge of the data."
+                "\u{2318}C, \u{2318}X, \u{2318}V: copy, cut, paste. \u{21E7}\u{2318}V: paste only the values."
+                "\u{2318}Z, \u{21E7}\u{2318}Z: undo, redo. \u{2318}F: find."
+                "\u{2318}B, \u{2318}I, \u{2318}U: bold, italic, underline. \u{2318}] and \u{2318}[: more and fewer decimals."
+                "\u{2318}T: new sheet. Double-click a sheet's name to rename it."
+            ])
+            return
+        }
         .Undo => { if s.doc.undo() is .Some(at) { show_change(mut s, at) } }
         .Redo => { if s.doc.redo() is .Some(at) { show_change(mut s, at) } }
         .Copy | .Cut => {

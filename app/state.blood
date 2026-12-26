@@ -5,7 +5,7 @@ namespace redcell
 /// An action by name, shared by menus, buttons and shortcuts.
 @derive(Copy, Eq)
 pub enum Cmd {
-    New, Open, Save, SaveAs, Export(u32), Print
+    New, Open, Save, SaveAs, Export(u32), Print, Shortcuts, Support
     Undo, Redo, Cut, Copy, Paste, PasteValues, PasteStyles, Clear, ClearAll, SelectAll, Find
     Bold, Italic, Underline, Strike, Wrap
     Align(calc.Align), Stand(calc.VAlign), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32)
@@ -21,7 +21,7 @@ pub enum Cmd {
 pub enum Panel { None, Find, Highlight, Input, Pivot, Chart }
 
 @derive(Copy, Eq)
-pub enum MenuKind { File, Edit, FormatMenu, Format, Size, Fill, Ink, Border, Align, Insert, Data, View, Cell, Tab, Choice, Filter }
+pub enum MenuKind { File, Edit, FormatMenu, Format, Size, Fill, Ink, Border, Align, Insert, Data, View, Help, Cell, Tab, Choice, Filter }
 
 /// Where an open menu hangs.
 @derive(Copy, Eq)

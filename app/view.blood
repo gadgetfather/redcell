@@ -296,6 +296,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             act("Show hidden rows and columns", "", .ShowHidden), gap()
             Item { on: s.dark, ..act("Dark", "", .Dark) }
         ]
+        .Help => [act("Keyboard shortcuts", "", .Shortcuts), gap(), act("Buy the maker a coffee\u{2026}", "", .Support)]
         .FormatMenu => [
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
             Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
