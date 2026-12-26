@@ -1,0 +1,70 @@
+namespace files
+
+/// A small order list to edit.
+fn orders() -> calc.Doc {
+    let d = calc.Doc.new()
+    let _ = edit(mut d, r#"[{"op": "set", "range": "A1", "values": [["Item", "Qty", "Price"], ["Pens", 4, 1.5], ["Paper", 2, 12], ["Ink", 9, 3]]}]"#) catch { e => { assert e.text() == ""; 0u64 } }
+    d
+}
+
+fn why(json: str) -> str {
+    let d = orders()
+    try { let _ = edit(mut d, json)?; "" } catch { e => e.text() }
+}
+
+fn at(d: calc.Doc, where: str) -> str {
+    let a = find_area(d, where, "") catch { e => return e.text() }
+    d.shown(a.first())
+}
+
+test "edits change cells" {
+    let d = orders()
+    let n = edit(mut d, r#"{"edits": [
+        {"op": "set", "cell": "D1", "value": "Total"},
+        {"op": "set", "cells": {"D2": "=B2*C2", "D3": "=B3*C3", "D4": "=B4*C4"}},
+        {"op": "format", "range": "D2:D4", "format": "currency", "currency": "$", "bold": true},
+        {"op": "sort", "range": "A1:D4", "header": true, "by": [{"column": "Qty", "descending": true}]}
+    ]}"#)?
+    assert n == 4
+    assert at(d, "A2") == "Ink"
+    assert at(d, "D2") == "$$27.00"
+    assert d.style(find_area(d, "D2", "")?.first()).bold
+}
+
+test "edits change the shape of a document" {
+    let d = orders()
+    let _ = edit(mut d, r#"[
+        {"op": "set", "cell": "E1", "value": "=SUM(B2:B4)"},
+        {"op": "insertRows", "at": 2, "count": 2},
+        {"op": "deleteColumns", "at": "C"},
+        {"op": "addSheet", "name": "Notes"},
+        {"op": "set", "cell": "Notes!A1", "value": "='Sheet 1'!D1+1"},
+        {"op": "renameSheet", "sheet": "Sheet 1", "name": "Orders"},
+        {"op": "chart", "range": "Orders!A1:B6", "kind": "column"},
+        {"op": "pivot", "range": "Orders!A1:B6", "rows": ["Item"], "value": "Qty"}
+    ]"#)?
+    assert at(d, "Orders!D1") == "15"
+    assert at(d, "Notes!A1") == "16"
+    assert d.book.tabs().len() == 3
+    assert d.sheet(d.book.tabs()[0]).charts.len() == 1
+}
+
+test "refused edits say why" {
+    for json in [
+        "", "[", "7", r#"[{"cell": "A1"}]"#, r#"[{"op": "dance"}]"#, r#"[{"op": "set", "cell": "nowhere!A1", "value": 1}]"#
+        r#"[{"op": "set", "cell": "A0", "value": 1}]"#, r#"[{"op": "chart", "range": "A1:B4", "kind": "cloud"}]"#
+        r#"[{"op": "insertRows", "at": 0}]"#, r#"[{"op": "insertRows", "at": 1, "count": 99999999999}]"#
+        r#"[{"op": "sort", "range": "A1:C4", "by": [{"column": "Colour"}], "header": true}]"#
+        r#"[{"op": "renameSheet", "sheet": "Sheet 1", "name": ""}]"#, r#"[{"op": "clear"}]"#
+        r#"[{"op": "format", "range": "A1", "bolld": true}]"#, r#"[{"op": "deleteSheet", "sheet": "Sheet 1"}]"#
+    ] { assert why(json) != "" }
+    assert why(r#"[{"op": "clear", "range": "A1"}, {"op": "dance"}]"#).contains("Edit 2")
+}
+
+test "reading gives values, and with full also formulas" {
+    let d = orders()
+    let _ = edit(mut d, r#"[{"op": "set", "cell": "C4", "value": "=B4/0"}]"#)?
+    assert read_cells_json(d, find_area(d, "B3:C4", "")?, false) == "{\n  \"sheet\": \"Sheet 1\",\n  \"range\": \"B3:C4\",\n  \"rows\": [\n    [2, 12],\n    [9, \"#DIV/0!\"]\n  ]\n}"
+    assert read_cells_json(d, find_area(d, "C4", "")?, true).contains("=B4/0")
+    assert describe(d).contains("C4")
+}

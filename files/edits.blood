@@ -1,0 +1,427 @@
+/// Reading and editing a document through JSON, for scripts and agents. The command line and the MCP
+/// server are thin layers over this file. `docs/agents.md` lists every edit.
+namespace files
+
+/// The edits, in a few lines, for an agent that has not read `docs/agents.md`.
+pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. chart {range, kind: column|bar|line|area|pie|scatter, title, stacked}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when: greater|less|between|equal|contains|blank|duplicate|scale, value, to, text, fill, color, bold}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
+
+/// What a document holds, in one JSON object: its sheets, how far each is used, and what it lost.
+pub fn describe(d: calc.Doc) -> str {
+    let o = Out {}
+    o.open('{')
+    o.key("sheets")
+    o.open('[')
+    for tab in d.book.tabs() {
+        o.key("")
+        o.b.push_byte('{')
+        o.first = true
+        o.str("name", d.book.tab_name(tab))
+        o.str("used", if d.used(calc.Area.all(tab)) is .Some(a) { d.area_text(a, tab) } else { "" })
+        let (rows, cols) = d.book.extent(tab)
+        o.num("rows", rows.to_f64())
+        o.num("columns", cols.to_f64())
+        let s = d.sheet(tab)
+        if !s.charts.is_empty() { o.num("charts", s.charts.len().to_f64()) }
+        o.yes("filtered", s.filter.is_some())
+        o.yes("pivot", s.pivot.is_some())
+        o.b.push_byte('}')
+        o.first = false
+    }
+    o.shut(']')
+    o.key("formulas")
+    o.b.push_u64(d.book.formula_count())
+    let errors: Vec<str> = []
+    for tab in d.book.tabs() {
+        d.book.each_used(calc.Area.all(tab)) { p =>
+            if errors.len() < 100 && d.book.value(p) is .Err(e) { errors.push("${d.area_text(calc.Area.of(p, p), std.u32.MAX)}: ${e.text()}") }
+        }
+    }
+    if !errors.is_empty() { o.key("errors"); list(mut o, errors) }
+    if !d.losses.is_empty() { o.key("losses"); list(mut o, d.losses) }
+    o.shut('}')
+    o.b.into_str_lossy()
+}
+
+priv fn list(mut o: Out, items: Vec<str>) {
+    o.open('[')
+    for t in items { o.key(""); std.json.push_str(mut o.b, t) }
+    o.shut(']')
+}
+
+/// The cells of an area as rows of values. With `full`, each cell that has more to say than its
+/// value is an object with its formula, what it shows and its place.
+pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
+    let o = Out {}
+    o.open('{')
+    o.key("sheet"); std.json.push_str(mut o.b, d.book.tab_name(area.tab()))
+    let a = d.used(area) ?? calc.Area.of(area.first(), area.first())
+    o.key("range"); std.json.push_str(mut o.b, d.area_text(a, area.tab()))
+    o.key("rows")
+    o.open('[')
+    for r in a.r0..=a.r1 {
+        o.key("")
+        o.b.push_byte('[')
+        o.first = true
+        for c in a.c0..=a.c1 {
+            let p = calc.Pos.new(r, c)
+            o.near("")
+            let v = d.book.value(p)
+            let content = d.book.content(p)
+            let shown = d.shown(p)
+            let plain = v.show_as(calc.Style {})
+            if !full || (!(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
+                if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
+                continue
+            }
+            o.b.push_byte('{')
+            o.first = true
+            o.str("cell", p.name())
+            o.near("value")
+            if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
+            if content is .Formula(src) { o.str("formula", src) }
+            if shown != plain { o.str("shown", shown) }
+            o.b.push_byte('}')
+            o.first = false
+        }
+        o.b.push_byte(']')
+        o.first = false
+    }
+    o.shut(']')
+    o.shut('}')
+    o.b.into_str_lossy()
+}
+
+/// The area a caller names: `B2:C9`, `Costs!A:A`, a tab's name for all of it, or nothing for all of
+/// the first tab.
+pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error } {
+    let home = d.book.tabs()[0]
+    if !sheet.is_empty() { home = d.book.tab_named(sheet) ?? fail Error.Refused("There is no sheet named \"$sheet\".") }
+    if text.is_empty() { return calc.Area.all(home) }
+    if d.area_from(text, home) is .Some(a) { return a }
+    if d.book.tab_named(text) is .Some(tab) { return calc.Area.all(tab) }
+    fail Error.Refused("\"$text\" is not a range such as B2:C9 or Sheet!A1.")
+}
+
+/// Makes a list of edits, in order, and answers how many. The first one that cannot be made stops
+/// the rest; callers then leave the file as it was.
+pub fn edit(mut d: calc.Doc, json: str) -> u64 fails { Error } {
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { at, .. } => fail Error.Refused("The edits are not valid JSON, near character $at.") }
+    let root = doc.root()
+    if root.is_object() {
+        if root.get("edits").is_none() { one_edit(mut d, root, 1)?; return 1 }
+        let n: u64 = 0
+        each<Error>(root, "edits", { e => n += 1; one_edit(mut d, e, n)? })?
+        return n
+    }
+    if !root.is_array() { fail Error.Refused("The edits must be a JSON list of objects, each with an \"op\".") }
+    let n: u64 = 0
+    let it = root.elems()
+    while it.next(root) is .Some(e) { n += 1; one_edit(mut d, e, n)? }
+    n
+}
+
+priv fn one_edit(mut d: calc.Doc, e: std.json.DocNode, n: u64) fails { Error } {
+    let why = try { run_edit(mut d, e)?; "" } catch { Error.Refused(t) => t, x => x.text() }
+    if !why.is_empty() { fail Error.Refused("Edit $n (${text(e, "op")}): $why") }
+}
+
+priv fn done(ok: bool, why: str) fails { Error } { if !ok { fail Error.Refused(why.clone()) } }
+
+/// A row number, counted from 1, or a column's letters, as a place counted from 0.
+priv fn line_at(e: std.json.DocNode, key: str, rows: bool) -> u32 fails { Error } {
+    if rows {
+        let n = number(e, key) ?? 0.0
+        if n < 1.0 || n > 1048576.0 { fail Error.Refused("\"$key\" must be a row number, counted from 1.") }
+        return n.to_u32() - 1
+    }
+    if calc.parse_pos("${text(e, key)}1") is .Some(p) { return p.col }
+    fail Error.Refused("\"$key\" must be a column's letters, such as \"C\".")
+}
+
+/// The column an edit names by its letters or by the text in the area's first row.
+priv fn column_in(d: calc.Doc, a: calc.Area, name: str) -> u32 fails { Error } {
+    for c in a.c0..std.num.min(a.c1 + 1, a.c0 + 1000) {
+        if !name.is_empty() && std.text.lower(d.shown(calc.Pos.new(a.r0, c))) == std.text.lower(name) { return c }
+    }
+    if calc.parse_pos("${name}1") is .Some(p) {
+        let c = calc.Pos.on(a.tab(), 0, p.col).col
+        if c >= a.c0 && c <= a.c1 { return c }
+    }
+    fail Error.Refused("There is no column \"$name\" in ${d.area_text(a, std.u32.MAX)}.")
+}
+
+/// What JSON puts in a cell. Text is read as if typed, so `"=A1*2"` is a formula and `"$$5"` money,
+/// unless the edit says `"raw": true`.
+priv fn put_json(mut d: calc.Doc, p: calc.Pos, v: std.json.DocNode, raw: bool) fails { Error } {
+    if !raw && v.as_str() is .Some(t) {
+        if d.type_in(p, t) is .Some(why) { fail Error.Refused("${p.name()} does not take that. $why") }
+        return
+    }
+    let _ = d.put_all([(p, content_of(v))])
+}
+
+/// What an edit may say besides `op` and `sheet`. A `!` marks what it can't do without.
+priv fn keys_of(op: str) -> str {
+    match op {
+        "set" => "cell range value values cells raw"
+        "clear" | "merge" | "unmerge" | "clearHighlights" | "clearInputRules" => "range!"
+        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign format currency border borderColor"
+        "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => "at! count"
+        "addSheet" => "name"
+        "renameSheet" => "name!"
+        "copySheet" => "name"
+        "moveSheet" => "to!"
+        "fill" => "from! to!"
+        "sort" => "range! header by! descending"
+        "filter" => "range! show hide"
+        "replace" => "find! with! range matchCase wholeCell formulas"
+        "freeze" => "rows columns"
+        "size" => "row column to size hidden"
+        "chart" => "range! kind! title stacked x y width height"
+        "pivot" => "range! rows! columns value! summary name"
+        "highlight" => "range! when! value to text low high fill color bold"
+        "inputRule" => "range! accept! items from min max message"
+        _ => ""
+    }
+}
+
+/// A misspelt or missing key would otherwise do less, or more, than was asked, without a word.
+priv fn check_keys(e: std.json.DocNode, op: str) fails { Error } {
+    let known: Vec<str> = ["op", "sheet"]
+    for k in keys_of(op).split(" ") {
+        let name = if k.ends_with("!") { k[0..k.len() - 1].clone() } else { k.clone() }
+        if k.ends_with("!") && e.get(name).is_none() { fail Error.Refused("It needs \"$name\".") }
+        known.push(name)
+    }
+    if op.is_empty() || known.len() == 3 && known[2].is_empty() { return }
+    let it = e.fields()
+    while it.next(e) is .Some(x) {
+        let k = x.key_str()
+        if !known.any({ y => y == k }) { fail Error.Refused("It has no use for \"$k\".") }
+    }
+}
+
+priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
+    let sheet = text(e, "sheet")
+    let op = text(e, "op")
+    check_keys(e, op)?
+    match op {
+        "set" => {
+            let raw = yes(e, "raw")
+            if e.get("cells") is .Some(cells) && cells.is_object() {
+                let it = cells.fields()
+                while it.next(cells) is .Some(x) { put_json(mut d, find_area(d, x.key_str(), sheet)?.first(), x.value, raw)? }
+                return
+            }
+            let a = find_area(d, if e.get("cell").is_some() { text(e, "cell") } else { text(e, "range") }, sheet)?
+            if e.get("values") is .Some(rows) && rows.is_array() {
+                let r = a.r0
+                let it = rows.elems()
+                while it.next(rows) is .Some(row) {
+                    if !row.is_array() { fail Error.Refused("\"values\" must be a list of rows, each a list of cells.") }
+                    let c = a.first().local_col()
+                    let cells = row.elems()
+                    while cells.next(row) is .Some(v) {
+                        done(r.to_u64() < calc.MAX_ROWS && c.to_u64() < calc.MAX_COLS, "That would run off the sheet.")?
+                        put_json(mut d, calc.Pos.on(a.tab(), r, c), v, raw)?
+                        c += 1
+                    }
+                    r += 1
+                }
+                return
+            }
+            let Some(v) = e.get("value") else { fail Error.Refused("Give \"value\", \"values\" or \"cells\".") }
+            done(a.rows() * a.cols() <= 1_000_000, "That range has more than a million cells.")?
+            for r in a.r0..=a.r1 { for c in a.c0..=a.c1 { put_json(mut d, calc.Pos.new(r, c), v, raw)? } }
+        }
+        "clear" => { let _ = d.clear(find_area(d, text(e, "range"), sheet)?) }
+        "format" => {
+            let a = find_area(d, text(e, "range"), sheet)?
+            let _ = d.style_area(a, patch_of(mut d, e)?)
+            let border = text(e, "border")
+            if !border.is_empty() {
+                let edges: calc.Edges = match border {
+                    "none" => .None, "all" => .All, "outside" => .Outside, "top" => .Top, "bottom" => .Bottom, "left" => .Left, "right" => .Right
+                    _ => fail Error.Refused("\"border\" is one of none, all, outside, top, bottom, left and right.")
+                }
+                let _ = d.border(a, edges, color(e, "borderColor") ?? 0x808080)
+            }
+        }
+        "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => {
+            let rows = op.ends_with("Rows")
+            let at = line_at(e, "at", rows)?
+            let many = number(e, "count") ?? 1.0
+            done(many >= 1.0 && many <= 1048576.0, "\"count\" must be a number of lines, at least 1.")?
+            let count = many.to_u32()
+            let tab = find_area(d, "", sheet)?.tab()
+            let m: calc.Move = match op {
+                "insertRows" => .InsertRows { at, count }, "deleteRows" => .DeleteRows { at, count }
+                "insertColumns" => .InsertCols { at, count }, _ => .DeleteCols { at, count }
+            }
+            done(d.reshape(tab, m), "Cells would fall off the end of the sheet.")?
+        }
+        "addSheet" => done(d.add_tab(text(e, "name")).is_some(), "The document has as many sheets as it can hold.")?
+        "renameSheet" => done(!text(e, "name").is_empty() && d.rename_tab(find_area(d, "", sheet)?.tab(), text(e, "name")), "The sheet can't be renamed.")?
+        "deleteSheet" => done(d.remove_tab(find_area(d, "", sheet)?.tab()), "A document needs at least one sheet.")?
+        "copySheet" => {
+            let Some(tab) = d.copy_tab(find_area(d, "", sheet)?.tab()) else { fail Error.Refused("The document has as many sheets as it can hold.") }
+            if !text(e, "name").is_empty() { let _ = d.rename_tab(tab, text(e, "name")) }
+        }
+        "moveSheet" => done(d.move_tab(find_area(d, "", sheet)?.tab(), std.num.max(count(e, "to", 1000), 1).to_u64() - 1), "The sheet is already there.")?
+        "merge" => done(d.merge(find_area(d, text(e, "range"), sheet)?, true), "Those cells can't be merged.")?
+        "unmerge" => { let _ = d.merge(find_area(d, text(e, "range"), sheet)?, false) }
+        "fill" => {
+            let from = find_area(d, text(e, "from"), sheet)?
+            let to = find_area(d, text(e, "to"), sheet)?
+            done(from.tab() == to.tab() && from.union(to) == to, "\"to\" must be a range that contains \"from\".")?
+            done(from.cols() == to.cols() || from.rows() == to.rows(), "Fill goes one way at a time: down or up, or sideways.")?
+            let _ = d.fill(from, to)
+        }
+        "sort" => {
+            let a = find_area(d, text(e, "range"), sheet)?
+            let used = d.used(a) ?? a
+            let header = if e.get("header").is_some() { yes(e, "header") } else { d.has_header(used) }
+            let keys: Vec<(u32, bool)> = []
+            each<Error>(e, "by", { k =>
+                if k.as_str() is .Some(name) { keys.push((column_in(d, used, name)?, false)) } else { keys.push((column_in(d, used, text(k, "column"))?, yes(k, "descending"))) }
+            })?
+            if keys.is_empty() { keys.push((column_in(d, used, text(e, "by"))?, yes(e, "descending"))) }
+            let body = if header { calc.Area { r0: std.num.min(used.r0 + 1, used.r1), ..used } } else { used }
+            done(d.sort(body, keys), "Areas with merged cells can't be sorted.")?
+        }
+        "filter" => {
+            let a = find_area(d, text(e, "range"), sheet)?
+            let f = calc.Filter { area: d.used(a) ?? a }
+            for way in ["show", "hide"] {
+                let Some(cols) = e.get(way) else { continue }
+                if !cols.is_object() { continue }
+                let it = cols.fields()
+                while it.next(cols) is .Some(x) {
+                    let col = column_in(d, f.area, x.key_str())?
+                    let named = texts(x.value)
+                    let hidden: Vec<str> = []
+                    for t in d.filter_texts(f, col) { if named.any({ y => y == t }) == (way == "hide") { hidden.push(t.clone()) } }
+                    f.hidden.push((col, hidden))
+                }
+            }
+            let _ = d.set_filter(a.tab(), .Some(f))
+        }
+        "clearFilter" => { let _ = d.set_filter(find_area(d, "", sheet)?.tab(), .None) }
+        "replace" => {
+            let q = calc.Query { text: text(e, "find"), match_case: yes(e, "matchCase"), whole_cell: yes(e, "wholeCell"), formulas: yes(e, "formulas") }
+            done(!q.text.is_empty(), "\"find\" is empty.")?
+            let places = d.find(find_area(d, text(e, "range"), sheet)?, q)
+            let _ = d.replace(places, q, text(e, "with"))
+        }
+        "freeze" => {
+            let tab = find_area(d, "", sheet)?.tab()
+            let s = d.layout(tab)
+            s.frozen_rows = count(e, "rows", 100)
+            s.frozen_cols = count(e, "columns", 100)
+            let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
+        }
+        "size" => {
+            let tab = find_area(d, "", sheet)?.tab()
+            let s = d.layout(tab)
+            let rows = e.get("row").is_some()
+            let key = if rows { "row" } else { "column" }
+            let from = line_at(e, key, rows)?
+            let to = if e.get("to").is_some() { line_at(e, "to", rows)? } else { from }
+            done(to >= from, "\"to\" comes before \"$key\".")?
+            let size = number(e, "size")
+            if size is .Some(x) { if rows { s.rows.resize(from, to, std.num.clamp(x, 0.0, 2000.0).to_f32()) } else { s.cols.resize(from, to, std.num.clamp(x, 0.0, 2000.0).to_f32()) } }
+            if e.get("hidden").is_some() { if rows { s.rows.hide(from, to, yes(e, "hidden")) } else { s.cols.hide(from, to, yes(e, "hidden")) } }
+            let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
+        }
+        "chart" => {
+            let a = find_area(d, text(e, "range"), sheet)?
+            let kind: Option<calc.ChartKind> = .None
+            for k in [calc.ChartKind.Column, .Bar, .Line, .Area, .Pie, .Scatter] { if chart_name(k) == text(e, "kind") { kind = .Some(k) } }
+            let Some(k) = kind else { fail Error.Refused("\"kind\" is one of column, bar, line, area, pie and scatter.") }
+            let s = d.layout(a.tab())
+            let used = d.used(a) ?? a
+            // Beside everything on the sheet, so it covers nothing.
+            let right = d.used(calc.Area.all(a.tab())) ?? used
+            let id: u32 = 1
+            for c in s.charts { id = std.num.max(id, c.id + 1) }
+            s.charts.push(calc.Chart {
+                id, title: text(e, "title"), stacked: yes(e, "stacked")
+                x: number(e, "x") ?? s.cols.start(right.first().local_col() + right.cols().to_u32()) + 24.0
+                y: number(e, "y") ?? s.rows.start(used.r0) + 24.0 + (s.charts.len() * 24).to_f64()
+                w: std.num.clamp(number(e, "width") ?? 480.0, 80.0, 5000.0), h: std.num.clamp(number(e, "height") ?? 300.0, 60.0, 5000.0)
+                ..d.chart_of(used, k)
+            })
+            let _ = d.set_sheet(a.tab(), s, a)
+        }
+        "pivot" => {
+            let a = find_area(d, text(e, "range"), sheet)?
+            let source = d.used(a) ?? a
+            let rows: Vec<u32> = []
+            each<Error>(e, "rows", { c => rows.push(column_in(d, source, c.as_str() ?? "")? - source.c0) })?
+            let cols: Vec<u32> = []
+            each<Error>(e, "columns", { c => cols.push(column_in(d, source, c.as_str() ?? "")? - source.c0) })?
+            let summary: calc.Summary = match text(e, "summary") { "count" => .Count, "average" => .Average, "min" => .Min, "max" => .Max, _ => .Sum }
+            let p = calc.Pivot { source, rows, cols, value: column_in(d, source, text(e, "value"))? - source.c0, summary }
+            let Some(tab) = d.add_pivot(p) else { fail Error.Refused("A pivot table needs a source with a header row, and at least one column in \"rows\".") }
+            if !text(e, "name").is_empty() { let _ = d.rename_tab(tab, text(e, "name")) }
+        }
+        "highlight" | "inputRule" => {
+            let a = find_area(d, text(e, "range"), sheet)?
+            let s = d.layout(a.tab())
+            // The file format calls the place `area`, and these edits `range`, like every other edit.
+            if op == "highlight" {
+                let Some(h) = read_highlight(d, e, a.tab(), a)? else { fail Error.Refused("\"when\" is not a condition Redcell knows.") }
+                s.highlights.push(h)
+            } else {
+                let Some(r) = read_rule(d, e, a.tab(), a)? else { fail Error.Refused("\"accept\" is not a rule Redcell knows.") }
+                s.inputs.push(r)
+            }
+            let _ = d.set_sheet(a.tab(), s, a)
+        }
+        "clearHighlights" | "clearInputRules" => {
+            let a = find_area(d, text(e, "range"), sheet)?
+            let s = d.layout(a.tab())
+            if op == "clearHighlights" { s.highlights.retain { h => !h.area.overlaps(a) } } else { s.inputs.retain { r => !r.area.overlaps(a) } }
+            let _ = d.set_sheet(a.tab(), s, a)
+        }
+        "" => fail Error.Refused("It has no \"op\".")
+        _ => fail Error.Refused("Redcell knows no edit by that name.")
+    }
+}
+
+/// The style changes an edit asks for, under the names the file format uses.
+priv fn patch_of(mut d: calc.Doc, e: std.json.DocNode) -> calc.Patch fails { Error } {
+    let p = calc.Patch {}
+    if e.get("bold").is_some() { p.bold = .Some(yes(e, "bold")) }
+    if e.get("italic").is_some() { p.italic = .Some(yes(e, "italic")) }
+    if e.get("underline").is_some() { p.underline = .Some(yes(e, "underline")) }
+    if e.get("strike").is_some() { p.strike = .Some(yes(e, "strike")) }
+    if e.get("wrap").is_some() { p.wrap = .Some(yes(e, "wrap")) }
+    if e.get("size").is_some() { p.size = .Some(count(e, "size", 400)) }
+    if e.get("font").is_some() { p.font = .Some(d.book.font_of(text(e, "font"))) }
+    if e.get("decimals").is_some() { p.decimals = .Some(count(e, "decimals", 9)) }
+    for part in [("fill", true), ("color", false)] {
+        let Some(v) = e.get(part.0) else { continue }
+        let c = from_hex(v.as_str() ?? "")
+        done(v.is_null() || c.is_some(), "\"${part.0}\" is a color such as \"#1F4E79\", or null for none.")?
+        if part.1 { p.fill = .Some(c) } else { p.ink = .Some(c) }
+    }
+    if e.get("align").is_some() {
+        p.align = .Some(match text(e, "align") { "left" => .Left, "center" => .Center, "right" => .Right, _ => .Auto })
+    }
+    if e.get("valign").is_some() {
+        p.valign = .Some(match text(e, "valign") { "top" => .Top, "middle" => .Middle, "bottom" => .Bottom, _ => .Auto })
+    }
+    let format = text(e, "format")
+    if !format.is_empty() {
+        for f in [calc.Format.General, .Number, .Currency, .Percent, .Date, .Time, .DateTime] { if format_name(f) == format { p.format = .Some(f) } }
+        // Anything else is a format code, such as `0.00` or `d mmm yyyy`.
+        if p.format.is_none() { p.format = .Some(.Code); p.code = .Some(d.book.code_of(format)) }
+    }
+    let currency = text(e, "currency")
+    if !currency.is_empty() {
+        p.currency = .Some(std.text.decode_char(currency, 0).c | 0)
+        if format.is_empty() { p.format = .Some(.Currency) }
+    }
+    p
+}

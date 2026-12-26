@@ -4,16 +4,16 @@ namespace files
 
 pub const VERSION: u64 = 1
 
-priv struct Out { b: std.bytes.Bytes = std.bytes.Bytes.new(), first: bool = true, depth: u64 = 0 }
+struct Out { b: std.bytes.Bytes = std.bytes.Bytes.new(), first: bool = true, depth: u64 = 0 }
 
-priv fn Out.line(mut o: Out) {
+fn Out.line(mut o: Out) {
     if o.depth == 0 { return }
     o.b.push_byte('\n')
     for _i in 0..o.depth { o.b.push_str("  ") }
 }
 
 /// Starts a member, on its own line, or an item when `name` is empty.
-priv fn Out.key(mut o: Out, name: str) {
+fn Out.key(mut o: Out, name: str) {
     if !o.first { o.b.push_byte(',') }
     o.first = false
     o.line()
@@ -21,25 +21,25 @@ priv fn Out.key(mut o: Out, name: str) {
 }
 
 /// The same within a line.
-priv fn Out.near(mut o: Out, name: str) {
+fn Out.near(mut o: Out, name: str) {
     if !o.first { o.b.push_str(", ") }
     o.first = false
     if !name.is_empty() { std.json.push_str(mut o.b, name); o.b.push_str(": ") }
 }
 
-priv fn Out.open(mut o: Out, b: u8) { o.b.push_byte(b); o.first = true; o.depth += 1 }
+fn Out.open(mut o: Out, b: u8) { o.b.push_byte(b); o.first = true; o.depth += 1 }
 
-priv fn Out.shut(mut o: Out, b: u8) {
+fn Out.shut(mut o: Out, b: u8) {
     o.depth -= 1
     if !o.first { if o.depth == 0 { o.b.push_byte('\n') } else { o.line() } }
     o.b.push_byte(b)
     o.first = false
 }
 
-priv fn Out.str(mut o: Out, name: str, v: str) { o.near(name); std.json.push_str(mut o.b, v) }
-priv fn Out.num(mut o: Out, name: str, v: f64) { o.near(name); push_num(mut o.b, v) }
-priv fn Out.yes(mut o: Out, name: str, v: bool) { if v { o.near(name); o.b.push_str("true") } }
-priv fn Out.color(mut o: Out, name: str, c: Option<u32>) { if c is .Some(rgb) { o.str(name, hex(rgb)) } }
+fn Out.str(mut o: Out, name: str, v: str) { o.near(name); std.json.push_str(mut o.b, v) }
+fn Out.num(mut o: Out, name: str, v: f64) { o.near(name); push_num(mut o.b, v) }
+fn Out.yes(mut o: Out, name: str, v: bool) { if v { o.near(name); o.b.push_str("true") } }
+fn Out.color(mut o: Out, name: str, c: Option<u32>) { if c is .Some(rgb) { o.str(name, hex(rgb)) } }
 
 fn hex(rgb: u32) -> str {
     let b = std.bytes.Bytes.new()
@@ -73,14 +73,14 @@ fn push_num(mut out: std.bytes.Bytes, x: f64) {
     out.push_str(s)
 }
 
-priv fn format_name(f: calc.Format) -> str {
+fn format_name(f: calc.Format) -> str {
     match f {
         .General => "general", .Number => "number", .Currency => "currency", .Percent => "percent"
         .Date => "date", .Time => "time", .DateTime => "datetime", .Code => "code"
     }
 }
 
-priv fn write_style(mut o: Out, d: calc.Doc, s: calc.Style) {
+fn write_style(mut o: Out, d: calc.Doc, s: calc.Style) {
     o.b.push_byte('{')
     o.first = true
     o.yes("bold", s.bold)
@@ -133,14 +133,14 @@ priv fn write_axis(mut o: Out, a: calc.Axis, looks: Map<u32, u32>, rows: bool) {
     o.shut(']')
 }
 
-priv fn strings(mut o: Out, name: str, list: Vec<str>) {
+fn strings(mut o: Out, name: str, list: Vec<str>) {
     o.near(name)
     o.b.push_byte('[')
     for i in 0..list.len() { if i > 0 { o.b.push_str(", ") }; std.json.push_str(mut o.b, list[i]) }
     o.b.push_byte(']')
 }
 
-priv fn write_value(mut b: std.bytes.Bytes, v: calc.Value) {
+fn write_value(mut b: std.bytes.Bytes, v: calc.Value) {
     match v {
         .Num(x) => push_num(mut b, x)
         .Bool(x) => b.push_str(if x { "true" } else { "false" })
@@ -364,24 +364,24 @@ priv fn write_rule(mut o: Out, d: calc.Doc, r: calc.InputRule, tab: u32) {
 
 // Reading. Anything missing takes its usual value; anything that cannot be right is refused.
 
-priv fn text(n: std.json.DocNode, key: str) -> str {
+fn text(n: std.json.DocNode, key: str) -> str {
     if n.get(key) is .Some(v) { v.as_str() ?? "" } else { "" }
 }
 
-priv fn number(n: std.json.DocNode, key: str) -> Option<f64> { if n.get(key) is .Some(v) { v.as_f64() } else { .None } }
-priv fn count(n: std.json.DocNode, key: str, limit: u64) -> u32 { std.num.clamp(number(n, key) ?? 0.0, 0.0, limit.to_f64()).to_u32() }
-priv fn yes(n: std.json.DocNode, key: str) -> bool { if n.get(key) is .Some(v) { v.as_bool() ?? false } else { false } }
-priv fn color(n: std.json.DocNode, key: str) -> Option<u32> { from_hex(text(n, key)) }
+fn number(n: std.json.DocNode, key: str) -> Option<f64> { if n.get(key) is .Some(v) { v.as_f64() } else { .None } }
+fn count(n: std.json.DocNode, key: str, limit: u64) -> u32 { std.num.clamp(number(n, key) ?? 0.0, 0.0, limit.to_f64()).to_u32() }
+fn yes(n: std.json.DocNode, key: str) -> bool { if n.get(key) is .Some(v) { v.as_bool() ?? false } else { false } }
+fn color(n: std.json.DocNode, key: str) -> Option<u32> { from_hex(text(n, key)) }
 
 /// Runs `f` over the items of an array member, if there is one.
-priv fn each<E>(n: std.json.DocNode, key: str, f: |std.json.DocNode| -> () fails E) fails E {
+fn each<E>(n: std.json.DocNode, key: str, f: |std.json.DocNode| -> () fails E) fails E {
     if n.get(key) is .Some(list) && list.is_array() {
         let it = list.elems()
         while it.next(list) is .Some(x) { f(x)? }
     }
 }
 
-priv fn texts(n: std.json.DocNode) -> Vec<str> {
+fn texts(n: std.json.DocNode) -> Vec<str> {
     let out: Vec<str> = []
     if !n.is_array() { return out }
     let it = n.elems()
@@ -482,8 +482,8 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
         }
         s.filter = .Some(filter)
     }
-    each<Error>(n, "highlights", { x => if read_highlight(d, x, tab)? is .Some(h) { s.highlights.push(h) } })?
-    each<Error>(n, "inputRules", { x => if read_rule(d, x, tab)? is .Some(r) { s.inputs.push(r) } })?
+    each<Error>(n, "highlights", { x => if read_highlight(d, x, tab, area(d, x, "area", tab)?)? is .Some(h) { s.highlights.push(h) } })?
+    each<Error>(n, "inputRules", { x => if read_rule(d, x, tab, area(d, x, "area", tab)?)? is .Some(r) { s.inputs.push(r) } })?
     each<Error>(n, "charts", { x =>
         let kind: calc.ChartKind = .Column
         for k in [calc.ChartKind.Bar, .Line, .Area, .Pie, .Scatter] { if chart_name(k) == text(x, "kind") { kind = k } }
@@ -523,14 +523,14 @@ fn value_of(c: calc.Content) -> calc.Value {
     match c { .Num(x) => .Num(x), .Bool(b) => .Bool(b), .Text(t) => .Text(t.clone()), _ => .Empty }
 }
 
-priv fn content_of(n: std.json.DocNode) -> calc.Content {
+fn content_of(n: std.json.DocNode) -> calc.Content {
     if n.as_f64() is .Some(x) { return .Num(x) }
     if n.as_bool() is .Some(b) { return .Bool(b) }
     if n.as_str() is .Some(t) { return if t.is_empty() { .Empty } else { .Text(t) } }
     if n.is_null() { .Empty } else { .Text(std.text.from_utf8_lossy(n.raw_bytes())) }
 }
 
-priv fn read_highlight(d: calc.Doc, n: std.json.DocNode, tab: u32) -> Option<calc.Highlight> fails { Error } {
+fn read_highlight(d: calc.Doc, n: std.json.DocNode, tab: u32, place: calc.Area) -> Option<calc.Highlight> fails { Error } {
     let value = number(n, "value") ?? 0.0
     let t = text(n, "text")
     let when: calc.When = match text(n, "when") {
@@ -540,10 +540,10 @@ priv fn read_highlight(d: calc.Doc, n: std.json.DocNode, tab: u32) -> Option<cal
         "scale" => .Scale { low: color(n, "low") ?? 0xFFFFFF, high: color(n, "high") ?? 0xC8102E }
         _ => return .None
     }
-    .Some(calc.Highlight { area: area(d, n, "area", tab)?, when, fill: color(n, "fill"), ink: color(n, "color"), bold: yes(n, "bold") })
+    .Some(calc.Highlight { area: place, when, fill: color(n, "fill"), ink: color(n, "color"), bold: yes(n, "bold") })
 }
 
-priv fn read_rule(d: calc.Doc, n: std.json.DocNode, tab: u32) -> Option<calc.InputRule> fails { Error } {
+fn read_rule(d: calc.Doc, n: std.json.DocNode, tab: u32, place: calc.Area) -> Option<calc.InputRule> fails { Error } {
     let accept: calc.Accept = match text(n, "accept") {
         "list" => .OneOf(if n.get("items") is .Some(list) { texts(list) } else { [] })
         "listFrom" => .OneIn(area(d, n, "from", tab)?)
@@ -553,7 +553,7 @@ priv fn read_rule(d: calc.Doc, n: std.json.DocNode, tab: u32) -> Option<calc.Inp
         "checkbox" => .Checkbox
         _ => return .None
     }
-    .Some(calc.InputRule { area: area(d, n, "area", tab)?, accept, message: text(n, "message") })
+    .Some(calc.InputRule { area: place, accept, message: text(n, "message") })
 }
 
 priv fn read_pivot(d: calc.Doc, n: std.json.DocNode, tab: u32) -> calc.Pivot fails { Error } {
