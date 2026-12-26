@@ -13,23 +13,17 @@ import sherpa_onnx
 import soundfile
 
 LINES = [
-    "This is Redcell.",
-    "A spreadsheet, written in Blood.",
-    "Give it a million formulas.",
+    "This is a cell.",
+    "It holds a number,",
+    "or a formula.",
+    "Here are a million formulas.",
     "Don't blink.",
-    "Done. Five hundredths of a second.",
-    "Now, change one cell.",
-    "Two formulas run.",
-    "The rest of the million stay still.",
-    "A hundred and seventy-five functions. They do what they say.",
-    "Your files stay yours.",
-    "And when a format can't keep something, it tells you.",
-    "Your agents can use it too.",
-    "This is not a mockup.",
-    "Change one number, and everything follows.",
-    "Redcell.",
-    "Free. Open source.",
-    "Written in Blood.",
+    "You blinked.",
+    "That was all of them, in five hundredths of a second.",
+    "So let's change just one number.",
+    "Two formulas needed it.",
+    "Only two ran.",
+    "The rest never moved.",
 ]
 # A little weight in the low end, and an even level.
 FINISH = (

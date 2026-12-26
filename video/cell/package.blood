@@ -1,0 +1,10 @@
+/// Draws the tumbling cell in the Redcell film: the middle cell of the logo, alone.
+Package {
+    name: "cell"
+    entry: "cell.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "math", source: .Blood }
+    ]
+}

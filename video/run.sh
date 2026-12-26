@@ -6,9 +6,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 shot=${BLOODSHOT:?set BLOODSHOT to a bloodshot checkout}
 command=$1
 shift
-mkdir -p "$shot/assets/redcell/voice" "$shot/target"
+mkdir -p "$shot/assets/redcell/voice" "$shot/assets/redcell/cell" "$shot/target"
 cp "$here"/assets/*.ttf "$here"/assets/*.png "$shot/assets/redcell/"
 cp "$here"/assets/voice/*.wav "$shot/assets/redcell/voice/"
+cp "$here"/assets/cell/*.png "$shot/assets/redcell/cell/"
 cp "$here/redcell.blood" "$shot/src/examples/flagship/redcell.blood"
 cd "$shot"
 

@@ -1,5 +1,9 @@
 /// Redcell. The launch film for a spreadsheet written in Blood.
 /// Stage coordinates: 960 x 540 points. Assets sit in `assets/redcell/`; see video/README.md.
+///
+/// One small cell, the middle one of the logo, drops through one sheet and the camera goes with it. All
+/// times below are seconds. The picture and the sound read the same ones, and
+/// `pace` gives both the speed of the camera, so the sound cannot drift from what moves.
 namespace bloodshot.redcell
 
 priv const SERIF: u8 = 16u8
@@ -10,97 +14,247 @@ priv const NIGHT: ui.Color = ui.Color.srgb(6u8, 1u8, 2u8, 1.0)
 priv const WIRE: ui.Color = ui.Color.srgb(120u8, 28u8, 18u8, 1.0)
 priv const BLOOD: ui.Color = ui.Color.srgb(214u8, 48u8, 34u8, 1.0)
 priv const HOT: ui.Color = ui.Color.srgb(255u8, 122u8, 96u8, 1.0)
-priv const PLASMA: ui.Color = ui.Color.srgb(255u8, 122u8, 96u8, 1.0)
 priv const BONE: ui.Color = ui.Color.srgb(247u8, 60u8, 42u8, 1.0)
 priv const ASH: ui.Color = ui.Color.srgb(166u8, 46u8, 34u8, 1.0)
 
-// Beats at 120 a minute: each is half a second, four make a bar. Scenes start on these.
-priv const MILLION: f32 = 12.0
-priv const BLINK: f32 = 19.0
-priv const EDIT: f32 = 31.0
-priv const WORDS: f32 = 48.0
-priv const FILES: f32 = 62.0
-priv const AGENT: f32 = 74.0
-priv const WINDOW: f32 = 85.0
-priv const FINISH: f32 = 99.0
-priv const END: f32 = 112.0
+/// Image slots: smoke, then the tumbling cell.
+priv const SMOKE: u32 = 6u32
+priv const HERO: u32 = 50u32
+
+// ---- When things happen --------------------------------------------------------------------------
+
+/// The cell lands: "This is a cell."
+const LAND: f32 = 1.02
+/// It lands again and the number appears, then once more for the formula.
+const NUMBER: f32 = 2.20
+const FORMULA: f32 = 3.42
+/// The camera flies out over a million of them, and stops.
+const PULL: f32 = 3.72
+const STOP: f32 = 5.20
+/// "Don't blink." Quiet, and then the cell drops on the million.
+const HUSH: f32 = 6.38
+const SLAM: f32 = 6.62
+/// "You blinked."
+const LID: f32 = 7.36
+/// The number falls away as the cell leaves it. "Five hundredths of a second."
+const LEAP: f32 = 8.79
+const FIVE: f32 = 9.49
+/// The camera dives back to one number, faster and faster, and stops dead.
+const DIVE: f32 = 11.05
+const TOUCH: f32 = 12.20
+/// The change runs through the sheet and reaches the two formulas.
+const PULSE: f32 = 12.80
+const FIRST: f32 = 13.60
+const SECOND: f32 = 14.05
+/// "Only two ran."
+const RAN: f32 = 14.62
+/// "The rest never moved."
+const STILL: f32 = 15.30
+const END: f32 = 17.40
 
 /// `bench.main` on an M4 MacBook Air: calculating 1,000,000 formulas took 46.5, 61.7 and 36.9 ms in
 /// three runs. This is the middle one.
-priv const CALC_NS: u64 = 46_500_000
+priv const CALC: f32 = 0.0465
 
-/// Image slot of the first smoke picture; the app's pictures come before it.
-priv const SMOKE: u32 = 6u32
+fn at(s: f32) -> u64 { if s <= 0.0 { 0 } else { (s.to_f64() * 1_000_000_000.0).to_u64() } }
 
-priv fn at(beat: f32) -> u64 { (beat.to_f64() * 500_000_000.0).to_u64() }
+/// 0 before `from`, 1 after `len` more seconds, and a straight line between.
+fn part(t: f32, from: f32, len: f32) -> f32 { ui.clamp01((t - from) / len) }
 
-/// Beats since `beat`.
-priv fn since(t: u64, beat: f32) -> f32 { bloodshot.secs(t) * 2.0 - beat }
+/// The same with a quick start and a soft end.
+fn settle(t: f32, from: f32, len: f32) -> f32 {
+    let u = 1.0 - part(t, from, len)
+    1.0 - u * u * u
+}
 
-priv fn arrive(t: u64, beat: f32, ms: u64) -> f32 { bloodshot.snap_window(t, at(beat), bloodshot.ms(ms)) }
+/// Slow, fast, slow.
+fn swing(t: f32, from: f32, len: f32) -> f32 {
+    let u = part(t, from, len)
+    if u < 0.5 { 16.0 * u * u * u * u * u } else { 1.0 - 16.0 * std.f32.pow(1.0 - u, 5.0) }
+}
 
-priv fn during(t: u64, from: f32, to: f32) -> bool { t >= at(from) && t < at(to) }
+/// Faster and faster until it stops dead.
+fn plunge(t: f32, from: f32, len: f32) -> f32 {
+    let u = part(t, from, len)
+    u * u * u
+}
+
+/// What is left of a blow `since` seconds ago.
+fn fading(t: f32, from: f32, len: f32) -> f32 {
+    if t < from { 0.0 } else { std.f32.exp(-4.0 * (t - from) / len) }
+}
 
 priv fn faded(ink: ui.Color, a: f32) -> ui.Color { bloodshot.with_alpha(ink, ink.a * ui.clamp01(a)) }
 
-/// A big line that lands on its beat, then drifts closer until it leaves.
-@derive(Copy)
-priv struct Line {
-    y: f32
-    pt: f32
-    from: f32
-    to: f32
-    x: f32 = 480.0
-    ink: ui.Color = BLOOD
-    /// How much larger than life the line is at the moment it lands.
-    slam: f32 = 0.35
+// ---- The camera ----------------------------------------------------------------------------------
+
+/// How far the camera is from a cell, in powers of ten: 0 up close, -2.55 where a million fit.
+const FAR: f32 = 2.55
+
+fn height(t: f32) -> f32 {
+    let near = 0.05 * swing(t, LAND, PULL - LAND) - 0.05 * swing(t, PULL, 1.0)
+    let out = -FAR * swing(t, PULL, STOP - PULL)
+    // It never quite rests: closer while we wait, and slowly away once everything is done.
+    let wait = 0.035 * part(t, STOP, SLAM - STOP) - 0.045 * settle(t, SLAM, 0.5) - 0.012 * part(t, SLAM, DIVE - SLAM)
+    let back = (FAR + 0.022) * plunge(t, DIVE, TOUCH - DIVE)
+    let wide = -0.205 * swing(t, PULSE - 0.15, 1.25) - 0.012 * part(t, PULSE, 2.5) - 0.17 * settle(t, STILL, 1.9)
+    near + out + wait + back + wide
 }
+
+/// How far across the last sheet the camera has moved, from the changed number toward the sum.
+fn across(t: f32) -> f32 { swing(t, PULSE - 0.15, 1.25) }
+
+/// The speed of the camera, from 0 (still) to about 1 (the fastest moment of the film).
+fn pace(t: f32) -> f32 {
+    let e: f32 = 0.004
+    let climb = (height(t + e) - height(t - e)).abs() / (2.0 * e)
+    let pan = (across(t + e) - across(t - e)).abs() / (2.0 * e)
+    ui.clamp01(climb / 6.0 + pan * 0.07)
+}
+
+/// A blow shakes the picture for a moment.
+priv fn shake(t: f32) -> f32 {
+    let d: f32 = 0.0
+    let blows: [(f32, f32); 7] = [(LAND, 7.0), (NUMBER, 3.0), (FORMULA, 3.0), (STOP, 4.0), (SLAM, 15.0), (FIVE, 6.0), (TOUCH, 13.0)]
+    for b in blows { if t >= b.0 { d += b.1 * std.f32.exp(-9.0 * (t - b.0)) * std.f32.cos(46.0 * (t - b.0)) } }
+    d
+}
+
+/// Where a place in the sheet is on screen.
+@derive(Copy)
+priv struct Eye { x: f32, y: f32, zoom: f32, drop: f32 }
+
+priv fn Eye.x_of(e: Eye, x: f32) -> f32 { 480.0 + (x - e.x) * e.zoom }
+priv fn Eye.spot(e: Eye, x: f32, y: f32) -> ui.canvas.Pt { p(e.x_of(x), e.y_of(y)) }
+priv fn Eye.y_of(e: Eye, y: f32) -> f32 { 270.0 + e.drop + (y - e.y) * e.zoom }
+
+// ---- The falling cell ----------------------------------------------------------------------------
+
+/// Where everything it lands on has its top edge.
+priv const REST: f32 = 228.0
+
+@derive(Copy)
+struct Hero { pub x: f32, pub y: f32, pub size: f32, pub turn: f32 }
+
+/// One hop from `from` to `to` that peaks `up` points above the landing.
+priv fn hop(t: f32, from: f32, to: f32, up: f32) -> f32 {
+    let u = part(t, from, to - from)
+    up * 4.0 * u * (1.0 - u)
+}
+
+/// The cell at `t`: the middle of its lower edge, its width, and how many half turns it has made.
+fn hero(t: f32) -> Hero {
+    if t < LAND {
+        let u = part(t, 0.25, LAND - 0.25)
+        return Hero { x: 480.0, y: REST - 330.0 * (1.0 - u * u), size: 62.0, turn: u }
+    }
+    if t < PULL {
+        let y = REST - hop(t, 1.66, NUMBER, 84.0) - hop(t, 2.82, FORMULA, 96.0)
+        return Hero { x: 480.0, y, size: 62.0, turn: part(t, 1.66, NUMBER - 1.66) + part(t, 2.82, FORMULA - 2.82) }
+    }
+    if t < SLAM {
+        // It rides up as the camera flies, hangs there, draws back a little, and drops.
+        let up = 116.0 * swing(t, PULL, STOP - PULL) + 10.0 * settle(t, STOP, 1.1) + 14.0 * settle(t, HUSH - 0.12, 0.2)
+        let fall = part(t, HUSH + 0.08, SLAM - HUSH - 0.08)
+        let turn = 2.0 * swing(t, PULL, STOP - PULL) + 0.12 * settle(t, STOP, 1.1) + 0.88 * fall
+        return Hero { x: 480.0, y: REST - up * (1.0 - fall * fall), size: 62.0 - 6.0 * swing(t, PULL, STOP - PULL), turn }
+    }
+    if t < DIVE {
+        return Hero { x: 480.0, y: REST - hop(t, LEAP, FIVE, 104.0), size: 56.0, turn: part(t, LEAP, FIVE - LEAP) }
+    }
+    // It goes ahead of the camera, small, and the sheet comes up to meet it.
+    let away = settle(t, DIVE, 0.45)
+    let fall = plunge(t, DIVE, TOUCH - DIVE)
+    let lift = 60.0 * away * (1.0 - fall)
+    Hero { x: 480.0, y: REST + 1.0 - lift, size: 56.0 - 22.0 * away + 22.0 * fall, turn: 3.0 * part(t, DIVE, TOUCH - DIVE) }
+}
+
+/// How far the thing under the cell gives way, `away` points from the middle: a quick dip that
+/// swings, then stays pressed until the cell leaves at `gone`.
+priv fn dent(t: f32, hit: f32, gone: f32, depth: f32, away: f32) -> f32 {
+    if t < hit { return 0.0 }
+    let wide = std.f32.exp(-(away * away) / 26000.0)
+    let s = t - hit
+    let down = 1.0 + 1.5 * std.f32.exp(-6.0 * s) * std.f32.sin(24.0 * s) - std.f32.exp(-30.0 * s)
+    let left = if t < gone { 1.0 } else { std.f32.exp(-7.0 * (t - gone)) * std.f32.cos(20.0 * (t - gone)) }
+    depth * wide * down * left
+}
+
+// ---- Drawing -------------------------------------------------------------------------------------
 
 pub struct Film {
     serif: bloodshot.FaceTable
     mono: bloodshot.FaceTable
     sans: bloodshot.FaceTable
-    /// Where the middle of a capital sits below the top of the serif's line box, for each point of size.
+    /// The middle and the height of a capital in the serif, for each point of size.
     cap_mid: f32
+    cap: f32
 }
 
 priv fn Film.width(f: Film, face: u8, s: str, pt: f32) -> f32 {
     if face == SERIF { f.serif.advance(s, pt) } else if face == MONO { f.mono.advance(s, pt) } else { f.sans.advance(s, pt) }
 }
 
-priv fn Film.headline(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64, key: str, s: str, l: Line) {
-    if !during(t, l.from, l.to) { return }
-    let land = arrive(t, l.from, 420)
-    let s0 = 1.0 + l.slam * (1.0 - land) + 0.012 * since(t, l.from)
-    let shown = bloodshot.ramp(t, at(l.from), bloodshot.ms(50)) * (1.0 - bloodshot.ramp(t, at(l.to) - bloodshot.ms(100), bloodshot.ms(100)))
-    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: l.x, anchor_y: l.y, sx: s0, sy: s0, opacity: shown })
+/// Text in the sheet's own typeface, `x` at its left and `y` at its middle.
+priv fn Film.code(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, s: str, x: f32, y: f32, pt: f32, ink: ui.Color) {
+    if ink.a < 0.01 || s.len == 0 || pt < 1.5 || y < -60.0 || y > 600.0 || x > 960.0 || x < -900.0 { return }
+    f.mono.draw_text(mut v, mut stage, key, s, x, y - bloodshot.line_height(pt) * 0.5, pt, ink, 0.0, 0)
+}
+
+/// A small line centred on `x`.
+priv fn Film.note(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, s: str, x: f32, y: f32, pt: f32, ink: ui.Color) {
+    if ink.a < 0.01 { return }
+    f.sans.draw_text(mut v, mut stage, key, s, x - f.width(SANS, s, pt) * 0.5, y - bloodshot.line_height(pt) * 0.5, pt, ink, 0.0, 0)
+}
+
+/// A big word whose letters can each be moved: the cell presses them down, and old ones fall away.
+@derive(Copy)
+priv struct Word {
+    y: f32 = 299.0
+    pt: f32 = 196.0
+    ink: ui.Color = BONE
+    shown: f32 = 1.0
+    scale: f32 = 1.0
+    hit: f32 = 99.0
+    gone: f32 = 99.0
+    /// When the letters come loose and fall.
+    drop: f32 = 99.0
+    /// Seconds since they started to rise into place.
+    rise: f32 = 9.0
+}
+
+priv fn Film.word(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32, key: str, s: str, w: Word) {
+    if w.shown < 0.01 { return }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 480.0, anchor_y: 270.0, ty: shake(t), sx: w.scale, sy: w.scale, opacity: ui.clamp01(w.shown) })
     stage.layer_effect(bloodshot.gpu.LayerEffect.glow(bloodshot.gpu.Glow {
         threshold: 0.12, tint: ui.Color.srgb(255u8, 40u8, 24u8, 0.35), radius_px: 22.0, intensity: 0.4
     }))
-    let ink = bloodshot.mix_color(l.ink, HOT, bloodshot.flash(t, at(l.from), bloodshot.ms(500)))
     stage.bleed_begin(v)
-    f.serif.draw_text(mut v, mut stage, key, s, l.x - f.width(SERIF, s, l.pt) * 0.5, l.y - f.cap_mid * l.pt, l.pt, ink, 0.0, 0)
+    let whole = f.width(SERIF, s, w.pt)
+    let top = w.y - f.cap_mid * w.pt
+    let ink = bloodshot.mix_color(w.ink, HOT, fading(t, w.hit, 0.5))
+    for i in 0..s.len {
+        if s.byte(i) == ' ' { continue }
+        let before = f.width(SERIF, s[0..i], w.pt)
+        let away = before + f.width(SERIF, s[i..i + 1], w.pt) * 0.5 - whole * 0.5
+        let y = dent(t, w.hit, w.gone, 24.0, away)
+        if t > w.drop {
+            let s0 = t - w.drop - 0.0004 * away.abs()
+            if s0 > 0.0 { y += 3600.0 * s0 * s0 }
+        }
+        let late = w.rise - 0.0005 * away.abs()
+        if late < 0.5 { y += 330.0 * std.f32.pow(1.0 - ui.clamp01(late / 0.30), 3.0) }
+        if y > 420.0 { continue }
+        f.serif.draw_text(mut v, mut stage, "$key$i", s[i..i + 1], 480.0 - whole * 0.5 + before, top + y, w.pt, ink, 0.0, 0)
+    }
     stage.bleed_end(v)
     stage.layer_end(v)
-}
-
-/// A small line of text centred on `x`, fading in on its beat.
-priv fn Film.note(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64, key: str, s: str, l: Line) {
-    if !during(t, l.from, l.to) { return }
-    let shown = bloodshot.ramp(t, at(l.from), bloodshot.ms(200)) * (1.0 - bloodshot.ramp(t, at(l.to) - bloodshot.ms(100), bloodshot.ms(100)))
-    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: shown })
-    f.sans.draw_text(mut v, mut stage, key, s, l.x - f.width(SANS, s, l.pt) * 0.5, l.y - bloodshot.line_height(l.pt) * 0.5, l.pt, l.ink, 0.0, 0)
-    stage.layer_end(v)
-}
-
-priv fn Film.code(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, s: str, x: f32, y: f32, pt: f32, ink: ui.Color) {
-    if ink.a < 0.01 || s.len == 0 { return }
-    f.mono.draw_text(mut v, mut stage, key, s, x, y - bloodshot.line_height(pt) * 0.5, pt, ink, 0.0, 0)
 }
 
 priv fn p(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 
 priv fn block(mut stage: bloodshot.Stage, x: f32, y: f32, w: f32, h: f32, ink: ui.Color, a: f32) {
+    if a < 0.004 || x > 960.0 || y > 540.0 || x + w < 0.0 || y + h < 0.0 { return }
     stage.fill_polygon([p(x, y), p(x + w, y), p(x + w, y + h), p(x, y + h)], ink, a)
 }
 
@@ -112,35 +266,75 @@ priv fn outline(mut stage: bloodshot.Stage, x: f32, y: f32, w: f32, h: f32, thic
     block(mut stage, x + w, y, thick, h, ink, a)
 }
 
-// The first cell, and the size of every cell around it before the camera pulls back.
+/// The cell itself, from the pictures `cell/` draws. A picture is twice as wide as the cell in it.
+priv fn draw_hero(mut stage: bloodshot.Stage, h: Hero, t: f32, a: f32) {
+    let frame = (h.turn * 48.0 + 0.5).to_u32() % 48u32
+    let side = h.size / 0.52
+    let mid = h.y + shake(t) - h.size * 0.5
+    stage.image(HERO + frame, ui.Rect.new(h.x - side * 0.5, mid - side * 0.5, side, side), a)
+}
+
+/// The ring a blow sends out.
+priv fn ring(mut sk: bloodshot.Sketch, t: f32, hit: f32, y: f32, strength: f32) {
+    let s = t - hit
+    if s < 0.0 || s > 0.9 { return }
+    let gone = 1.0 - s / 0.9
+    let r = 30.0 + 760.0 * (1.0 - std.f32.exp(-2.2 * s))
+    sk.arc(p(480.0, y), r, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 0.8 + 2.0 * gone, ink: faded(HOT, strength * gone * gone) })
+}
+
+/// Crumbs that a blow throws up. They fall back under their own weight.
+priv fn crumbs(mut stage: bloodshot.Stage, t: f32, hit: f32, y: f32, count: u64, speed: f32) {
+    let s = t - hit
+    if s < 0.0 || s > 1.3 { return }
+    for i in 0..count {
+        let k = i.to_f32()
+        let a = std.f32.sin(k * 12.9898) * 43758.547
+        let b = std.f32.sin(k * 78.233) * 24634.635
+        let u = a - a.floor()
+        let w = b - b.floor()
+        let side = (u * 2.0 - 1.0) * speed * (0.4 + w)
+        let up = speed * (0.35 + 0.9 * w) * (1.0 - 0.5 * (u * 2.0 - 1.0).abs())
+        let size = (1.6 + 3.4 * u) * (1.0 - s / 1.3)
+        let x = 480.0 + side * s
+        let yy = y - up * s + 620.0 * s * s
+        let q = s * (4.0 + 9.0 * w) + k
+        let c = std.f32.cos(q) * size
+        let d = std.f32.sin(q) * size
+        stage.fill_polygon([p(x - c, yy - d), p(x + d, yy - c), p(x + c, yy + d), p(x - d, yy + c)], if i % 3 == 0 { HOT } else { BLOOD }, 1.0 - s / 1.3)
+    }
+}
+
+// ---- Up close: one cell ----------------------------------------------------------------------------
+
 priv const CELL_W: f32 = 320.0
 priv const CELL_H: f32 = 84.0
 
-/// Grid lines around the first cell at `zoom`, grown `reach` (0 to 1) of the way out from it. Every
-/// tenth line outlives the rest as they close up, so the pull back never turns to mush.
-priv fn lattice(mut stage: bloodshot.Stage, zoom: f32, reach: f32, a: f32) {
+/// The sheet's lines around the first cell, `reach` of the way out from it. Every tenth line outlives
+/// the rest as they close up, so the flight out never turns to mush.
+priv fn lattice(mut stage: bloodshot.Stage, zoom: f32, drop: f32, reach: f32, a: f32) {
     let step: f32 = 1.0
     for level in 0..5u64 {
         let gap_x = CELL_W * zoom * step
         let gap_y = CELL_H * zoom * step
-        let strong = a * (if level == 0 { 0.75 } else { 0.4 })
+        let strong = a * (if level == 0 { 0.8 } else { 0.45 })
         let ax = strong * ui.clamp01((gap_x - 7.0) / 40.0)
         let ay = strong * ui.clamp01((gap_y - 5.0) / 24.0)
         if ax > 0.004 && gap_x < 6000.0 {
             let k: f32 = 0.5
             while k * gap_x < 480.0 {
-                let h = 540.0 * reach
-                block(mut stage, 480.0 + k * gap_x, 270.0 - h * 0.5, 0.8, h, WIRE, ax)
-                block(mut stage, 480.0 - k * gap_x, 270.0 - h * 0.5, 0.8, h, WIRE, ax)
+                let h = 600.0 * reach
+                block(mut stage, 480.0 + k * gap_x, 270.0 + drop - h * 0.5, 0.9, h, WIRE, ax)
+                block(mut stage, 480.0 - k * gap_x, 270.0 + drop - h * 0.5, 0.9, h, WIRE, ax)
                 k += 1.0
             }
         }
         if ay > 0.004 && gap_y < 6000.0 {
             let k: f32 = 0.5
-            while k * gap_y < 270.0 {
+            while k * gap_y < 300.0 {
                 let w = 960.0 * reach
-                block(mut stage, 480.0 - w * 0.5, 270.0 + k * gap_y, w, 0.8, WIRE, ay)
-                block(mut stage, 480.0 - w * 0.5, 270.0 - k * gap_y, w, 0.8, WIRE, ay)
+                block(mut stage, 480.0 - w * 0.5, 270.0 + drop + k * gap_y, w, 0.9, WIRE, ay)
+                block(mut stage, 480.0 - w * 0.5, 270.0 + drop - k * gap_y, w, 0.9, WIRE, ay)
                 k += 1.0
             }
         }
@@ -148,39 +342,87 @@ priv fn lattice(mut stage: bloodshot.Stage, zoom: f32, reach: f32, a: f32) {
     }
 }
 
-// ---- 1. One cell ------------------------------------------------------------------------------
-
-priv const NAME: str = "Redcell"
-priv const NAME_KEY: f32 = 0.32
-priv const ENTER: f32 = 5.0
-
-priv fn Film.open(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    let x = 480.0 - CELL_W * 0.5
-    let y = 270.0 - CELL_H * 0.5
-    let entered = arrive(t, ENTER, 700)
-    lattice(mut stage, 1.0, entered, if t >= at(ENTER) { 1.0 } else { 0.0 })
-    let wake = arrive(t, 0.5, 600)
-    let w = CELL_W * wake
-    if t >= at(0.5) {
-        let hit = bloodshot.flash(t, at(ENTER), bloodshot.ms(600))
-        if t >= at(ENTER) { block(mut stage, x, y, CELL_W, CELL_H, BLOOD, 0.12 + 0.12 * hit) }
-        outline(mut stage, 480.0 - w * 0.5, y, w, CELL_H, 2.0, BLOOD, 1.0)
+priv fn Film.near(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let zoom = std.f32.pow(10.0, height(t))
+    let e = Eye { x: 0.0, y: 0.0, zoom, drop: shake(t) }
+    let away = part(t, PULL, STOP - PULL)
+    lattice(mut stage, zoom, e.drop, settle(t, LAND, 0.55), 1.0 - part(away, 0.42, 0.18))
+    let left = e.x_of(-CELL_W * 0.5)
+    let top = e.y_of(-CELL_H * 0.5)
+    let open = settle(t, LAND, 0.22)
+    let mark = ui.clamp01((zoom - 0.02) / 0.05)
+    // The top edge gives under the falling cell.
+    let blow = fading(t, LAND, 0.6) + 0.7 * fading(t, NUMBER, 0.5) + 0.7 * fading(t, FORMULA, 0.5)
+    if t >= LAND {
+        let w = CELL_W * zoom * open
+        block(mut stage, 480.0 - w * 0.5, top, w, CELL_H * zoom, BLOOD, mark * (0.10 + 0.30 * ui.clamp01(blow)))
+        outline(mut stage, 480.0 - w * 0.5, top, w, CELL_H * zoom, 2.0, bloodshot.mix_color(BLOOD, HOT, blow), mark)
     }
-    if t < at(ENTER) {
-        let typed: u64 = 0
-        for i in 0..NAME.len { if t >= at(2.0 + i.to_f32() * NAME_KEY) { typed = i + 1 } }
-        f.code(mut stage, mut v, "typed", NAME[0..typed], x + 22.0, 270.0, 40.0, BONE)
-        // A block caret that blinks at rest and holds still while keys go down.
-        let blink = typed > 0 || (since(t, 0.0) * 1.0 % 1.0) < 0.55
-        if t >= at(1.0) && blink {
-            block(mut stage, x + 24.0 + f.width(MONO, NAME[0..typed], 40.0), 248.0, 3.0, 44.0, HOT, 1.0)
+    crumbs(mut stage, t, LAND, REST, 26, 260.0)
+    crumbs(mut stage, t, NUMBER, REST, 14, 200.0)
+    crumbs(mut stage, t, FORMULA, REST, 14, 200.0)
+    let text = ui.clamp01((zoom - 0.06) / 0.10)
+    stage.bleed_begin(v)
+    if text > 0.0 {
+        let pt = 34.0 * zoom
+        if t >= NUMBER && t < FORMULA { f.code(mut stage, mut v, "n", "21", e.x_of(-CELL_W * 0.5 + 24.0), e.y_of(10.0 * fading(t, NUMBER, 0.3)), pt, faded(BONE, text)) }
+        if t >= FORMULA { f.code(mut stage, mut v, "n", "=C7*2", e.x_of(-CELL_W * 0.5 + 24.0), e.y_of(10.0 * fading(t, FORMULA, 0.3)), pt, faded(BONE, text)) }
+        // The cells around it hold formulas too. The camera finds them as it leaves.
+        let others = part(t, PULL + 0.05, 0.3) * text
+        if others > 0.0 {
+            for r in 0..13u64 {
+                for c in 0..5u64 {
+                    if r == 6 && c == 2 { continue }
+                    let col = ["=A", "=B", "=C", "=D", "=E"][c]
+                    let x = e.x_of((c.to_f32() - 2.0) * CELL_W - CELL_W * 0.5 + 24.0)
+                    f.code(mut stage, mut v, "o$r-$c", "$col${r + 1}*2", x, e.y_of((r.to_f32() - 6.0) * CELL_H), pt, faded(ASH, others))
+                }
+            }
         }
     }
-    f.headline(mut stage, mut v, t, "name", "REDCELL", Line { y: 270.0, pt: 190.0, from: ENTER, to: MILLION, slam: 0.5 })
-    f.note(mut stage, mut v, t, "kind", "A spreadsheet written in Blood", Line { y: 416.0, pt: 24.0, from: 7.5, to: MILLION, ink: BONE })
+    stage.bleed_end(v)
 }
 
-// ---- 2. A million formulas ----------------------------------------------------------------------
+// ---- Far away: a million ---------------------------------------------------------------------------
+
+priv const COLS: u64 = 50
+priv const ROWS: u64 = 20
+
+/// A thousand blocks of a thousand formulas. They fill in exactly the time the engine took, and the
+/// ones behind the words stay dark so that nothing crosses a letter.
+priv fn swarm(mut stage: bloodshot.Stage, t: f32, scale: f32) {
+    if scale > 170.0 { return }
+    let near = 1.0 - ui.clamp01((scale - 12.0) / 120.0)
+    let quiet = part(t, PULL + 0.62, 0.2) * (1.0 - part(t, DIVE, 0.25))
+    let done = part(t, SLAM, CALC) * COLS.to_f32()
+    let after = 0.34 + 0.66 * fading(t, SLAM, 1.4)
+    let shift = shake(t)
+    for c in 0..COLS {
+        let lit = t >= SLAM && c.to_f32() < done
+        let x = 480.0 + (c.to_f32() * 17.6 - 440.0) * scale
+        if x > 960.0 || x + 15.2 * scale < 0.0 { continue }
+        for r in 0..ROWS {
+            let y = 262.0 + shift + (r.to_f32() * 21.6 - 216.0) * scale
+            if y > 540.0 || y + 19.2 * scale < 0.0 { continue }
+            let mx = x + 7.6 * scale - 480.0
+            let my = y + 9.6 * scale - REST
+            let d = std.f32.sqrt(mx * mx + my * my)
+            // Slow waves run in toward the middle before the blow, and out from it after.
+            let a = if lit {
+                let front = (t - SLAM) * 760.0
+                let second = (t - FIVE) * 760.0
+                let crest = std.f32.exp(-(d - front) * (d - front) / 2600.0) + (if t > FIVE { std.f32.exp(-(d - second) * (d - second) / 2600.0) } else { 0.0 })
+                after * (0.72 + 0.28 * std.f32.sin(d * 0.022 - t * 4.2)) + 0.55 * crest
+            } else {
+                0.17 + 0.07 * std.f32.sin(d * 0.022 + t * (3.0 + 5.0 * part(t, STOP, HUSH - STOP)))
+            }
+            // The words run from 215 to 385 down the middle.
+            let inside = ui.clamp01((y + 9.6 - 172.0) / 70.0) * ui.clamp01((436.0 - y - 9.6) / 70.0)
+            inside = inside * inside * (3.0 - 2.0 * inside)
+            block(mut stage, x, y, 15.2 * scale, 19.2 * scale, if lit { BLOOD } else { WIRE }, a * near * (1.0 - inside * quiet))
+        }
+    }
+}
 
 priv fn grouped(n: u64) -> str {
     let digits = "$n"
@@ -192,357 +434,454 @@ priv fn grouped(n: u64) -> str {
     out
 }
 
-priv fn Film.million(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    let u = bloodshot.whip_window(t, at(MILLION), bloodshot.ms(2600))
-    let zoom = std.f32.pow(10.0, -2.55 * u)
-    lattice(mut stage, zoom, 1.0, 1.0)
-    let half_w = CELL_W * zoom * 0.5
-    let half_h = CELL_H * zoom * 0.5
-    let mark = ui.clamp01((zoom - 0.02) / 0.05)
-    outline(mut stage, 480.0 - half_w, 270.0 - half_h, half_w * 2.0, half_h * 2.0, 2.0, BLOOD, mark)
-    // The formulas in the nearest cells shrink with the grid and vanish before they can shimmer.
-    let near = ui.clamp01((zoom - 0.10) / 0.12)
-    if near > 0.0 {
-        stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 480.0, anchor_y: 270.0, sx: zoom, sy: zoom, opacity: near })
-        stage.bleed_begin(v)
-        for r in 0..7u64 {
-            let y = 270.0 + (r.to_f32() - 3.0) * CELL_H
-            if r != 3 { f.code(mut stage, mut v, "fm$r", "=A${r + 1}*2", 480.0 - CELL_W * 0.5 + 22.0, y, 30.0, faded(HOT, 0.8)) }
-            f.code(mut stage, mut v, "fr$r", "=A${r + 1}*2", 480.0 + CELL_W * 0.5 + 22.0, y, 30.0, faded(HOT, 0.5))
+priv fn Film.far(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let scale = std.f32.pow(10.0, height(t) + FAR)
+    swarm(mut stage, t, scale)
+    crumbs(mut stage, t, SLAM, REST, 90, 520.0)
+    crumbs(mut stage, t, FIVE, REST, 40, 330.0)
+    let sk = bloodshot.Sketch.new()
+    ring(mut sk, t, SLAM, REST, 0.6)
+    ring(mut sk, t, SLAM + 0.13, REST, 0.3)
+    ring(mut sk, t, FIVE, REST, 0.4)
+    v.canvas("rings", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
+    if t < LEAP + 0.7 {
+        // A number holds for two frames, so that motion blur never mixes two of them.
+        let step = (t * 30.0 + 0.25).floor() / 30.0
+        let grown = if t >= STOP { 1.0 } else { ui.clamp01(-height(step) / FAR) }
+        let count = (std.f64.pow(10.0, 6.0 * grown.to_f64()) + 0.5).to_u64()
+        let drift = if t < STOP { 1.0 } else { scale }
+        f.word(mut stage, mut v, t, "m", grouped(count), Word { shown: part(t, PULL + 0.80, 0.16), hit: SLAM, gone: LEAP, drop: LEAP + 0.02, scale: drift })
+    }
+    if t > LEAP + 0.34 {
+        let leaving = 1.0 - part(t, DIVE + 0.25, 0.4)
+        f.word(mut stage, mut v, t, "s", "0.05 SECONDS", Word { pt: 158.0, y: 285.0, rise: t - LEAP - 0.34, hit: FIVE, gone: DIVE, shown: leaving, scale: scale })
+    }
+    let source = part(t, SLAM + 1.5, 0.3) * (1.0 - part(t, DIVE, 0.2))
+    f.note(mut stage, mut v, "src", "Redcell's own benchmark, middle of three runs on an M4 MacBook Air", 480.0, 512.0, 14.0, faded(ASH, source))
+}
+
+/// How far down a lid reaches at `x`: its edge is curved, like an eye's.
+priv fn lid_edge(shut: f32, x: f32) -> f32 {
+    let side = (x / 480.0 - 1.0) * (x / 480.0 - 1.0)
+    shut * (346.0 - 70.0 * side) - 70.0 * (1.0 - shut) * side
+}
+
+/// Two lids close over the picture and open again.
+priv fn lids(mut stage: bloodshot.Stage, t: f32) {
+    let shut = settle(t, LID - 0.09, 0.09) * (1.0 - settle(t, LID + 0.05, 0.24))
+    if shut < 0.01 { return }
+    let n: u64 = 16
+    for side in 0..2u64 {
+        for i in 0..n {
+            let x0 = 960.0 * i.to_f32() / n.to_f32()
+            let x1 = 960.0 * (i + 1).to_f32() / n.to_f32()
+            let a = ui.nonneg_f32(lid_edge(shut, x0))
+            let b = ui.nonneg_f32(lid_edge(shut, x1))
+            if side == 0 { stage.fill_polygon([p(x0, 0.0), p(x1, 0.0), p(x1, b), p(x0, a)], ui.Color.srgb(2u8, 0u8, 0u8, 1.0), 1.0) }
+            else { stage.fill_polygon([p(x0, 540.0 - a), p(x1, 540.0 - b), p(x1, 540.0), p(x0, 540.0)], ui.Color.srgb(2u8, 0u8, 0u8, 1.0), 1.0) }
         }
-        f.code(mut stage, mut v, "fm3", "=A4*2", 480.0 - CELL_W * 0.5 + 22.0, 270.0, 30.0, BONE)
-        stage.bleed_end(v)
-        stage.layer_end(v)
     }
-    // A number holds for two frames, so that motion blur never mixes two of them.
-    let step = (t + 8_333_333) / 33_333_333 * 33_333_333
-    let grows = bloodshot.whip_window(step, at(MILLION), bloodshot.ms(2600))
-    let count = (std.f64.pow(10.0, 6.0 * ui.clamp01(grows * 1.02).to_f64()) + 0.5).to_u64()
-    if since(t, MILLION) > 1.6 {
-        f.headline(mut stage, mut v, t, "count", grouped(count), Line { y: 250.0, pt: 230.0, from: MILLION + 1.6, to: BLINK, slam: 0.0 })
-    }
-    f.headline(mut stage, mut v, t, "formulas", "FORMULAS", Line { y: 408.0, pt: 84.0, from: MILLION + 5.0, to: BLINK, ink: BONE })
 }
 
-// ---- 3. Calculated in the time it takes ----------------------------------------------------------
+// ---- Back down: change one number --------------------------------------------------------------------
 
-priv const COLS: u64 = 50
-priv const ROWS: u64 = 20
-priv const GO: f32 = 23.0
-
-/// A thousand cells, a thousand formulas each, filling in exactly the time the engine took.
-priv fn swarm(mut stage: bloodshot.Stage, t: u64) {
-    let done = bloodshot.ramp(t, at(GO), CALC_NS)
-    let rest = 1.0 - 0.84 * arrive(t, GO + 0.6, 900)
-    let grown = arrive(t, BLINK, 700)
-    let full = done * COLS.to_f32()
-    let height = ROWS.to_f32() * 21.6 - 2.4
-    for c in 0..COLS {
-        // A column fills from the top, so a part of it can be done.
-        let part = if t < at(GO) { 0.0 } else { ui.clamp01(full - c.to_f32()) }
-        let x = 40.0 + c.to_f32() * 17.6
-        block(mut stage, x, 55.0, 15.2, height, WIRE, 0.20 * grown)
-        if part > 0.0 { block(mut stage, x, 55.0, 15.2, height * part, BLOOD, rest) }
-    }
-    for r in 1..ROWS { block(mut stage, 40.0, 52.6 + r.to_f32() * 21.6, 880.0, 2.4, NIGHT, 1.0) }
-}
-
-priv fn Film.blink(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    swarm(mut stage, t)
-    f.headline(mut stage, mut v, t, "dont", "DON'T", Line { y: 200.0, pt: 150.0, from: BLINK, to: GO - 0.5, ink: BONE })
-    f.headline(mut stage, mut v, t, "blink", "BLINK", Line { y: 350.0, pt: 150.0, from: BLINK + 1.0, to: GO - 0.5, ink: BONE })
-    f.headline(mut stage, mut v, t, "secs", "0.05 SECONDS", Line { y: 245.0, pt: 152.0, from: GO + 1.0, to: EDIT, ink: BONE, slam: 0.5 })
-    f.note(mut stage, mut v, t, "that", "That was a million formulas, in real time.", Line { y: 370.0, pt: 26.0, from: GO + 1.6, to: EDIT, ink: BONE })
-    f.note(mut stage, mut v, t, "src", "Redcell's own benchmark, middle of three runs on an M4 MacBook Air", Line { y: 506.0, pt: 14.0, from: GO + 1.6, to: EDIT, ink: ASH })
-}
-
-// ---- 4. Change one cell --------------------------------------------------------------------------
-
-/// When the grid takes over from the title.
-priv const GRID: f32 = 34.0
-priv const TAP: f32 = 36.0
-priv const PULSE: f32 = 37.0
-priv const REACHED: f32 = 38.0
-
-priv const COL_A: f32 = 110.0
-priv const COL_B: f32 = 376.0
-priv const COL_C: f32 = 700.0
-priv const ROW_TOP: f32 = 190.0
+// The changed number is the middle of this sheet; its formula and the sum lie to the right.
 priv const BOX_W: f32 = 210.0
 priv const BOX_H: f32 = 46.0
-
-priv fn cell(mut stage: bloodshot.Stage, x: f32, y: f32, glow: f32) {
-    block(mut stage, x, y, BOX_W, BOX_H, bloodshot.mix_color(WIRE, BLOOD, glow), 0.16 + 0.14 * glow)
-    outline(mut stage, x, y, BOX_W, BOX_H, 1.0 + glow, bloodshot.mix_color(WIRE, HOT, glow), 0.6 + 0.4 * glow)
-}
-
-priv fn Film.number(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, s: str, x: f32, y: f32, ink: ui.Color) {
-    f.code(mut stage, mut v, key, s, x + BOX_W - 14.0 - f.width(MONO, s, 20.0), y + BOX_H * 0.5, 20.0, ink)
-}
+priv const ROW: f32 = 52.0
+priv const B_AT: f32 = 300.0
+priv const SUM_AT: f32 = 640.0
+/// Where the falling cell comes to rest: left of the middle, clear of the numbers.
+priv const PERCH: f32 = -62.0
 
 /// One stretch of a vessel, filled `u` of the way along with a bright front.
 priv fn vessel(mut sk: bloodshot.Sketch, a: ui.canvas.Pt, bend: ui.canvas.Pt, b: ui.canvas.Pt, u: f32, shown: f32) {
-    sk.bezier(a, bend, b, ui.canvas.StrokeStyle { width: 2.0, ink: faded(WIRE, shown) })
-    if u <= 0.0 { return }
-    sk.bezier(a, bend, b, ui.canvas.StrokeStyle { width: 4.0, ink: BLOOD, s0: 0.0, s1: u })
-    if u < 1.0 { sk.pulse(a, bend, b, u - 0.4, u, 60.0, ui.canvas.StrokeStyle { width: 7.0, ink: HOT }) }
+    if u <= 0.0 || shown < 0.01 { return }
+    sk.bezier(a, bend, b, ui.canvas.StrokeStyle { width: 3.5, ink: faded(BLOOD, shown), s0: 0.0, s1: u })
+    if u < 1.0 { sk.pulse(a, bend, b, u - 0.4, u, 60.0, ui.canvas.StrokeStyle { width: 7.0, ink: faded(HOT, shown) }) }
+}
+
+/// The camera over this sheet: the changed number's top edge sits where the cell lands.
+priv fn sheet_eye(t: f32) -> Eye {
+    let u = across(t)
+    Eye {
+        x: PERCH + (296.0 - PERCH) * u
+        y: (270.0 - REST) / 1.55 - BOX_H * 0.5 + 50.0 * u - 18.0 * settle(t, STILL, 1.9)
+        zoom: 1.55 * std.f32.pow(10.0, height(t)), drop: shake(t)
+    }
 }
 
 /// The benchmark's own sheet around row 500,001: column A holds numbers, column B doubles them, and
 /// C1 adds up a million cells. Changing one number runs exactly two formulas.
-priv fn Film.edit(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    f.headline(mut stage, mut v, t, "chg", "CHANGE ONE CELL", Line { y: 270.0, pt: 98.0, from: EDIT, to: GRID, ink: BONE })
-    if t < at(GRID) { return }
-    let come = arrive(t, GRID, 700)
-    let mid = ROW_TOP + 2.0 * (BOX_H + 4.0)
-    let typed = t >= at(TAP)
-    let reached = t >= at(REACHED)
-    let hit = bloodshot.ramp(t, at(REACHED), bloodshot.ms(60))
-    for i in 0..5u64 {
-        let y = ROW_TOP + i.to_f32() * (BOX_H + 4.0) + (1.0 - come) * (60.0 + 30.0 * i.to_f32())
-        let row = 499_999 + i
-        let here = i == 2
-        cell(mut stage, COL_A, y, if here && typed { 1.0 } else if here { 0.45 * come } else { 0.0 })
-        cell(mut stage, COL_B, y, if here { hit } else { 0.0 })
-        f.code(mut stage, mut v, "row$i", grouped(row), 24.0, y + BOX_H * 0.5, 14.0, faded(ASH, come))
+priv fn Film.edit(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let e = sheet_eye(t)
+    let zoom = e.zoom
+    if zoom < 0.02 { return }
+    let near = ui.clamp01((zoom - 0.03) / 0.2)
+    let calm = settle(t, STILL, 0.8)
+    let w = BOX_W * zoom
+    let h = BOX_H * zoom
+    let changed = t >= TOUCH
+    let hits: [f32; 3] = [fading(t, TOUCH, 0.7), fading(t, FIRST, 0.7) + fading(t, RAN, 0.6), fading(t, SECOND, 0.7) + fading(t, RAN + 0.26, 0.6)]
+    let lit: [f32; 3] = [if changed { 1.0 } else { 0.0 }, part(t, FIRST, 0.03), part(t, SECOND, 0.03)]
+    // The sheet's own lines rush up with it, and go once it is here.
+    if t < TOUCH { lattice(mut stage, zoom * 0.64, e.drop, 1.0, 1.0 - part(zoom, 0.6, 0.7)) }
+    stage.bleed_begin(v)
+    for i in 0..25u64 {
+        let k = i.to_f32() - 12.0
+        let here = i == 12
+        let y = e.y_of(k * ROW)
+        if y < -80.0 || y > 620.0 { continue }
+        // Rows fade with distance until the camera backs off to show how many there are, and make room
+        // at the top for the words.
+        let far = k.abs()
+        let seen = if here { 1.0 } else {
+            let fall = plunge(t, DIVE, TOUCH - DIVE)
+            let close = std.f32.exp(-far * 0.62) * 0.85
+            (close + (0.62 - close) * calm + (0.7 - close) * (1.0 - fall)) * ui.clamp01((y - 128.0 * settle(t, PULSE, 0.6)) / 40.0)
+        }
+        let a = near * ui.clamp01(seen)
+        if a < 0.01 { continue }
+        for c in 0..2u64 {
+            let x = e.x_of(if c == 0 { 0.0 } else { B_AT }) - w * 0.5
+            let on = if here { lit[c] } else { 0.0 }
+            let hit = if here { ui.clamp01(hits[c]) } else { 0.0 }
+            block(mut stage, x, y - h * 0.5, w, h, bloodshot.mix_color(WIRE, BLOOD, on), a * (0.13 + 0.16 * on + 0.4 * hit))
+            outline(mut stage, x, y - h * 0.5, w, h, 1.0 + on, bloodshot.mix_color(WIRE, HOT, on * (0.55 + 0.45 * hit)), a * (0.6 + 0.4 * on))
+        }
+        let pt = 20.0 * zoom
+        let row = 499_989 + i
         let was = row - 1
-        f.number(mut stage, mut v, "a$i", grouped(if here && typed { 1 } else { was }), COL_A, y, faded(if here { BONE } else { ASH }, come))
-        f.number(mut stage, mut v, "b$i", grouped(if here && reached { 2 } else { was * 2 }), COL_B, y, faded(if here { BONE } else { ASH }, come))
+        let one = grouped(if here && changed { 1 } else { was })
+        let two = grouped(if here && lit[1] > 0.0 { 2 } else { was * 2 })
+        let ink = faded(if here { BONE } else { ASH }, a)
+        f.code(mut stage, mut v, "a$i", one, e.x_of(BOX_W * 0.5 - 14.0) - f.width(MONO, one, pt), y, pt, ink)
+        f.code(mut stage, mut v, "b$i", two, e.x_of(B_AT + BOX_W * 0.5 - 14.0) - f.width(MONO, two, pt), y, pt, ink)
+        f.code(mut stage, mut v, "r$i", grouped(row), e.x_of(-BOX_W * 0.5 - 18.0) - f.width(MONO, grouped(row), pt * 0.7), y, pt * 0.7, faded(ASH, a))
     }
-    f.code(mut stage, mut v, "ha", "A", COL_A + 100.0, ROW_TOP - 20.0, 15.0, faded(ASH, come))
-    f.code(mut stage, mut v, "hb", "B  =A*2", COL_B + 70.0, ROW_TOP - 20.0, 15.0, faded(ASH, come))
-    f.code(mut stage, mut v, "hc", "C1  =SUM(A:A)", COL_C + 40.0, mid - 20.0, 15.0, faded(ASH, come))
-    cell(mut stage, COL_C, mid + (1.0 - come) * 120.0, hit)
-    f.number(mut stage, mut v, "c", if reached { "499,999,000,001" } else { "499,999,500,000" }, COL_C, mid + (1.0 - come) * 120.0, faded(BONE, come))
+    // The sum, off to the right, which the camera finds with the pulse.
+    let there = near * part(t, PULSE - 0.1, 0.5)
+    let sx = e.x_of(SUM_AT) - w * 0.5
+    let sy = e.y_of(0.0) - h * 0.5
+    let on = lit[2]
+    let hit = ui.clamp01(hits[2])
+    block(mut stage, sx, sy, w, h, bloodshot.mix_color(WIRE, BLOOD, on), there * (0.13 + 0.16 * on + 0.4 * hit))
+    outline(mut stage, sx, sy, w, h, 1.0 + on, bloodshot.mix_color(WIRE, HOT, on * (0.55 + 0.45 * hit)), there * (0.6 + 0.4 * on))
+    let pt = 20.0 * zoom
+    let sum = if on > 0.0 { "499,999,000,001" } else { "499,999,500,000" }
+    f.code(mut stage, mut v, "sum", sum, e.x_of(SUM_AT + BOX_W * 0.5 - 14.0) - f.width(MONO, sum, pt), e.y_of(0.0), pt, faded(BONE, there))
+    let label = ui.clamp01(there * 1.2)
+    f.code(mut stage, mut v, "sl", "=SUM(A:A)", e.x_of(SUM_AT - BOX_W * 0.5), e.y_of(-40.0), pt * 0.8, faded(ASH, label))
+    stage.bleed_end(v)
+    crumbs(mut stage, t, TOUCH, REST, 60, 420.0)
 
-    // Two vessels leave the edited cell: a short one straight to B, and one that runs down between
-    // the columns and under the grid to the sum.
+    // Two vessels leave the changed number: a short one straight to its formula, and one that runs
+    // down between the columns and under the rows to the sum.
     let sk = bloodshot.Sketch.new()
-    let u = bloodshot.ramp(t, at(PULSE), at(REACHED - PULSE))
-    let line = mid + BOX_H * 0.5
-    let gap = COL_A + BOX_W + 28.0
-    vessel(mut sk, p(COL_A + BOX_W, line), p((gap + COL_B) * 0.5, line), p(COL_B, line), u, come)
-    let path: [ui.canvas.Pt; 7] = [
-        p(COL_A + BOX_W, line), p(gap, line), p(gap, line + 60.0), p(gap, 468.0)
-        p(gap + 180.0, 468.0), p(COL_C + BOX_W * 0.5, 468.0), p(COL_C + BOX_W * 0.5, mid + BOX_H)
-    ]
-    let ends: [f32; 4] = [0.0, 0.13, 0.5, 1.0]
-    for i in 0..3u64 {
-        let part = ui.clamp01((u - ends[i]) / (ends[i + 1] - ends[i]))
-        vessel(mut sk, path[2 * i], path[2 * i + 1], path[2 * i + 2], part, come)
-    }
+    ring(mut sk, t, TOUCH, REST, 0.45)
+    let shown = 1.0 - part(t, STILL - 0.1, 0.4)
+    let run = part(t, PULSE, FIRST - PULSE)
+    vessel(mut sk, e.spot(105.0, 0.0), e.spot(150.0, 0.0), e.spot(195.0, 0.0), run, shown)
+    let long = part(t, PULSE, SECOND - PULSE)
+    vessel(mut sk, e.spot(105.0, 0.0), e.spot(150.0, 0.0), e.spot(150.0, 60.0), part(long, 0.0, 0.14), shown)
+    vessel(mut sk, e.spot(150.0, 60.0), e.spot(150.0, 172.0), e.spot(330.0, 172.0), part(long, 0.14, 0.36), shown)
+    vessel(mut sk, e.spot(330.0, 172.0), e.spot(640.0, 172.0), e.spot(640.0, 23.0), part(long, 0.50, 0.50), shown)
     v.canvas("vessels", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
 
-    f.headline(mut stage, mut v, t, "two", "2 FORMULAS RAN", Line { y: 90.0, pt: 96.0, from: REACHED + 1.0, to: 42.0 })
-    f.headline(mut stage, mut v, t, "rest", "999,999 DIDN'T", Line { y: 90.0, pt: 96.0, from: 42.0, to: WORDS, ink: BONE })
-    f.note(mut stage, mut v, t, "ms", "Done in about a millisecond, on the same Mac", Line { y: 512.0, pt: 16.0, from: 43.0, to: WORDS, ink: ASH })
 }
 
-// ---- 5. Functions that do what they say ----------------------------------------------------------
-
-priv fn Film.words(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    let word = since(t, WORDS).to_u64()
-    let b = WORDS + word.to_f32()
-    let go = arrive(t, b + 0.18, 300)
-    let pt: f32 = 150.0
-    if word >= 8 {
-        f.headline(mut stage, mut v, t, "80", "175 FUNCTIONS", Line { y: 270.0, pt: 134.0, from: WORDS + 8.0, to: FILES })
-        return
+/// What the camera found, above the sheet.
+priv fn Film.verdict(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    if t >= RAN - 0.32 && t < STILL + 0.5 {
+        f.word(mut stage, mut v, t, "two", "2 FORMULAS RAN", Word { y: 84.0, pt: 88.0, ink: BLOOD, rise: 9.0, shown: part(t, RAN - 0.32, 0.12) * (1.0 - part(t, STILL, 0.15)), scale: 1.0 + 0.10 * (1.0 - settle(t, RAN - 0.32, 0.3)) })
     }
-    let names: [str; 8] = ["UPPER", "LOWER", "LEFT", "RIGHT", "MID", "REPT", "TRIM", "SIN"]
-    let s = names[word]
-    let w = f.width(SERIF, s, pt)
-    let x: f32 = 480.0
-    let y: f32 = 270.0
-    if word == 0 { y -= 165.0 * go }
-    if word == 1 { y += 165.0 * go }
-    if word == 2 { x -= (440.0 - w * 0.5) * go }
-    if word == 3 { x += (440.0 - w * 0.5) * go }
-    let ink = bloodshot.mix_color(BLOOD, HOT, bloodshot.flash(t, at(b), bloodshot.ms(300)))
-    let top = y - f.cap_mid * pt
-    let left = x - w * 0.5
-    stage.bleed_begin(v)
-    if word == 5 {
-        for i in 0..5u64 {
-            let away = (i.to_f32() - 2.0) * 108.0 * go
-            let echo = if i == 2 { ink } else { faded(ink, 0.55 * go) }
-            f.serif.draw_text(mut v, mut stage, "rept$i", s, left, top + away, pt, echo, 0.0, 0)
-        }
-    } else if word == 7 {
-        for i in 0..s.len {
-            let wave = std.f32.sin(since(t, b) * 6.2831853 - i.to_f32() * 1.5) * 60.0 * go
-            let before = f.width(SERIF, s[0..i], pt)
-            f.serif.draw_text(mut v, mut stage, "sin$i", s[i..i + 1], left + before, top + wave, pt, ink, 0.0, 0)
-        }
-    } else {
-        f.serif.draw_text(mut v, mut stage, "word$word", s, left, top, pt, ink, 0.0, 0)
+    if t >= STILL + 0.1 {
+        f.word(mut stage, mut v, t, "rest", "999,999 DIDN'T", Word { y: 84.0, pt: 88.0, shown: part(t, STILL + 0.1, 0.2), scale: 1.0 + 0.012 * (t - STILL) })
     }
-    stage.bleed_end(v)
-    if word == 6 {
-        // The spaces around TRIM close in.
-        let gap = 190.0 * (1.0 - go) + 14.0
-        block(mut stage, x - w * 0.5 - gap, 190.0, 4.0, 160.0, PLASMA, 1.0)
-        block(mut stage, x + w * 0.5 + gap, 190.0, 4.0, 160.0, PLASMA, 1.0)
-    }
-}
-
-// ---- 6. Files --------------------------------------------------------------------------------------
-
-priv fn Film.files(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    f.headline(mut stage, mut v, t, "yours", "YOUR FILES STAY YOURS", Line { y: 130.0, pt: 82.0, from: FILES, to: AGENT, ink: BONE })
-    let kinds: [str; 4] = [".XLSX", ".CSV", ".JSON", ".MD"]
-    let wide: f32 = 0.0
-    for k in kinds { wide += f.width(SERIF, k, 104.0) }
-    let gap = (840.0 - wide) / 3.0
-    let left: f32 = 60.0
-    for i in 0..4u64 {
-        let w = f.width(SERIF, kinds[i], 104.0)
-        f.headline(mut stage, mut v, t, "kind$i", kinds[i], Line { x: left + w * 0.5, y: 290.0, pt: 104.0, from: FILES + 1.0 + i.to_f32() * 0.5, to: AGENT })
-        left += w + gap
-    }
-    f.note(mut stage, mut v, t, "keep", "And it tells you what a format can't keep.", Line { y: 430.0, pt: 24.0, from: FILES + 5.0, to: AGENT, ink: BONE })
-}
-
-// ---- 7. Agents -------------------------------------------------------------------------------------
-
-priv const ASK: str = "redcell set drive.xlsx C3=82"
-priv const READ: str = "redcell read drive.xlsx C7"
-
-priv fn typed(t: u64, s: str, from: f32, beats: f32) -> u64 {
-    let u = bloodshot.ramp(t, at(from), at(beats))
-    std.num.min((u * s.len.to_f32() + 0.001).to_u64(), s.len)
-}
-
-priv fn Film.agent(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    let rise = (1.0 - arrive(t, AGENT + 0.5, 600)) * 80.0
-    let a = bloodshot.ramp(t, at(AGENT + 0.5), bloodshot.ms(120))
-    let y = 180.0 + rise
-    block(mut stage, 110.0, y, 740.0, 280.0, ui.Color.srgb(14u8, 3u8, 4u8, 1.0), a)
-    outline(mut stage, 110.0, y, 740.0, 280.0, 1.2, WIRE, a)
-    let pt: f32 = 22.0
-    let first = typed(t, ASK, AGENT + 1.0, 2.0)
-    let second = typed(t, READ, AGENT + 5.0, 1.6)
-    let left: f32 = 140.0
-    f.code(mut stage, mut v, "p1", "$$", left, y + 42.0, pt, faded(PLASMA, a))
-    f.code(mut stage, mut v, "c1", ASK[0..first], left + 28.0, y + 42.0, pt, BONE)
-    // Both answers are what the command really prints for this file.
-    if t >= at(AGENT + 3.6) { f.code(mut stage, mut v, "o1", "{\"file\": \"drive.xlsx\", \"edits\": 1}", left, y + 78.0, pt, ASH) }
-    if t >= at(AGENT + 4.2) {
-        f.code(mut stage, mut v, "p2", "$$", left, y + 126.0, pt, PLASMA)
-        f.code(mut stage, mut v, "c2", READ[0..second], left + 28.0, y + 126.0, pt, BONE)
-    }
-    if t >= at(AGENT + 7.0) {
-        f.code(mut stage, mut v, "o2", "{\"sheet\": \"Sheet 1\", \"range\": \"C7\",", left, y + 162.0, pt, ASH)
-        f.code(mut stage, mut v, "o3", " \"rows\": [[", left, y + 194.0, pt, ASH)
-        let w = f.width(MONO, " \"rows\": [[", pt)
-        f.code(mut stage, mut v, "o4", "232", left + w, y + 194.0, pt, HOT)
-        f.code(mut stage, mut v, "o5", "]]}", left + w + f.width(MONO, "232", pt), y + 194.0, pt, ASH)
-    }
-    let on_first = t < at(AGENT + 4.2)
-    let caret_x = left + 28.0 + f.width(MONO, if on_first { ASK[0..first] } else { READ[0..second] }, pt)
-    block(mut stage, caret_x + 2.0, y + (if on_first { 30.0 } else { 114.0 }), 11.0, 24.0, HOT, a)
-    f.headline(mut stage, mut v, t, "too", "AGENTS CAN USE IT TOO", Line { y: 100.0, pt: 81.0, from: AGENT, to: WINDOW })
-    f.note(mut stage, mut v, t, "mcp", "A command line and an MCP server, built in", Line { y: 500.0, pt: 22.0, from: AGENT + 7.5, to: WINDOW, ink: BONE })
-}
-
-// ---- 8. The app ------------------------------------------------------------------------------------
-
-/// Pictures the real app drew of itself, in the order a person would see them.
-priv fn Film.window(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    let b = since(t, WINDOW)
-    let slot: u32 = if b < 5.0 { 1u32 } else if b < 5.5 { 2u32 } else if b < 7.5 { 3u32 } else if b < 10.5 { 4u32 } else { 5u32 }
-    let rise = arrive(t, WINDOW, 900)
-    let close = bloodshot.whip_window(t, at(WINDOW + 2.5), bloodshot.ms(900)) - bloodshot.whip_window(t, at(WINDOW + 5.7), bloodshot.ms(900))
-    let scale = 0.80 + 0.70 * close
-    // The window rests low, under its title; close up, the edited cell comes to the middle.
-    let cx = 480.0 + (480.0 - 320.0) * scale * close
-    let cy = 324.0 + (1.0 - rise) * 420.0 + ((270.0 - 188.0) * scale - 54.0) * close
-    stage.layer_begin(v, bloodshot.gpu.LayerTransform {
-        anchor_x: 480.0, anchor_y: 270.0, tx: cx - 480.0, ty: cy - 270.0, sx: scale, sy: scale
-        rotate_deg: 2.5 * (1.0 - rise)
-    })
-    stage.image(slot, ui.Rect.new(0.0, 0.0, 960.0, 540.0), 1.0)
-    outline(mut stage, 1.0, 1.0, 958.0, 538.0, 1.0, ui.Color.srgb(96u8, 60u8, 66u8, 1.0), 1.0)
-    stage.layer_end(v)
-    f.headline(mut stage, mut v, t, "real", "NOT A MOCKUP", Line { y: 54.0, pt: 78.0, from: WINDOW + 1.0, to: WINDOW + 3.0 })
-    f.headline(mut stage, mut v, t, "keeps", "EVERYTHING FOLLOWS", Line { y: 54.0, pt: 78.0, from: WINDOW + 8.5, to: FINISH })
-}
-
-// ---- 9. The end ------------------------------------------------------------------------------------
-
-/// Image slot of the logo, which the `logo` package draws.
-priv const LOGO: u32 = 40u32
-
-priv fn Film.finish(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    let land = bloodshot.spring01(t, at(FINISH), ui.motion.Spring { duration: 0.7, bounce: 0.35 })
-    let out = 1.0 - bloodshot.ramp(t, at(END - 1.5), at(1.4))
-    stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 480.0, anchor_y: 130.0, sx: land, sy: land, opacity: out })
-    stage.image(LOGO, ui.Rect.new(395.0, 45.0, 170.0, 170.0), 1.0)
-    stage.layer_end(v)
-    let last = END - 1.0
-    f.headline(mut stage, mut v, t, "end", "REDCELL", Line { y: 292.0, pt: 160.0, from: FINISH + 1.0, to: last })
-    f.note(mut stage, mut v, t, "free", "Free and open source. For macOS.", Line { y: 396.0, pt: 26.0, from: FINISH + 2.0, to: last, ink: BONE })
-    f.note(mut stage, mut v, t, "where", "redcell.gadgetfather.in", Line { y: 440.0, pt: 26.0, from: FINISH + 3.0, to: last, ink: PLASMA })
-    f.note(mut stage, mut v, t, "made", "The app and this film are both written in Blood", Line { y: 506.0, pt: 15.0, from: FINISH + 4.0, to: last, ink: ASH })
 }
 
 impl bloodshot.Painter for Film {
     fn draw(f: Film, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
-        let t = sample.t_ns
+        let t = bloodshot.secs(sample.t_ns)
         v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            // The real app keeps its own colours; everything else has a faint halo.
-            let app = during(t, WINDOW, FINISH)
             stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
-                ca_px: 0.4, grain: 0.012, vignette: 0.24
-                bloom_intensity: if app { 0.0 } else { 0.04 }, halation_intensity: if app { 0.0 } else { 0.07 }
-                ambient_strength: if app { 0.0 } else { 0.08 }
+                ca_px: 0.4 + 2.2 * pace(t), grain: 0.012, vignette: 0.24
+                bloom_intensity: 0.04, halation_intensity: 0.07, ambient_strength: 0.08
                 ..bloodshot.gpu.CinemaGrade.crimson_halation()
             })
             // The smoke moves so slowly that fading between pictures two seconds apart looks the same.
-            let now = bloodshot.secs(t) / 2.0
+            let now = t / 2.0
             let shot = now.floor()
             stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
             stage.image(SMOKE + shot.to_u32(), stage.canvas, 1.0)
             stage.image(SMOKE + 1u32 + shot.to_u32(), stage.canvas, now - shot)
             stage.layer_end(v)
-            // Pictures cover shapes in the same layer, so each scene starts one of its own. A scene draws its
-            // shapes first: its first headline closes this layer.
-            stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
-            if t < at(MILLION) { f.open(mut stage, mut v, t) }
-            else if t < at(BLINK) { f.million(mut stage, mut v, t) }
-            else if t < at(EDIT) { f.blink(mut stage, mut v, t) }
-            else if t < at(WORDS) { f.edit(mut stage, mut v, t) }
-            else if t < at(FILES) { f.words(mut stage, mut v, t) }
-            else if t < at(AGENT) { f.files(mut stage, mut v, t) }
-            else if t < at(WINDOW) { f.agent(mut stage, mut v, t) }
-            else if t < at(FINISH) { f.window(mut stage, mut v, t) }
-            else { f.finish(mut stage, mut v, t) }
+            // In one layer, pictures cover shapes: the falling cell comes out on top wherever no word does.
+            // Every layer is drawn again for each motion blur sample, so there are as few as will do.
+            if t < STOP {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                f.near(mut stage, mut v, t)
+                if t < PULL { f.falling(mut stage, t) }
+                stage.layer_end(v)
+            }
+            if t >= PULL && t < TOUCH {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                f.far(mut stage, mut v, t)
+                stage.layer_end(v)
+            }
+            if t >= DIVE {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                f.edit(mut stage, mut v, t)
+                if t >= TOUCH { f.falling(mut stage, t) }
+                stage.layer_end(v)
+                f.verdict(mut stage, mut v, t)
+            }
+            if t >= PULL && t < TOUCH {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                f.falling(mut stage, t)
+                stage.layer_end(v)
+            }
+            let dark = 1.0 - part(t, 0.0, 0.3) + part(t, END - 0.5, 0.45)
+            if dark > 0.0 || (t - LID).abs() < 0.4 {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                lids(mut stage, t)
+                block(mut stage, 0.0, 0.0, 960.0, 540.0, NIGHT, dark)
+                stage.layer_end(v)
+            }
         }
     }
 }
 
-// ---- Sound -----------------------------------------------------------------------------------------
-
-/// The narration: when each line of `assets/voice/` starts, in beats. The scenes leave room for a
-/// slower reader, so another voice fits without moving a picture.
-priv const LINES: [f32; 17] = [
-    4.4, 7.5, 12.6, 19.2, 24.0, 31.2, 39.0, 42.0, 53.0, 62.3, 66.8, 74.4, 86.0, 90.2, 100.2, 102.4, 106.4
-]
-
-/// A narrator, and under it a low, soft thud when the picture lands. No music.
-priv fn soundtrack() -> audio.Buffer needs { std.sys.Fs } fails { bloodshot.Error } {
-    let score = audio.Score.new(audio.Groove.straight(120.0), audio.Key.d_minor(), at(END))
-    let hits: [f32; 6] = [ENTER, MILLION, GO, REACHED, WINDOW, FINISH]
-    for h in hits { score.boom(audio.BoomSpec { at_ns: at(h), midi: 26.0, vel: 0.6 }) }
-    let track = audio.sfx.Track.new(at(END), 48000u32)
-    track.mix_buffer(score.bounce_raw(audio.KitBank.empty()), 0, -14.0)
-    for i in 0..LINES.len {
-        let line = bloodshot.read_wav("assets/redcell/voice/$i.wav")?
-        track.mix_buffer(line, at(LINES[i]), 0.0)
+/// The falling cell, wherever it is.
+priv fn Film.falling(f: Film, mut stage: bloodshot.Stage, t: f32) {
+    let h = hero(t)
+    if t < PULSE - 0.15 {
+        draw_hero(mut stage, Hero { y: h.y + rest_dent(t), ..h }, t, part(t, 0.2, 0.1))
+        return
     }
-    track.master_clean(-16.0, -1.6)
+    // It stays on the number it changed while the camera moves on.
+    let e = sheet_eye(t)
+    draw_hero(mut stage, Hero { x: e.x_of(PERCH), y: e.y_of(-BOX_H * 0.5) - e.drop, size: h.size * e.zoom / 1.55, turn: 0.0 }, t, 1.0)
 }
 
+/// How far the cell sinks with the word it stands on.
+priv fn rest_dent(t: f32) -> f32 {
+    if t >= SLAM && t < LEAP { return dent(t, SLAM, 99.0, 24.0, 0.0) }
+    if t > LEAP && t < FIVE { return 24.0 * (1.0 - part(t, LEAP, 0.3)) }
+    if t >= FIVE && t < DIVE + 0.3 { return dent(t, FIVE, 99.0, 24.0, 0.0) * (1.0 - part(t, DIVE, 0.3)) }
+    0.0
+}
+
+// ---- Sound -----------------------------------------------------------------------------------------
+
+/// The narration: when each line of `assets/voice/` starts.
+priv const LINES: [f32; 11] = [0.55, 1.72, 3.10, 4.05, 5.62, 7.10, 7.95, 11.05, 12.75, 14.30, 15.25]
+
+/// The speed of the falling cell, on the same scale as `pace`.
+priv fn fall_pace(t: f32) -> f32 {
+    let e: f32 = 0.004
+    // It is out of sight, or lying still on a landing, whenever this would jump.
+    ui.clamp01((hero(t + e).y - hero(t - e).y).abs() / (2.0 * e) / 1900.0)
+}
+
+/// Air rushing by, as fast as the picture moves: its pitch, its loudness and the beat of the lines
+/// that pass all come from the camera's own speed, so it climbs, slows and stops with it.
+priv fn rush(mut track: audio.sfx.Track) {
+    let sr: f64 = 48000.0
+    let low: [audio.sfx.Biquad; 2] = [audio.sfx.biquad_bandpass(sr, 200.0, 0.8); 2]
+    let high: [audio.sfx.Biquad; 2] = [audio.sfx.biquad_bandpass(sr, 800.0, 1.6); 2]
+    let loud: f64 = 0.0
+    let passed: f64 = 0.0
+    let speed: f64 = 0.0
+    let cell: f64 = 0.0
+    for i in 0..track.frames() {
+        let t = (i.to_f64() / sr).to_f32()
+        if i % 48 == 0 {
+            speed = pace(t).to_f64()
+            cell = fall_pace(t).to_f64()
+            let both = std.num.max(speed, 0.55 * cell)
+            for k in 0..2u64 {
+                low[k].set_bandpass(sr, 110.0 * std.f64.pow(2.0, 3.6 * both), 0.8)
+                high[k].set_bandpass(sr, 420.0 * std.f64.pow(2.0, 3.2 * both), 1.8)
+            }
+        }
+        let aim = std.f64.pow(speed, 1.15) + 0.20 * cell * cell
+        loud += (aim - loud) * 0.0012
+        passed += speed * 24.0 / sr
+        let beat = 0.5 + 0.5 * std.f64.cos(std.f64.TAU * passed)
+        let flap = 0.35 + 0.65 * beat * beat
+        let a = track.white_noise()
+        let b = track.white_noise()
+        let l = low[0].step(a) * 1.5 * flap + high[0].step(a) * 0.45 * speed
+        let r = low[1].step(b) * 1.5 * flap + high[1].step(b) * 0.45 * speed
+        track.samples[i * 2] += (l * loud).to_f32()
+        track.samples[i * 2 + 1] += (r * loud).to_f32()
+    }
+}
+
+@derive(Copy)
+priv struct Blow { t: f32, hz: f64, weight: f32, pan: f32 = 0.0 }
+
+/// Everything that lands, lands with weight: a low drop, a knock of stone, and a ring that fits the
+/// chord underneath.
+priv fn blows(mut track: audio.sfx.Track) {
+    let all: [Blow; 11] = [
+        Blow { t: LAND, hz: 293.66, weight: 0.85 }, Blow { t: NUMBER, hz: 440.0, weight: 0.5 }, Blow { t: FORMULA, hz: 587.33, weight: 0.55 }
+        Blow { t: STOP, hz: 349.23, weight: 0.75 }, Blow { t: SLAM, hz: 146.83, weight: 1.25 }, Blow { t: FIVE, hz: 233.08, weight: 0.9 }
+        Blow { t: TOUCH, hz: 146.83, weight: 1.1 }, Blow { t: FIRST, hz: 440.0, weight: 0.6, pan: 0.15 }, Blow { t: SECOND, hz: 587.33, weight: 0.7, pan: 0.5 }
+        Blow { t: RAN, hz: 440.0, weight: 0.36, pan: -0.1 }, Blow { t: RAN + 0.26, hz: 587.33, weight: 0.36, pan: 0.4 }
+    ]
+    for b in all {
+        let n = at(b.t)
+        let g = b.weight.to_f64()
+        track.add_cinema_impact(b.t.to_f64(), 1.25 - 0.45 * g, -9.0 + 14.0 * (b.weight - 1.0))
+        track.strike(n, audio.sfx.ModalMaterial.Wood, b.hz * 0.5, 130.0, 0.7, b.pan, 0.55 * g)
+        track.strike(n, audio.sfx.ModalMaterial.Glass, b.hz * 2.0, 700.0, 0.5, b.pan, 0.16 * g)
+        track.strike(n, audio.sfx.ModalMaterial.Bell, b.hz, 1500.0, 0.35, b.pan, 0.20 * g)
+        // Crumbs patter down after the heavy ones.
+        if b.weight > 0.8 {
+            for i in 0..16u64 {
+                let k = i.to_f32()
+                let late = 0.10 + 0.055 * k + 0.02 * std.f32.sin(k * 5.1)
+                let side = 0.7 * std.f32.sin(k * 2.7)
+                track.strike(at(b.t + late), audio.sfx.ModalMaterial.Glass, 1500.0 + 900.0 * std.f64.sin(i.to_f64() * 3.3), 45.0, 0.8, side, 0.05 * g * (1.0 - i.to_f64() / 18.0))
+            }
+        }
+    }
+    // The lids: two soft thuds of cloth.
+    track.strike(at(LID), audio.sfx.ModalMaterial.Felt, 92.0, 130.0, 0.4, 0.0, 0.9)
+    track.strike(at(LID + 0.13), audio.sfx.ModalMaterial.Felt, 138.0, 90.0, 0.4, 0.0, 0.4)
+}
+
+/// The beat of the music between two landings, in notes a second. It runs when the camera runs.
+priv fn drive(t: f32) -> f32 { 3.0 + 11.0 * pace(t) }
+
+/// Short low strokes on the strings. Between two landings there is a whole number of them, so every
+/// landing is on the beat, however much the music sped up or slowed down on the way.
+priv fn strokes(mut band: bloodshot.Ensemble) {
+    let marks: [f32; 9] = [LAND, NUMBER, FORMULA, STOP, HUSH, FIVE, TOUCH, FIRST, SECOND]
+    let notes: [f64; 8] = [73.42, 110.0, 146.83, 110.0, 73.42, 116.54, 146.83, 110.0]
+    let step: f32 = 0.002
+    let n: u64 = 0
+    for i in 0..9u64 {
+        let from = marks[i]
+        let to = if i == 8 { STILL } else { marks[i + 1] }
+        if from == HUSH { from = SLAM + 1.1 }
+        let sum: f32 = 0.0
+        let t = from
+        while t < to {
+            sum += drive(t) * step
+            t += step
+        }
+        let whole = std.num.max<f32>(sum.round(), 1.0)
+        let done: f32 = 0.0
+        let next: f32 = 0.0
+        t = from
+        while t < to - 0.004 {
+            if done >= next {
+                let fast = pace(t)
+                let s = t.to_f64()
+                let len = 0.30 - 0.17 * fast.to_f64()
+                let hz = notes[n % 8]
+                let level = -15.0 + 6.0 * fast
+                band.bow(bloodshot.Swell { start_s: s, crest_s: s + 0.03, end_s: s + len, hz, level_db: level, pan: -0.25 })
+                band.bow(bloodshot.Swell { start_s: s, crest_s: s + 0.03, end_s: s + len, hz: hz * 2.0, level_db: level - 6.0, pan: 0.3 })
+                if n % 4 == 0 { band.drum(s, 55.0, 0.35, level - 3.0) }
+                n += 1
+                next += 1.0
+            }
+            done += drive(t) * step * whole / sum
+            t += step
+        }
+    }
+}
+
+/// One held chord for the strings, with a choir on the upper notes.
+priv fn chord(mut band: bloodshot.Ensemble, from: f32, crest: f32, to: f32, notes: [f64], level: f32, choir: f32, slide: f64) {
+    for i in 0..notes.len {
+        let pan = if notes.len > 1 { -0.6 + 1.2 * ((i * 3 + 1) % notes.len).to_f32() / (notes.len - 1).to_f32() } else { 0.0 }
+        let low = if notes[i] < 100.0 { 0.0 } else { pan }
+        let n = bloodshot.Swell { start_s: from.to_f64(), crest_s: crest.to_f64(), end_s: to.to_f64(), hz: notes[i], level_db: level, pan: low, slide_st: slide }
+        band.bow(n)
+        if choir > -60.0 && notes[i] > 140.0 { band.sing(bloodshot.Swell { level_db: choir, pan: -low, ..n }, audio.Vowel.U, audio.Vowel.A) }
+    }
+}
+
+/// An original score in D minor for strings, choir, horns and drums. Its swells crest on the landings.
+priv fn music() -> audio.sfx.Track {
+    let band = bloodshot.Ensemble.new(at(END))
+    let none: f32 = -99.0
+    // One cell: a low D, and a thin light far above it.
+    chord(mut band, 0.0, LAND, 4.3, [73.42, 110.0, 146.83], -13.0, none, 0.0)
+    chord(mut band, 0.1, LAND, 3.0, [440.0, 587.33], -25.0, -25.0, 0.0)
+    chord(mut band, LAND, FORMULA, 4.6, [174.61, 220.0], -17.0, -24.0, 0.0)
+    // The flight: up with the camera's climb, down again as it slows.
+    let middle = (PULL + STOP) * 0.5
+    chord(mut band, PULL - 0.3, middle + 0.1, STOP + 0.2, [58.27, 116.54, 174.61, 233.08], -8.0, -17.0, 0.0)
+    band.bow(bloodshot.Swell { start_s: PULL.to_f64(), crest_s: middle.to_f64(), end_s: middle.to_f64() + 0.35, hz: 293.66, level_db: -12.0, slide_st: 12.0, pan: -0.4 })
+    band.bow(bloodshot.Swell { start_s: middle.to_f64() - 0.25, crest_s: middle.to_f64() + 0.1, end_s: STOP.to_f64() + 0.15, hz: 587.33, level_db: -13.0, slide_st: -12.0, pan: 0.4 })
+    // Waiting: the chord that wants to go home, and then nothing at all.
+    chord(mut band, STOP - 0.1, HUSH - 0.05, HUSH + 0.03, [55.0, 110.0, 164.81, 233.08, 440.0], -10.0, -18.0, 0.0)
+    // Home, all at once.
+    chord(mut band, SLAM - 0.01, SLAM + 0.10, 9.7, [36.71, 73.42, 110.0, 146.83, 174.61, 220.0, 293.66], -5.0, -11.0, 0.0)
+    band.brass(bloodshot.Swell { start_s: SLAM.to_f64() - 0.01, crest_s: SLAM.to_f64() + 0.14, end_s: 8.6, hz: 73.42, level_db: -6.0 }, 7.0, 0.35)
+    band.bronze(bloodshot.Swell { start_s: SLAM.to_f64() - 0.01, crest_s: SLAM.to_f64() + 0.06, end_s: 9.4, hz: 146.83, level_db: -17.0 })
+    band.drum(SLAM.to_f64(), 36.7, 2.2, -3.0)
+    band.drum(TOUCH.to_f64(), 41.2, 1.4, -6.0)
+    band.drum(FIVE.to_f64(), 46.2, 1.0, -9.0)
+    band.drum(STOP.to_f64(), 43.7, 0.9, -10.0)
+    chord(mut band, 8.6, FIVE, 11.0, [58.27, 87.31, 116.54, 146.83, 233.08, 349.23], -9.0, -17.0, 0.0)
+    chord(mut band, 10.2, 11.0, 11.7, [65.41, 98.0, 130.81, 196.0, 329.63], -11.0, -20.0, 0.0)
+    // The dive: everything rises until it stops dead.
+    chord(mut band, DIVE - 0.1, TOUCH - 0.015, TOUCH + 0.01, [55.0, 110.0, 164.81, 220.0, 277.18], -6.0, -14.0, 5.0)
+    band.brass(bloodshot.Swell { start_s: DIVE.to_f64(), crest_s: TOUCH.to_f64() - 0.015, end_s: TOUCH.to_f64() + 0.01, hz: 55.0, level_db: -10.0 }, 7.0, 0.25)
+    // One number: small again, and moving.
+    chord(mut band, TOUCH - 0.01, TOUCH + 0.12, 14.6, [73.42, 146.83, 220.0], -11.0, none, 0.0)
+    chord(mut band, PULSE, FIRST, 15.0, [174.61, 349.23], -15.0, -22.0, 0.0)
+    chord(mut band, FIRST, SECOND, 15.6, [220.0, 440.0], -14.0, -21.0, 0.0)
+    // Nothing else moves, and neither does the music: one note, high up.
+    chord(mut band, STILL - 0.4, STILL + 0.5, END, [587.33, 880.0], -11.0, -15.0, 0.0)
+    chord(mut band, STILL + 0.2, 16.4, END, [73.42, 146.83, 174.61], -9.0, none, 0.0)
+    strokes(mut band)
+    band.hall(3.2, -11.0)
+}
+
+priv fn soundtrack() -> audio.Buffer needs { std.sys.Fs } fails { bloodshot.Error } {
+    let mix = bloodshot.MixGraph.new(at(END), 48000u32)
+    mix.target_lufs = -16.0
+    mix.duck = bloodshot.DuckConfig { depth_db: -4.0, release_ms: 160.0 }
+    mix.music_duck = bloodshot.DuckConfig { depth_db: -9.0, lookahead_ms: 40.0, attack_ms: 60.0, release_ms: 260.0 }
+    let score = music()
+    let whole = at(END)
+    let played = score.to_buffer()
+    // Just before the blow the hall falls silent too.
+    for i in 0..played.samples.len() / 2 {
+        let t = i.to_f32() / 48000.0
+        let hold = 1.0 - 0.97 * part(t, HUSH, 0.06) * (1.0 - part(t, SLAM - 0.004, 0.004))
+        let still = 1.0 - 0.45 * part(t, STILL - 0.02, 0.08) * (1.0 - part(t, STILL + 0.5, 1.0))
+        let g = hold * still * (1.0 - part(t, END - 0.5, 0.45))
+        played.samples[i * 2] *= g
+        played.samples[i * 2 + 1] *= g
+    }
+    mix.add_music(played, 0, 0, whole, MUSIC_DB)
+    let air = audio.sfx.Track.new(whole, 48000u32)
+    rush(mut air)
+    mix.foley.mix_buffer(air.to_buffer(), 0, RUSH_DB)
+    let hits = audio.sfx.Track.new(whole, 48000u32)
+    blows(mut hits)
+    mix.foley.mix_buffer(hits.to_buffer(), 0, HITS_DB)
+    mix.set_reverb_sends(0.03, 0.0, 0.22)
+    for i in 0..LINES.len {
+        let line = bloodshot.read_wav("assets/redcell/voice/$i.wav")?
+        let len = line.frames() * 1_000_000_000 / line.sample_rate.to_u64()
+        mix.add_voice(line, at(LINES[i]), 0, len, 0.0)
+    }
+    mix.bounce_report().buffer
+}
+
+priv const MUSIC_DB: f32 = -2.0
+priv const RUSH_DB: f32 = -3.0
+priv const HITS_DB: f32 = 1.5
 priv fn face(slot: u8, path: str) -> bloodshot.FaceTable needs { bloodshot.TextHost } fails { bloodshot.Error } {
     let _ = bloodshot.register_font_file(path, slot)
     match bloodshot.FaceTable.measure(slot) {
@@ -557,22 +896,15 @@ priv const SANS_FILE: str = "assets/redcell/RethinkSans-SemiBold.ttf"
 
 pub fn redcell_scene() -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
     let seq = bloodshot.Seq.new()
-    let beats: [(f32, str); 10] = [
-        (0.0, "One cell"), (ENTER, "Name"), (MILLION, "Million"), (BLINK, "Blink"), (EDIT, "One change")
-        (WORDS, "Functions"), (FILES, "Files"), (AGENT, "Agents"), (WINDOW, "App"), (FINISH, "End")
-    ]
-    for b in beats {
-        seq.seek(at(b.0))
-        let _ = seq.beat(b.1)
+    let marks: [(f32, str); 6] = [(0.0, "One cell"), (PULL, "Million"), (SLAM, "Blink"), (FIVE, "Seconds"), (DIVE, "One change"), (STILL, "The rest")]
+    for m in marks {
+        seq.seek(at(m.0))
+        let _ = seq.beat(m.1)
     }
     seq.seek(at(END))
-    let cuts: Vec<u64> = [at(MILLION), at(BLINK), at(EDIT), at(GRID), at(FILES), at(AGENT), at(WINDOW), at(FINISH)]
-    for i in 0..9u64 { cuts.push(at(WORDS + i.to_f32())) }
-    cuts.sort()
     let images: Vec<bloodshot.ImageSpec> = []
-    for i in 0..5u32 { images.push(bloodshot.ImageSpec { slot: i + 1u32, path: "assets/redcell/app$i.png" }) }
     for i in 0..30u32 { images.push(bloodshot.ImageSpec { slot: SMOKE + i, path: "assets/redcell/smoke/f${i * 120u32}.png" }) }
-    images.push(bloodshot.ImageSpec { slot: LOGO, path: "assets/redcell/logo.png" })
+    for i in 0..48u32 { images.push(bloodshot.ImageSpec { slot: HERO + i, path: "assets/redcell/cell/$i.png" }) }
     let wav = "target/redcell.wav"
     bloodshot.write_wav_i16(wav, soundtrack()?)?
     let serif = face(SERIF, SERIF_FILE)?
@@ -581,13 +913,13 @@ pub fn redcell_scene() -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.Te
     bloodshot.Scene<Film> {
         title: "Redcell", duration_ns: at(END), tl: seq.compile_timeline()?
         spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(8u8), ..bloodshot.CanvasSpec.hd1080p60() }
-        rig: Film { serif, mono, sans, cap_mid: bloodshot.TypeBox.measure(100.0, SERIF).cap_mid_rel / 100.0 }
+        rig: Film { serif, mono, sans, cap_mid: bloodshot.TypeBox.measure(100.0, SERIF).cap_mid_rel / 100.0, cap: bloodshot.TypeBox.measure(100.0, SERIF).cap / 100.0 }
         fonts: [
             bloodshot.FontSpec { slot: SERIF, spec: SERIF_FILE }
             bloodshot.FontSpec { slot: MONO, spec: MONO_FILE }
             bloodshot.FontSpec { slot: SANS, spec: SANS_FILE }
         ]
-        auto_glide: true, images: move images, cuts: move cuts
+        auto_glide: true, images: move images
         audio: [bloodshot.AudioClip.single(wav)]
     }
 }

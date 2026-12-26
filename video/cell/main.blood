@@ -1,0 +1,130 @@
+/// `cell SIZE DIR` draws the pale cell of the logo as it tumbles: 0.png flat, 1.png on its way,
+/// up to 47.png. The next picture would be flat again, so the pictures can loop.
+namespace cell
+
+const FRAMES: u32 = 48
+
+/// Half the width of the cell. The picture spans -1 to 1, which leaves room for its corners.
+const HALF: f32 = 0.52
+
+/// The rays of one picture, turned into the cell's own space.
+@derive(Copy) struct Pose { ax: f32, ay: f32, az: f32 }
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn sat(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+fn hi(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// Half a turn about x with a sway on the other two axes. A cube looks the same at both ends.
+fn pose(frame: u32) -> Pose {
+    let u = frame.to_f32() / FRAMES.to_f32()
+    let sway = std.f32.sin(u * std.f32.PI)
+    Pose { ax: u * std.f32.PI, ay: 0.75 * sway, az: 0.42 * sway }
+}
+
+fn turn(q: Pose, p: math.Vec3) -> math.Vec3 {
+    let (sz, cz) = std.f32.sin_cos(q.az)
+    let a = v(p.x * cz - p.y * sz, p.x * sz + p.y * cz, p.z)
+    let (sy, cy) = std.f32.sin_cos(q.ay)
+    let b = v(a.x * cy + a.z * sy, a.y, a.z * cy - a.x * sy)
+    let (sx, cx) = std.f32.sin_cos(q.ax)
+    v(b.x, b.y * cx - b.z * sx, b.y * sx + b.z * cx)
+}
+
+/// How far `p` is from a cube with rounded edges and faces that dip a little, like the logo's cells.
+fn shape(q: Pose, at: math.Vec3) -> f32 {
+    let p = turn(q, at)
+    let r: f32 = 0.10
+    let x = hi(p.x.abs() - HALF + r, 0.0)
+    let y = hi(p.y.abs() - HALF + r, 0.0)
+    let z = hi(p.z.abs() - HALF + r, 0.0)
+    let deep = hi(p.x.abs(), hi(p.y.abs(), p.z.abs())) - HALF + r
+    let inside = if deep < 0.0 { deep } else { 0.0 }
+    let near = std.f32.sqrt(x * x + y * y + z * z) + inside - r
+    let middle = std.f32.exp(-5.0 * (p.x * p.x + p.y * p.y + p.z * p.z - HALF * HALF))
+    near + 0.035 * sat(middle)
+}
+
+fn facing(q: Pose, p: math.Vec3) -> math.Vec3 {
+    let e: f32 = 0.002
+    v(
+        shape(q, p.add(v(e, 0.0, 0.0))) - shape(q, p.sub(v(e, 0.0, 0.0))),
+        shape(q, p.add(v(0.0, e, 0.0))) - shape(q, p.sub(v(0.0, e, 0.0))),
+        shape(q, p.add(v(0.0, 0.0, e))) - shape(q, p.sub(v(0.0, 0.0, e))),
+    ).normalize_or_zero()
+}
+
+/// The colour at a point of the picture, or nothing where the cell isn't.
+fn shade(q: Pose, x: f32, y: f32) -> Option<math.Vec3> {
+    let p = v(x, y, 1.1)
+    for _ in 0..90u64 {
+        let d = shape(q, p)
+        if d < 0.001 {
+            let n = facing(q, p)
+            let key = v(-0.42, 0.72, 0.62).normalize_or_zero()
+            let sun = sat(n.dot(key))
+            let sky = 0.5 + 0.5 * n.y
+            let rim = 1.0 - sat(n.z)
+            let mirror = v(2.0 * n.z * n.x, 2.0 * n.z * n.y, 2.0 * n.z * n.z - 1.0)
+            let shine = std.f32.pow(sat(mirror.dot(key)), 24.0)
+            let below = sat(-n.y)
+            return .Some(
+                v(1.25, 0.62, 0.42).scale(0.10 + 1.05 * sun + 0.28 * sky)
+                    .add(v(1.0, 0.75, 0.65).scale(shine * 0.55))
+                    .add(v(1.0, 0.10, 0.05).scale(rim * rim * 0.7 + below * 0.35)),
+            )
+        }
+        p.z -= d * 0.75
+        if p.z < -1.1 { break }
+    }
+    .None
+}
+
+fn encode(x: f32) -> f32 {
+    let c = 1.0 - std.f32.exp(-1.55 * hi(x, 0.0))
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }
+}
+
+/// One picture in straight RGBA, each pixel the average of nine points.
+fn picture(size: u32, frame: u32) -> Vec<u8> {
+    let q = pose(frame)
+    let out: Vec<u8> = []
+    let px = 2.0 / size.to_f32()
+    for j in 0..size {
+        for i in 0..size {
+            let sum = math.Vec3.ZERO
+            let cover: f32 = 0.0
+            for s in 0..9u32 {
+                let x = (i.to_f32() + ((s % 3).to_f32() + 0.5) / 3.0) * px - 1.0
+                let y = 1.0 - (j.to_f32() + ((s / 3).to_f32() + 0.5) / 3.0) * px
+                if shade(q, x, y) is .Some(c) {
+                    sum = sum.add(v(encode(c.x), encode(c.y), encode(c.z)))
+                    cover += 1.0
+                }
+            }
+            let k = 255.0 / hi(cover, 1.0)
+            out.push(std.f32.round(sum.x * k).to_u8())
+            out.push(std.f32.round(sum.y * k).to_u8())
+            out.push(std.f32.round(sum.z * k).to_u8())
+            out.push(std.f32.round(cover * 255.0 / 9.0).to_u8())
+        }
+    }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.write_out("usage: cell SIZE DIR\n")?
+        return 2
+    }
+    let size = std.num.parse_u64(args[0])?.to_u32()
+    let frames: Vec<u32> = []
+    for f in 0..FRAMES { frames.push(f) }
+    let drawn = provide { std.tasks.PoolTasks } { std.tasks.par_map(frames.view_of(), |f: u32| -> Vec<u8> { picture(size, f) }) }
+    let f: u32 = 0
+    for pixels in move drawn {
+        std.sys.Fs.write("${args[1]}/$f.png", image.png_encode(image.Image { w: size, h: size, pixels: move pixels })?)?
+        f += 1
+    }
+    0
+}
