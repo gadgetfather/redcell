@@ -64,7 +64,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
                 if s.dialog.is_none() && s.asks.is_empty() && mac.next_file() is .Some(path) { s.coming = path; leave(mut s, .Coming); r.invalidate_all() }
             }
             if follow_mac(mut s) { r.invalidate_all() }
-            s.doc.way = way
+            s.doc.set_way(way)
             let now = clock_now()
             // Once a minute is as often as a spreadsheet shows the time change.
             if (now * 1440.0).floor() != (ticked * 1440.0).floor() { ticked = now; s.doc.tick(now); r.invalidate_all() }

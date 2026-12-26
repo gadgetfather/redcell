@@ -416,6 +416,15 @@ pub fn Doc.redo(mut d: Doc) -> Option<Area> {
     .Some(e.area)
 }
 
+/// Says how the person at the screen writes dates. Formulas read dates in texts that way too, as in Excel.
+pub fn Doc.set_way(mut d: Doc, way: DateWay) {
+    if d.way == way && d.book.way == way { return }
+    d.way = way
+    d.rev += 1
+    d.book.way = way
+    let _ = d.book.recalc_all()
+}
+
 /// How many edits were ever made. Two answers tell how many came between, for `join`.
 pub fn Doc.edits(d: Doc) -> u64 { d.next_id }
 
@@ -453,6 +462,12 @@ pub fn Doc.whole(d: Doc, a: Area) -> Area {
         }
         if out == before { return out }
     }
+}
+
+/// The cells that two areas share.
+pub fn Area.shared(a: Area, b: Area) -> Option<Area> {
+    if !a.overlaps(b) { return .None }
+    .Some(Area { r0: std.num.max(a.r0, b.r0), c0: std.num.max(a.c0, b.c0), r1: std.num.min(a.r1, b.r1), c1: std.num.min(a.c1, b.c1) })
 }
 
 pub fn Area.overlaps(a: Area, b: Area) -> bool { a.r0 <= b.r1 && b.r0 <= a.r1 && a.c0 <= b.c1 && b.c0 <= a.c1 }

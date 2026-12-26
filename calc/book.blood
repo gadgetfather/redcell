@@ -83,6 +83,8 @@ pub struct Book {
     priv reaches: Map<u32, Vec<Area>> = Map.new()
     /// Formulas of that kind that ran into a loop. They try again with every change.
     priv stuck: Vec<Pos> = []
+    /// Slots of the formulas that pick at random. They pick again with every change, as in Excel.
+    priv chances: Set<u32> = Set.new()
     /// The cells each formula with many results fills, by slot in `formulas`.
     priv spills: Map<u32, Area> = Map.new()
     /// Places to look at in the next recalculation, besides the changed ones.
@@ -109,6 +111,8 @@ pub struct Book {
     priv fonts: Vec<str> = [""]
     /// The time `NOW` and `TODAY` answer, as a serial number. The engine has no clock of its own.
     pub now: f64 = 0.0
+    /// How the person at the screen writes dates, for text that formulas count with.
+    pub way: DateWay = DateWay {}
 }
 
 pub fn Book.new() -> Book {
@@ -513,6 +517,7 @@ priv fn link(mut s: Book, formula: u32) {
             _ => {}
         }
     }
+    if s.formulas[formula.to_u64()].program.chances { let _ = s.chances.insert(formula) }
     if s.formulas[formula.to_u64()].program.roves {
         for a in s.reaches.get_cloned(formula) ?? [] { link_area(mut s, formula, a) }
     }
@@ -689,6 +694,11 @@ pub fn Book.recalc(mut s: Book, changed: Vec<Pos>) -> u64 {
         for p in std.mem.replace(mut s.stuck, []) { if !first.contains(p) { first.push(p) } }
     }
     for p in std.mem.replace(mut s.pending, []) { if !first.contains(p) { first.push(p) } }
+    for id in s.chances.items() {
+        let f = id.to_u64()
+        // A dropped formula leaves its slot to another.
+        if s.formulas[f].program.chances && own_formula(read_cell(s, s.formulas[f].pos)) == id { first.push(s.formulas[f].pos) } else { let _ = s.chances.remove(id) }
+    }
     let ran = recalc_round(mut s, first, mut moved)
     let rounds: u64 = 0
     while !moved.is_empty() || !s.pending.is_empty() {
@@ -1091,6 +1101,7 @@ priv fn relink_all(mut s: Book) {
     s.free_edges.clear()
     s.reaches = Map.new()
     s.stuck.clear()
+    s.chances = Set.new()
     s.pending.clear()
     s.blocks = Map.new()
     s.levels.clear()

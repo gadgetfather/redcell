@@ -34,7 +34,8 @@ pub enum Func {
     Vdb, IsPmt, CumIPmt, CumPrinc, Mirr, Xnpv, Xirr, Disc, IntRate, PriceDisc
     Received, Days360, YearFrac, TimeValue, TypeOf, ErrorType, NumberValue, Dec2Bin, Dec2Oct, Dec2Hex
     Bin2Oct, Bin2Hex, Oct2Bin, Oct2Hex, Hex2Bin, Hex2Oct, Base, Roman, Fixed, Dollar
-    Address, Hyperlink, Offset, Indirect, Subtotal, Aggregate, IsFormula, FormulaText
+    Address, Hyperlink, Offset, Indirect, Subtotal, Aggregate, IsFormula, FormulaText, CellInfo
+    NetworkDaysIntl, WorkdayIntl, DSum, DAverage, DCount, DCountA, DGet, DMax, DMin, DProduct, DStdev, DStdevP, DVar, DVarP, Trend, Growth, MUnit, SheetNo, SheetCount, IsRef, CeilingMath, FloorMath, CeilingPrecise, FloorPrecise, PercentOf, Rri, PDuration, FvSchedule, DollarDe, DollarFr, Gauss, Phi, EncodeUrl
     Filter, Sort, SortBy, Unique, Transpose, Sequence, RandArray, Take, Drop, ChooseCols, ChooseRows
     HStack, VStack, ToCol, ToRow, WrapRows, WrapCols, Expand, TextSplit, Frequency, MMult, MInverse
 }
@@ -44,7 +45,7 @@ pub struct Signature { pub name: str, pub func: Func, pub min: u32, pub max: u32
 
 priv const MANY: u32 = 255
 
-pub const FUNCTIONS: [Signature; 373] = [
+pub const FUNCTIONS: [Signature; 410] = [
     Signature { name: "SUM", func: .Sum, min: 1, max: MANY },
     Signature { name: "AVERAGE", func: .Average, min: 1, max: MANY },
     Signature { name: "MIN", func: .Min, min: 1, max: MANY },
@@ -394,6 +395,43 @@ pub const FUNCTIONS: [Signature; 373] = [
     Signature { name: "INDIRECT", func: .Indirect, min: 1, max: 2 },
     Signature { name: "SUBTOTAL", func: .Subtotal, min: 2, max: MANY },
     Signature { name: "AGGREGATE", func: .Aggregate, min: 3, max: MANY },
+    Signature { name: "CELL", func: .CellInfo, min: 1, max: 2 },
+    Signature { name: "NETWORKDAYS.INTL", func: .NetworkDaysIntl, min: 2, max: 4 },
+    Signature { name: "WORKDAY.INTL", func: .WorkdayIntl, min: 2, max: 4 },
+    Signature { name: "DSUM", func: .DSum, min: 3, max: 3 },
+    Signature { name: "DAVERAGE", func: .DAverage, min: 3, max: 3 },
+    Signature { name: "DCOUNT", func: .DCount, min: 3, max: 3 },
+    Signature { name: "DCOUNTA", func: .DCountA, min: 3, max: 3 },
+    Signature { name: "DGET", func: .DGet, min: 3, max: 3 },
+    Signature { name: "DMAX", func: .DMax, min: 3, max: 3 },
+    Signature { name: "DMIN", func: .DMin, min: 3, max: 3 },
+    Signature { name: "DPRODUCT", func: .DProduct, min: 3, max: 3 },
+    Signature { name: "DSTDEV", func: .DStdev, min: 3, max: 3 },
+    Signature { name: "DSTDEVP", func: .DStdevP, min: 3, max: 3 },
+    Signature { name: "DVAR", func: .DVar, min: 3, max: 3 },
+    Signature { name: "DVARP", func: .DVarP, min: 3, max: 3 },
+    Signature { name: "TREND", func: .Trend, min: 1, max: 4 },
+    Signature { name: "GROWTH", func: .Growth, min: 1, max: 4 },
+    Signature { name: "MUNIT", func: .MUnit, min: 1, max: 1 },
+    Signature { name: "SHEET", func: .SheetNo, min: 0, max: 1 },
+    Signature { name: "SHEETS", func: .SheetCount, min: 0, max: 0 },
+    Signature { name: "ISREF", func: .IsRef, min: 1, max: 1 },
+    Signature { name: "CEILING.MATH", func: .CeilingMath, min: 1, max: 3 },
+    Signature { name: "FLOOR.MATH", func: .FloorMath, min: 1, max: 3 },
+    Signature { name: "CEILING.PRECISE", func: .CeilingPrecise, min: 1, max: 2 },
+    Signature { name: "ISO.CEILING", func: .CeilingPrecise, min: 1, max: 2 },
+    Signature { name: "FLOOR.PRECISE", func: .FloorPrecise, min: 1, max: 2 },
+    Signature { name: "PERCENTOF", func: .PercentOf, min: 2, max: 2 },
+    Signature { name: "RRI", func: .Rri, min: 3, max: 3 },
+    Signature { name: "PDURATION", func: .PDuration, min: 3, max: 3 },
+    Signature { name: "FVSCHEDULE", func: .FvSchedule, min: 2, max: 2 },
+    Signature { name: "DOLLARDE", func: .DollarDe, min: 2, max: 2 },
+    Signature { name: "DOLLARFR", func: .DollarFr, min: 2, max: 2 },
+    Signature { name: "GAUSS", func: .Gauss, min: 1, max: 1 },
+    Signature { name: "PHI", func: .Phi, min: 1, max: 1 },
+    Signature { name: "ERF.PRECISE", func: .Erf, min: 1, max: 1 },
+    Signature { name: "ERFC.PRECISE", func: .Erfc, min: 1, max: 1 },
+    Signature { name: "ENCODEURL", func: .EncodeUrl, min: 1, max: 1 },
     Signature { name: "ISFORMULA", func: .IsFormula, min: 1, max: 1 },
     Signature { name: "FORMULATEXT", func: .FormulaText, min: 1, max: 1 },
     Signature { name: "FILTER", func: .Filter, min: 2, max: 3 },
@@ -461,6 +499,8 @@ pub struct Program {
     pub refused: Option<Error> = .None
     /// Which cells it reads is only known once it runs.
     pub roves: bool = false
+    /// It has `RAND` or one of its kin, so every change to the document gives it a new result.
+    pub chances: bool = false
     /// Its result depends on which rows are hidden.
     pub sees_rows: bool = false
     /// Some step works on many values at once, so it runs with paper to put them on.
@@ -551,7 +591,7 @@ priv fn cut_words(t: str) -> str {
 
 /// The function whose name differs least, if it differs by little.
 priv fn nearest_name(name: str) -> str {
-    let best: (u64, str) = (if name.len() < 4 { 2 } else { 3 }, "")
+    let best: (u64, str) = (if name.len() < 6 { 2 } else { 3 }, "")
     for f in FUNCTIONS { let d = distance(name, f.name); if d < best.0 { best = (d, f.name.clone()) } }
     best.1
 }
@@ -679,7 +719,19 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
     let b = peek(mut p)
     if b == '(' {
         p.at += 1
+        let from = p.out.ops.len()
         parse_compare(mut p)?
+        let more: u32 = 0
+        while peek(mut p) == ',' {
+            // Several ranges as one, as in `SUM((A1:A3,C1:C3))`: their filled cells in one list.
+            if more == 0 && !as_list_part(mut p, from) { fail .Syntax }
+            p.at += 1
+            let next = p.out.ops.len()
+            parse_compare(mut p)?
+            if !as_list_part(mut p, next) { fail .Syntax }
+            more += 1
+        }
+        if more > 0 { p.out.ops.push(.Call { func: .VStack, argc: more + 1 }) }
         if peek(mut p) != ')' { fail .Syntax }
         p.at += 1
     } else if b == '"' {
@@ -702,9 +754,33 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
             p.out.ops.push(.Span)
             p.out.roves = true
         }
+        // A space between two ranges means the cells they share.
+        while p.at < p.s.len() && p.at > 0 && p.s[p.at - 1] == ' ' && (is_letter(p.s[p.at]) || p.s[p.at] == '$' || p.s[p.at] == '\'') {
+            let Some(first) = area_op(p.out.ops[p.out.ops.len() - 1]) else { break }
+            let at = p.out.ops.len()
+            parse_name(mut p)?
+            if peek(mut p) == ':' { p.at += 1; parse_name(mut p)?; fail .Syntax }
+            if p.out.ops.len() != at + 1 { fail .Syntax }
+            let Some(other) = area_op(p.out.ops[at]) else { fail .Syntax }
+            let _ = p.out.ops.try_pop()
+            p.out.ops[at - 1] = if first.shared(other) is .Some(a) { if a.rows() * a.cols() == 1 { .Cell(a.first()) } else { .Area(a) } } else { .Err(.Null) }
+        }
     } else {
         fail .Syntax
     }
+}
+
+priv fn area_op(op: Op) -> Option<Area> { match op { .Cell(c) => .Some(Area.of(c, c)), .Area(a) => .Some(a), _ => .None } }
+
+/// Makes the one range from step `from` on part of a list. Answers false if it is anything else.
+priv fn as_list_part(mut p: Parser, from: u64) -> bool {
+    if p.out.ops.len() != from + 1 { return false }
+    let Some(a) = area_op(p.out.ops[from]) else { return false }
+    p.out.ops[from] = .Area(a)
+    // Without its blank cells.
+    p.out.ops.push(.Num(1.0))
+    p.out.ops.push(.Call { func: .ToCol, argc: 2 })
+    true
 }
 
 /// Makes a step that reads cells one that only names them.
@@ -746,7 +822,7 @@ priv fn parse_number(mut p: Parser) fails { Error } {
 }
 
 priv fn parse_error(mut p: Parser) fails { Error } {
-    for code in 0u32..10 {
+    for code in 0u32..11 {
         let e = error_from(code)
         let name = e.text()
         let end = p.at + name.len()
@@ -952,8 +1028,10 @@ priv fn parse_name(mut p: Parser) fails { Error } {
                 p.about = "$name takes $wants ${if wants == "1" || wants == "at least 1" { "value" } else { "values" }}, and here it has $argc."
                 fail .Syntax
             }
+            if f.func is .CellInfo && argc == 2 && p.out.ops.len() == first_end + 1 && p.out.ops[first_end] is .Area(_) { let i = p.out.ops.len() - 1; as_place(mut p.out.ops, i) }
             if first_end == start + 1 && (f.func is .Row | .Column | .Rows | .Columns | .Offset) { as_place(mut p.out.ops, start) }
             if f.func is .Offset | .Indirect { p.out.roves = true }
+            if f.func is .Rand | .RandBetween | .RandArray { p.out.chances = true }
             if f.func is .Subtotal | .Aggregate { p.out.sees_rows = true }
             p.out.ops.push(.Call { func: f.func, argc })
             return

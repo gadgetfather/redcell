@@ -15,7 +15,7 @@ Unpack it and move Redcell to Applications. It is signed and checked by Apple, a
 
 ## What works today
 
-- **A calculation engine** with tabs, [370+ functions](docs/functions.md), references across tabs, dates, and errors that behave as in other spreadsheets.
+- **A calculation engine** with tabs, [410+ functions](docs/functions.md), references across tabs, dates, and errors that behave as in other spreadsheets.
 - **Recalculation that runs only what changed.** Editing one of a million inputs under a `SUM` of the whole column takes milliseconds. [How it works](docs/architecture.md).
 - **Row and column inserts and deletes**, with every formula following along.
 - **An app window** with charts, pivot tables, filters, highlights, input rules, comments, links and printing, and with copies of unsaved work in case of a crash.

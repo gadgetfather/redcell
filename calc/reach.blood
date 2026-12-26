@@ -55,6 +55,25 @@ priv fn call_reach(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Va
             let from = seen_values(s, if ranked { args[2..3] } else { args[2..] }, skips)?
             summary(s, which, from, if ranked { args[3].clone() } else { .Empty }, at, step)?
         }
+        .CellInfo => {
+            let a = if n > 1 { need_area(args[1])? } else { Area.of(at, at) }
+            let p = a.first()
+            match std.text.lower(to_text(s, args[0])?) {
+                "address" => {
+                    let t: str = "$$"
+                    push_col(mut t, p.local_col())
+                    t.push("$$${p.row + 1}")
+                    .Text(if p.tab() == at.tab() { t } else { "${quote_tab(s.tab_name(p.tab()))}!$t" })
+                }
+                "col" => .Num(p.local_col().to_f64() + 1.0)
+                "row" => .Num(p.row.to_f64() + 1.0)
+                "contents" => scalar(s, .Area(Area.of(p, p)))
+                "type" => .Text(match s.value(p) { .Empty => "b", .Text(_) => "l", _ => "v" })
+                // People take the sheet's name from what follows the bracket. The engine doesn't know the file.
+                "filename" => .Text("[]${s.tab_name(p.tab())}")
+                _ => fail .Value
+            }
+        }
         .IsFormula => { let a = need_area(args[0])?; .Bool(s.content(a.first()) is .Formula(_)) }
         _ => { let a = need_area(args[0])?; if s.content(a.first()) is .Formula(src) { .Text(src) } else { fail .NotAvailable } }
     }

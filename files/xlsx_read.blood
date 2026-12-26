@@ -680,7 +680,7 @@ fn put_value(mut d: calc.Doc, mut p: Pack, pos: calc.Pos, formula: Option<str>, 
 }
 
 fn error_named(t: str) -> calc.Error {
-    match t { "#DIV/0!" => .Div0, "#REF!" => .Ref, "#NAME?" => .Name, "#NUM!" => .Num, "#N/A" => .NotAvailable, "#NULL!" => .Value, _ => .Value }
+    match t { "#DIV/0!" => .Div0, "#REF!" => .Ref, "#NAME?" => .Name, "#NUM!" => .Num, "#N/A" => .NotAvailable, "#NULL!" => .Null, _ => .Value }
 }
 
 /// Remembers the functions in a formula that this engine lacks.

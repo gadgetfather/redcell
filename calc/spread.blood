@@ -48,7 +48,10 @@ priv fn takes_area(func: Func, i: u64) -> bool {
         | .Concat | .Row | .Column | .Rows | .Columns | .Mode | .StdevP | .VarP | .GeoMean | .Correl | .Slope | .Intercept | .Gcd | .Lcm | .SumSq
         | .Irr | .AverageA | .MaxA | .MinA | .StdevA | .VarA | .StdevPA | .VarPA | .AveDev | .DevSq | .HarMean | .Skew | .SkewP | .Kurt | .Rsq
         | .Steyx | .CovarP | .CovarS | .SumX2mY2 | .SumX2pY2 | .SumXmY2 | .Multinomial | .MDeterm | .FTest | .ChiTest | .TypeOf | .IsFormula
-        | .FormulaText => true
+        | .FormulaText | .CellInfo | .IsRef | .SheetNo | .Trend | .Growth | .PercentOf => true
+        .DSum | .DAverage | .DCount | .DCountA | .DGet | .DMax | .DMin | .DProduct | .DStdev | .DStdevP | .DVar | .DVarP => i != 1
+        .FvSchedule => i == 1
+        .NetworkDaysIntl | .WorkdayIntl => i == 3
         .SumIf | .AverageIf => i != 1
         .CountIf | .Index | .Large | .Small | .Percentile | .Quartile | .PercentileExc | .QuartileExc | .PercentRank | .PercentRankExc | .TrimMean
         | .Mirr | .Offset | .ZTest => i == 0
@@ -70,7 +73,7 @@ priv fn takes_area(func: Func, i: u64) -> bool {
 /// Whether a function's answer is a table.
 priv fn makes_grid(func: Func) -> bool {
     func is .Filter | .Sort | .SortBy | .Unique | .Transpose | .Sequence | .RandArray | .Take | .Drop | .ChooseCols | .ChooseRows | .HStack | .VStack
-        | .ToCol | .ToRow | .WrapRows | .WrapCols | .Expand | .TextSplit | .Frequency | .MMult | .MInverse
+        | .ToCol | .ToRow | .WrapRows | .WrapCols | .Expand | .TextSplit | .Frequency | .MMult | .MInverse | .Trend | .Growth | .MUnit
 }
 
 /// Runs a program that `spreads`. An answer of many values is an area, often on paper: read it before
@@ -284,7 +287,7 @@ priv fn grid_of(s: Book, v: Value) -> Grid fails { Error } {
     Grid { cols: 1, cells: [v.clone()] }
 }
 
-priv fn Grid.rows(g: Grid) -> u64 { g.cells.len() / g.cols }
+fn Grid.rows(g: Grid) -> u64 { g.cells.len() / g.cols }
 
 /// Some of a table's rows, in the order given.
 priv fn Grid.pick_rows(g: Grid, at: Vec<u64>) -> Grid {
@@ -548,6 +551,15 @@ priv fn call_grid(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Gri
             let cells: Vec<Value> = []
             for x in counts { cells.push(.Num(x)) }
             as_list(cells, false)
+        }
+        .Trend | .Growth => trend(s, func, args)?
+        .MUnit => {
+            let size = to_num(s, args[0])?.trunc()
+            if size < 1.0 || size > 1000.0 { fail .Value }
+            let k = size.to_u64()
+            let out = Grid { cols: k, cells: Vec.with_capacity(k * k) }
+            for r in 0..k { for c in 0..k { out.cells.push(.Num(if r == c { 1.0 } else { 0.0 })) } }
+            out
         }
         .MMult => {
             let (mid, a) = matrix(s, args[0])?

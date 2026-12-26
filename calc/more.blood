@@ -356,7 +356,7 @@ priv fn call_more(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Val
             .Num(((day - new_year + (new_year + start) % 7) / 7 + 1).to_f64())
         }
         .IsoWeekNum => .Num(iso_week(to_day(s, args[0])?).to_f64())
-        .DateValue => match parse_input(to_text(s, args[0])?) {
+        .DateValue => match parse_input_as(to_text(s, args[0])?, s.way) {
             Typed { content: .Num(x), format: .Some(.Date | .DateTime), .. } => .Num(x.trunc())
             _ => fail .Value
         }
@@ -464,7 +464,9 @@ priv fn call_more(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Val
             let hit = hits[if nth > 0.0 { nth.to_u64() - 1 } else { hits.len() - nth.abs().to_u64() }]
             .Text(if func is .TextBefore { t[..hit].clone() } else { t[hit + mark.len()..].clone() })
         }
-        .Offset | .Indirect | .Subtotal | .Aggregate | .IsFormula | .FormulaText => call_reach(s, func, args, at, step)?
+        .Offset | .Indirect | .Subtotal | .Aggregate | .IsFormula | .FormulaText | .CellInfo => call_reach(s, func, args, at, step)?
+        .NetworkDaysIntl | .WorkdayIntl | .DSum | .DAverage | .DCount | .DCountA | .DGet | .DMax | .DMin
+        | .DProduct | .DStdev | .DStdevP | .DVar | .DVarP | .SheetNo | .SheetCount | .IsRef | .CeilingMath | .FloorMath | .CeilingPrecise | .FloorPrecise | .PercentOf | .Rri | .PDuration | .FvSchedule | .DollarDe | .DollarFr | .Gauss | .Phi | .EncodeUrl => call_standard(s, func, args, at)?
         _ => call_extra(s, func, args)?
     }
 }

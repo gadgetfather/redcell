@@ -91,7 +91,7 @@ priv fn to_num(s: Book, v: Value) -> f64 fails { Error } {
         .Num(x) => x
         .Empty => 0.0
         .Bool(b) => if b { 1.0 } else { 0.0 }
-        .Text(t) => if parse_input(t).content is .Num(x) { x } else { fail .Value }
+        .Text(t) => if parse_input_as(t, s.way).content is .Num(x) { x } else { fail .Value }
         .Err(e) => fail e
         .Area(_) => { let one = scalar(s, v); to_num(s, one)? }
     }
@@ -101,6 +101,7 @@ priv fn to_text(s: Book, v: Value) -> str fails { Error } {
     match v {
         .Err(e) => fail e
         .Area(_) => { let one = scalar(s, v); to_text(s, one)? }
+        .Num(x) => { let t: str = ""; push_exact(mut t, x, 21); t }
         _ => v.show_as(Style {})
     }
 }
@@ -122,7 +123,7 @@ priv fn compare(x: Value, y: Value) -> Ordering fails { Error } {
     match (x.clone(), y.clone()) {
         (.Err(e), _) => fail e
         (_, .Err(e)) => fail e
-        (.Num(a), .Num(b)) => order(a, b)
+        (.Num(a), .Num(b)) => if alike(a, b) { .Equal } else { order(a, b) }
         (.Empty, .Num(b)) => order(0.0, b)
         (.Num(a), .Empty) => order(a, 0.0)
         (.Text(a), .Text(b)) => std.text.cmp(std.text.lower(a), std.text.lower(b))
@@ -142,8 +143,8 @@ priv fn rank(v: Value) -> u32 { match v { .Num(_) => 0, .Empty => 0, .Text(_) =>
 
 priv fn binary(s: Book, op: BinaryOp, x: Value, y: Value) -> Value fails { Error } {
     match op {
-        .Add => .Num(to_num(s, x)? + to_num(s, y)?)
-        .Sub => .Num(to_num(s, x)? - to_num(s, y)?)
+        .Add => .Num(sum_of(to_num(s, x)?, to_num(s, y)?))
+        .Sub => .Num(sum_of(to_num(s, x)?, 0.0 - to_num(s, y)?))
         .Mul => .Num(to_num(s, x)? * to_num(s, y)?)
         .Div => {
             let a = to_num(s, x)?
@@ -171,7 +172,18 @@ priv fn binary(s: Book, op: BinaryOp, x: Value, y: Value) -> Value fails { Error
     }
 }
 
+/// Whether two numbers are the same in the 15 digits that people see, as Excel compares them: 0.1+0.2 is 0.3.
+priv fn alike(a: f64, b: f64) -> bool {
+    if a == b { return true }
+    if a == a.trunc() && b == b.trunc() && a.abs() < 9007199254740992.0 && b.abs() < 9007199254740992.0 { return false }
+    (a - b).abs() < a.abs() * 3.552713678800501e-15
+}
+
+/// Adds, where numbers that cancel out but for a rest in the 16th digit make 0.
+priv fn sum_of(a: f64, b: f64) -> f64 { if a != 0.0 && b != 0.0 && (a < 0.0) != (b < 0.0) && alike(a, 0.0 - b) { 0.0 } else { a + b } }
+
 priv fn power(a: f64, b: f64) -> Value fails { Error } {
+    if a == 0.0 && b == 0.0 { fail .Num }
     if a == 0.0 && b < 0.0 { fail .Div0 }
     finite(std.f64.pow(a, b))?
 }
@@ -276,7 +288,7 @@ fn criterion(s: Book, v: Value) -> Criterion fails { Error } {
                 else if t.starts_with("=") { (.Equal, 1) }
                 else { (.Equal, 0) }
             let rest = t[skip..].clone()
-            let want: Value = match parse_input(rest).content {
+            let want: Value = match parse_input_as(rest, s.way).content {
                 .Num(x) => .Num(x)
                 .Bool(b) => .Bool(b)
                 .Empty => .Empty
@@ -375,6 +387,20 @@ priv fn find_in(s: Book, want: Value, a: Area, sorted: bool) -> u64 fails { Erro
     fail .NotAvailable
 }
 
+/// The last entry not below `want` in a list that falls, as `MATCH` finds with -1.
+priv fn find_falling(s: Book, want: Value, a: Area) -> u64 fails { Error } {
+    if a.c0 != a.c1 && a.r0 != a.r1 { fail .NotAvailable }
+    if want is .Err(e) { fail e }
+    let (rows, cols) = filled(s, a)
+    let hit: Option<u64> = .None
+    for i in 0..std.num.max(rows, cols) {
+        let v = s.value(if a.c0 == a.c1 { Pos.new(a.r0 + i.to_u32(), a.c0) } else { Pos.new(a.r0, a.c0 + i.to_u32()) })
+        if v is .Empty || v is .Err(_) || rank(v) != rank(want) { continue }
+        match compare(v, want)? { .Less => break, .Equal => return i, _ => hit = .Some(i) }
+    }
+    hit ?? fail .NotAvailable
+}
+
 priv fn call(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fails { Error } {
     let n = args.len
     match func {
@@ -394,7 +420,9 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fa
             for v in args {
                 match v {
                     .Area(a) => each_run(s, a) { _from, run => for c in run { if c.meta & 7 == KIND_NUM { k += 1 } } }
-                    .Num(_) => k += 1
+                    .Num(_) | .Bool(_) => k += 1
+                    // A number written as a text counts, unless it is in a cell.
+                    .Text(t) => if parse_input_as(t, s.way).content is .Num(_) { k += 1 }
                     _ => {}
                 }
             }
@@ -521,8 +549,10 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fa
         }
         .Ceiling | .Floor => {
             let x = to_num(s, args[0])?
-            let step = if n > 1 { to_num(s, args[1])?.abs() } else { 1.0 }
-            if step == 0.0 { return .Num(0.0) }
+            // A negative step turns the direction for negative numbers, as in Excel.
+            let step = if n > 1 { to_num(s, args[1])? } else { 1.0 }
+            if step == 0.0 { if func is .Floor && x != 0.0 { fail .Div0 }; return .Num(0.0) }
+            if x > 0.0 && step < 0.0 { fail .Num }
             let q = x / step
             finite((if func is .Ceiling { q.ceil() } else { q.floor() }) * step)?
         }
@@ -617,7 +647,7 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fa
             if out.len() > MAX_TEXT { fail .Value }
             .Text(out)
         }
-        .ValueOf => .Num(to_num(s, args[0])?)
+        .ValueOf => { let v = scalar(s, args[0]); if v is .Bool(_) { fail .Value }; .Num(to_num(s, v)?) }
         .VLookup => {
             let a = need_area(args[1])?
             let k = to_count(s, args[2])?
@@ -666,10 +696,12 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fa
         .Now => .Num(s.now)
         .Match => {
             let mode = if n > 2 { to_num(s, args[2])? } else { 1.0 }
-            if mode < 0.0 { fail .NotAvailable }
+            if mode < 0.0 { return .Num((find_falling(s, scalar(s, args[0]), need_area(args[1])?)? + 1).to_f64()) }
             .Num((find_in(s, scalar(s, args[0]), need_area(args[1])?, mode > 0.0)? + 1).to_f64())
         }
         .Index => {
+            // A single value is a table of one cell.
+            if !(args[0] is .Area(_)) && args[1..].all({ v => v == .Num(1.0) || v == .Num(0.0) }) { return scalar(s, args[0]) }
             let a = need_area(args[0])?
             let i = to_count(s, args[1])?
             let j: u64 = if n > 2 { to_count(s, args[2])? } else { 1 }

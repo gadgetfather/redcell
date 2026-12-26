@@ -89,7 +89,7 @@ priv fn combined(b: Book, op: BinaryOp, x: Option<Style>, y: Option<Style>) -> O
 
 priv fn call_shape(func: Func, args: [Option<Style>]) -> Option<Style> {
     match func {
-        .Date | .Today | .EDate | .EoMonth | .Workday | .DateValue => .Some(Style { format: .Date })
+        .Date | .Today | .EDate | .EoMonth | .Workday | .WorkdayIntl | .DateValue => .Some(Style { format: .Date })
         .Now => .Some(Style { format: .DateTime })
         .Time => .Some(Style { format: .Time })
         .Sum | .Average | .Min | .Max | .Median | .Mode | .Large | .Small | .Percentile | .Quartile
@@ -97,6 +97,7 @@ priv fn call_shape(func: Func, args: [Option<Style>]) -> Option<Style> {
         | .IfError | .IfNa | .Index | .Offset | .Filter | .Sort | .SortBy | .Unique | .Transpose | .Take | .Drop | .ToCol | .ToRow | .HStack | .VStack | .WrapRows | .WrapCols | .Expand | .SumIfs | .AverageIfs | .MaxIfs | .MinIfs | .Stdev | .StdevP => first(args, 0)
         .SumIf | .AverageIf | .XLookup | .Lookup => if args.len > 2 { args[2] } else { first(args, 0) }
         .If | .Subtotal => first(args, 1)
+        .DSum | .DAverage | .DGet | .DMax | .DMin | .CeilingMath | .FloorMath => first(args, 0)
         .Aggregate => first(args, 2)
         .Ifs => first(args, 1)
         .Choose | .Switch => first(args, 1)

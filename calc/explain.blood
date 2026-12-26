@@ -28,6 +28,7 @@ pub fn Doc.explain(d: Doc, p: Pos) -> Option<str> {
         .Num => "The result is too large, or no such number exists, like the square root of a negative one."
         .NotAvailable => "What it looks for isn't there. IFNA or IFERROR can give another answer instead."
         .Cycle => "It depends on its own result, directly or through other cells."
+        .Null => "The ranges with a space between them share no cells."
         .Spill => "Its results need more cells, and some of them aren't empty or are merged."
         .Calc => "There are no results to show."
         .Name => "Redcell doesn't know one of its names."

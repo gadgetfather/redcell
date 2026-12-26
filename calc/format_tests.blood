@@ -53,7 +53,7 @@ fn show(x: f64, format: Format, decimals: u32) -> str { Value.Num(x).show_as(Sty
 
 test "shown numbers" {
     assert show(0.1 + 0.2, .General, 2) == "0.3"
-    assert show(1e21, .General, 2) == "1e21"
+    assert show(1e21, .General, 2) == "1E+21"
     assert show(-0.0, .General, 2) == "0"
     assert show(1234567.891, .Number, 2) == "1,234,567.89"
     assert show(999.0, .Number, 0) == "999"

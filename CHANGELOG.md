@@ -11,6 +11,14 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Names for cells, numbers and formulas, such as `=SUM(Costs)*Tax`, in Insert > Name and in the box beside the formula bar. Excel, LibreOffice and older Excel files keep theirs, and agents can set them.
 - Tables, from Insert > Table and from Excel files, with formulas such as `=SUM(Sales[Price])` and `=[@Quantity]*[@Price]`. A table takes in the row or column typed next to it, keeps its look, and comes back in Excel files.
 - Colors on sheet tabs, and sheets without gridlines, from the menus and in every file that has them.
+- 36 more functions, among them `NETWORKDAYS.INTL`, `TREND`, `CELL`, and `DSUM` and the others that read a small table of tests.
+- `(5)` is typed as -5 and `1 1/2` as one and a half, shown as a fraction.
+- `A1:C1 B1:B9` in a formula is where the ranges meet, `(A1:A3, C1:C3)` is both, and `#NULL!` says they don't touch.
+
+### Changed
+
+- Results follow Excel where they didn't yet: dates in early 1900, `0^0`, rounding with a negative step, numbers joined to text, comparing numbers that differ only past the 15th digit, and texts such as `"5/6/2026"` read as dates the way your Mac writes them.
+- `RAND` and its kin pick again with every change.
 
 ## 0.1.0 - 2026-12-26
 

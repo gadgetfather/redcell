@@ -291,9 +291,9 @@ priv fn push_by(mut out: str, x: f64, parts: Vec<Part>, signed: bool) {
         let step = std.num.max(whole, 1).to_i64()
         exp = floor_div(y.log10().floor().to_i64(), step) * step
         y /= std.f64.pow(10.0, exp.to_f64())
-        if (std.num.parse_f64(std.text.fmt_f64_fixed(y, decimals)) ?? 0.0) >= std.f64.pow(10.0, step.to_f64()) { exp += step; y /= std.f64.pow(10.0, step.to_f64()) }
+        if (std.num.parse_f64(fixed_digits(y, decimals)) ?? 0.0) >= std.f64.pow(10.0, step.to_f64()) { exp += step; y /= std.f64.pow(10.0, step.to_f64()) }
     }
-    let digits = std.text.fmt_f64_fixed(y, decimals)
+    let digits = fixed_digits(y, decimals)
     let zero = true
     for i in 0..digits.len() { if digits.byte(i) != '0' && digits.byte(i) != '.' { zero = false } }
     if x < 0.0 && !signed && !zero { out.push_byte('-') }
