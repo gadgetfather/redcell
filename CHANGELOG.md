@@ -4,6 +4,10 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-26
+
+The first version.
+
 ### Added
 
 - Calculation engine with tabs, [370+ functions](docs/functions.md), references across tabs, dates and incremental recalculation.
