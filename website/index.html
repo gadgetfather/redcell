@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Redcell spreadsheet</title>
+<meta name="claude:search" content="Website for Redcell, a free, open source spreadsheet app for Mac written in the Blood language, currently in development. Visitors can edit a small working spreadsheet in the page, see what is planned, and support the project. Blood red poster look with drifting red blood cells. Also: landing page, Apple Numbers alternative.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Redcell is a free, open source spreadsheet for the Mac, written in Blood. It is in development.">
+<meta property="og:title" content="Redcell, an open source spreadsheet for the Mac">
+<meta property="og:description" content="Native, free and written in Blood. In development.">
+<meta property="og:url" content="https://redcell.gadgetfather.in/">
+<link rel="canonical" href="https://redcell.gadgetfather.in/">
+<meta name="theme-color" content="#c8102e">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rethink+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="rim" x1=".2" y1="0" x2=".8" y2="1"><stop stop-color="#ff6467"/><stop offset=".5" stop-color="#dd2a3f"/><stop offset="1" stop-color="#a10a21"/></linearGradient>
+    <radialGradient id="dip" cx=".62" cy=".72" r=".8"><stop stop-color="#e0304a"/><stop offset=".55" stop-color="#b8142e"/><stop offset="1" stop-color="#84061a"/></radialGradient>
+    <symbol id="cell" viewBox="0 0 200 200">
+      <path d="M100 6c55 0 94 40 94 93 0 55-41 95-95 95C44 194 6 154 6 100 6 46 46 6 100 6Z" fill="url(#rim)"/>
+      <path d="M192 82c12 64-32 112-93 112-46 0-80-28-91-70 24 36 58 50 96 45 48-6 82-40 88-87Z" fill="#7d0518" opacity=".32"/>
+      <path d="M101 45c36 0 60 24 60 55 0 32-26 55-61 55s-60-23-60-54c0-32 25-56 61-56Z" fill="#c21a33" opacity=".6"/>
+      <path d="M101 53c31 0 52 21 52 47 0 28-23 47-53 47s-52-19-52-46c0-28 22-48 53-48Z" fill="url(#dip)"/>
+      <path d="M27 84C36 48 66 24 106 21c3 0 3 4 0 5-36 6-60 26-71 60-2 5-9 4-8-2Z" fill="#ffd0cb" opacity=".75"/>
+    </symbol>
+    <symbol id="edge" viewBox="0 0 200 200">
+      <path d="M12 100c0-31 20-47 42-42 17 4 29 12 46 12s29-8 46-12c22-5 42 11 42 42s-20 47-42 42c-17-4-29-12-46-12s-29 8-46 12c-22 5-42-11-42-42Z" fill="url(#rim)"/>
+      <path d="M13 108c12 18 30 19 48 12 28-11 50-11 78 0 18 7 36 6 48-12-3 25-21 38-41 34-17-4-29-12-46-12s-29 8-46 12c-20 4-38-9-41-34Z" fill="#7d0518" opacity=".55"/>
+      <path d="M27 80c6-10 15-13 26-11" fill="none" stroke="#ffc2bd" stroke-width="6" stroke-linecap="round" opacity=".8"/>
+    </symbol>
+  </defs>
+</svg>
+
+<header class="hero">
+  <div class="stream" aria-hidden="true">
+    <svg class="c1"><use href="#cell"/></svg>
+    <svg class="c4"><use href="#cell"/></svg><svg class="c5"><use href="#edge"/></svg>
+  </div>
+  <nav class="wrap" aria-label="Main">
+    <a class="logo" href="#top" id="top"><img src="favicon.svg" alt="" width="34" height="34">Redcell</a>
+    <div class="links"><a href="#version-one">What’s planned</a><a href="#blood">Why Blood</a><a href="#questions">Questions</a></div>
+    <a class="btn small line" href="https://buymeacoffee.com/gadgetfather">Buy me a coffee</a>
+  </nav>
+  <div class="wrap intro">
+    <h1>An open source spreadsheet for the Mac</h1>
+    <div>
+      <p>Redcell is a free, native alternative to Apple Numbers, written in Blood and built to be fast. It’s in development, so there’s no download or public code yet.</p>
+      <p class="acts"><a class="btn" href="#sheet" id="try">Watch it recalculate</a><a class="more" href="#version-one">See what’s planned</a></p>
+    </div>
+  </div>
+
+  <section class="wrap" id="sheet" aria-label="Spreadsheet preview">
+    <div class="win">
+      <div class="bar">
+        <i></i><i></i><i></i><b>Blood drive</b>
+        <div class="tools">
+          <button id="undo" aria-label="Undo" title="Undo"><svg viewBox="0 0 20 20"><path d="M7 4 3 8l4 4M3.500 8H12a4.500 4.500 0 0 1 0 9H8"/></svg></button>
+          <button id="redo" aria-label="Redo" title="Redo"><svg viewBox="0 0 20 20"><path d="m13 4 4 4-4 4M16.500 8H8a4.500 4.500 0 0 0 0 9h4"/></svg></button>
+          <button id="bold" aria-label="Bold" title="Bold" aria-pressed="false"><b>B</b></button>
+          <button id="pct" aria-label="Percent" title="Percent" aria-pressed="false">%</button>
+          <button id="fill" aria-label="Highlight" title="Highlight" aria-pressed="false"><span class="sw"></span></button>
+          <button id="open">Open CSV</button><button id="copy">Copy CSV</button>
+          <input type="file" id="file" accept=".csv,text/csv" hidden>
+        </div>
+      </div>
+      <div class="fx"><output id="ref">C4</output><label for="formula">fx</label><input id="formula" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Cell contents"><p id="hint" aria-live="polite">Try 82 in C4. The total will meet its goal.</p></div>
+      <div class="scroll" id="scroller"><table id="grid" role="grid" aria-label="Blood drive sheet"></table></div>
+      <div class="stat"><span>JavaScript preview, sample numbers. The Mac app will be native.</span><span id="sum" aria-live="polite"></span></div>
+    </div>
+  </section>
+</header>
+
+<main>
+  <section class="wrap" id="version-one">
+    <h2>What Redcell is being built to do</h2>
+    <div class="feats">
+      <article class="wide">
+        <div class="big" aria-hidden="true"><span>=IF(</span><em class="r1">C2</em><span>&gt;=</span><em class="r2">D2</em><span>,"Met","Short")</span></div>
+        <h3>Formulas</h3><p>Sums, lookups, conditions and references across sheets, written the way you already write them.</p>
+      </article>
+      <article>
+        <div class="chart" aria-hidden="true"><span><i style="height:73px"></i>Library</span><span><i style="height:94px"></i>Town hall</span><span><i class="r2" style="height:125px"></i>High school</span><span><i style="height:54px"></i>Fire station</span></div>
+        <h3>Charts and pivot tables</h3><p>Turn a long list into a picture or a summary, and keep both tied to the data.</p>
+      </article>
+      <article>
+        <div class="files"><span>.xlsx</span><span>.numbers</span><span>.csv</span><span>.xls</span><span>.ods</span></div>
+        <h3>The files you already have</h3><p>Redcell will open work from Excel, Apple Numbers and LibreOffice without converting it first.</p>
+      </article>
+      <article class="wide">
+        <div class="csv" aria-hidden="true"><pre>[{ "Site": "Library",
+   "Units": 44 },
+ { "Site": "Town hall",
+   "Units": 57 }]</pre><pre>| Site      | Units |
+| --------- | ----: |
+| Library   |    44 |
+| Town hall |    57 |</pre></div>
+        <h3>Made for agents too</h3><p>AI agents will be able to work with a sheet directly, and export it as JSON or Markdown.</p>
+      </article>
+    </div>
+    <ul class="also"><li>Sort and filter</li><li>Data validation</li><li>Conditional formatting</li><li>Number formats and styles</li><li>Print and PDF</li><li>Full keyboard control</li></ul>
+    <p class="later"><b>Later</b><span>Live collaboration</span><span>Macros</span></p>
+  </section>
+
+  <section class="dark" id="blood">
+    <div class="wrap duo">
+      <svg class="giant" aria-hidden="true"><use href="#cell"/></svg>
+      <div>
+        <h2>Why it’s written in Blood</h2>
+        <p><a href="https://blood-lang.org">Blood</a> is a new language with memory safety, no garbage collector and its own native interface library. That suits a spreadsheet, where a pause while you scroll or type is hard to miss. Speed tests against Apple Numbers will be published here, method included, once there’s an app to measure.</p>
+        <p>Blood is in early pre-alpha, and updates can break things. Redcell is being built to put it to real work while both grow up.</p>
+        <dl><div><dt>Mac</dt><dd>Apple silicon</dd></div><div><dt>System</dt><dd>macOS 15 or later</dd></div><div><dt>License</dt><dd>MIT</dd></div></dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap qs" id="questions">
+    <h2>Questions</h2>
+    <div>
+      <details open><summary>When can I download it?</summary><p>There’s no date yet. The first build is being written now, and the download will appear on this page when it’s ready.</p></details>
+      <details><summary>Will it open my Numbers files?</summary><p>That’s the plan, along with xlsx, xls, ods and CSV. Until there’s a build, nothing opens yet.</p></details>
+      <details><summary>Will it run on Windows, Linux or an Intel Mac?</summary><p>The plan is Apple silicon Macs on macOS 15 or later. Nothing else is planned for now.</p></details>
+      <details><summary>Where is the source code?</summary><p>It isn’t public yet. It will be released under the MIT license, and the link will go here.</p></details>
+    </div>
+  </section>
+
+  <section class="coffee">
+    <div class="wrap">
+      <div><h2>Keep the project moving</h2><p>Redcell is free. If you’d like to see it finished, you can support the work on it.</p></div>
+      <a class="btn ink" href="https://buymeacoffee.com/gadgetfather">Buy me a coffee</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="logo" href="#top"><img src="favicon.svg" alt="" width="34" height="34">Redcell</a>
+    <p>Redcell is an independent project and isn’t affiliated with Apple. Numbers, Mac and macOS are trademarks of Apple Inc.</p>
+  </div>
+</footer>
+<script src="sheet.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

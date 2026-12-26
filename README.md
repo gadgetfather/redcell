@@ -1,6 +1,7 @@
 # Redcell
 
 A fast, native, open source spreadsheet for macOS, written in [Blood](https://blood-lang.org).
+[redcell.gadgetfather.in](https://redcell.gadgetfather.in)
 
 > [!WARNING]
 > Redcell is in early development. The engine works and is tested. The app window, file formats and
