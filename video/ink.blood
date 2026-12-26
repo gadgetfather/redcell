@@ -1,0 +1,32 @@
+/// The smoke behind the Redcell film, drawn alone so that the film can reuse it.
+/// Working it out for every motion blur sample would take most of the render.
+namespace bloodshot.redcell_ink
+
+@derive(Copy)
+pub struct Ink { pub wine: f32 }
+
+impl bloodshot.Painter for Ink {
+    fn draw(r: Ink, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            stage.ink_water(stage.canvas, bloodshot.gpu.InkWater { wine_boost: r.wine, ground: ui.Color.srgb(9u8, 6u8, 7u8, 1.0), ..bloodshot.gpu.InkWater {} }, bloodshot.secs(sample.t_ns))
+        }
+    }
+}
+
+pub fn redcell_ink_scene() -> bloodshot.Scene<Ink> fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Smoke")
+    seq.seek(bloodshot.ms(47000))
+    bloodshot.Scene<Ink> {
+        title: "Redcell smoke", duration_ns: bloodshot.ms(47000), rig: Ink { wine: 1.6 }
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(redcell_ink_scene()?) } catch {
+            e => { std.sys.Stdio.eprintln("Redcell smoke: ${e.detail}"); 1u8 }
+        }
+    }
+}
