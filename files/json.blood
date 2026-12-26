@@ -362,7 +362,19 @@ priv fn write_highlight(mut o: Out, d: calc.Doc, h: calc.Highlight, tab: u32) {
     o.b.push_byte('{')
     o.first = true
     o.str("area", d.area_text(h.area, tab))
-    match h.when {
+    write_when(mut o, h.when)
+    o.color("fill", h.fill)
+    o.color("color", h.ink)
+    o.yes("bold", h.bold)
+    o.yes("italic", h.italic)
+    o.yes("underline", h.underline)
+    o.yes("strike", h.strike)
+    o.b.push_byte('}')
+    o.first = false
+}
+
+priv fn write_when(mut o: Out, w: calc.When) {
+    match w {
         .Greater(x) => { o.str("when", "greater"); o.num("value", x) }
         .Less(x) => { o.str("when", "less"); o.num("value", x) }
         .AtLeast(x) => { o.str("when", "atLeast"); o.num("value", x) }
@@ -374,13 +386,16 @@ priv fn write_highlight(mut o: Out, d: calc.Doc, h: calc.Highlight, tab: u32) {
         .Blank => o.str("when", "blank")
         .NotBlank => o.str("when", "notBlank")
         .Duplicate => o.str("when", "duplicate")
+        .Unique => o.str("when", "unique")
+        .Lacks(t) => { o.str("when", "notContains"); o.str("text", t) }
+        .StartsWith(t) => { o.str("when", "startsWith"); o.str("text", t) }
+        .EndsWith(t) => { o.str("when", "endsWith"); o.str("text", t) }
+        .Top { count, percent, low } => { o.str("when", if low { "bottom" } else { "top" }); o.num("count", count.to_f64()); o.yes("percent", percent) }
+        .Average { above } => o.str("when", if above { "aboveAverage" } else { "belowAverage" })
+        .During(p) => { o.str("when", "during"); for x in calc.PERIODS { if x.1 == p { o.str("period", x.0) } } }
+        .Formula(src) => { o.str("when", "formula"); o.str("formula", src) }
         .Scale { low, high } => { o.str("when", "scale"); o.str("low", hex(low)); o.str("high", hex(high)) }
     }
-    o.color("fill", h.fill)
-    o.color("color", h.ink)
-    o.yes("bold", h.bold)
-    o.b.push_byte('}')
-    o.first = false
 }
 
 priv fn write_rule(mut o: Out, d: calc.Doc, r: calc.InputRule, tab: u32) {
@@ -577,16 +592,30 @@ fn content_of(n: std.json.DocNode) -> calc.Content {
 }
 
 fn read_highlight(d: calc.Doc, n: std.json.DocNode, tab: u32, place: calc.Area) -> Option<calc.Highlight> fails { Error } {
+    let Some(when) = read_when(n)? else { return .None }
+    .Some(calc.Highlight { area: place, when, fill: color(n, "fill"), ink: color(n, "color"), bold: yes(n, "bold"), italic: yes(n, "italic"), underline: yes(n, "underline"), strike: yes(n, "strike") })
+}
+
+/// A condition, in the words that highlights and filters share.
+fn read_when(n: std.json.DocNode) -> Option<calc.When> fails { Error } {
     let value = number(n, "value") ?? 0.0
     let t = text(n, "text")
-    let when: calc.When = match text(n, "when") {
+    let count = std.num.clamp(number(n, "count") ?? 10.0, 1.0, 1048576.0).to_u32()
+    .Some(match text(n, "when") {
         "greater" => .Greater(value), "less" => .Less(value), "atLeast" => .AtLeast(value), "atMost" => .AtMost(value), "between" => .Between(value, number(n, "to") ?? value)
         "equal" => .Equal(t), "notEqual" => .NotEqual(t), "contains" => .Contains(t)
-        "blank" => .Blank, "notBlank" => .NotBlank, "duplicate" => .Duplicate
+        "notContains" => .Lacks(t), "startsWith" => .StartsWith(t), "endsWith" => .EndsWith(t)
+        "blank" => .Blank, "notBlank" => .NotBlank, "duplicate" => .Duplicate, "unique" => .Unique
+        "top" | "bottom" => .Top { count, percent: yes(n, "percent"), low: text(n, "when") == "bottom" }
+        "aboveAverage" => .Average { above: true }, "belowAverage" => .Average { above: false }
+        "during" => {
+            for x in calc.PERIODS { if x.0 == text(n, "period") { return .Some(.During(x.1)) } }
+            return .None
+        }
+        "formula" => { let src = text(n, "formula"); .Formula(if src.starts_with("=") { src } else { "=$src" }) }
         "scale" => .Scale { low: color(n, "low") ?? 0xFFFFFF, high: color(n, "high") ?? 0xC8102E }
         _ => return .None
-    }
-    .Some(calc.Highlight { area: place, when, fill: color(n, "fill"), ink: color(n, "color"), bold: yes(n, "bold") })
+    })
 }
 
 fn read_rule(d: calc.Doc, n: std.json.DocNode, tab: u32, place: calc.Area) -> Option<calc.InputRule> fails { Error } {

@@ -49,14 +49,17 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 
 ### Highlights
 
-`highlights` color cells by what they hold: `area`, `when`, and `fill`, `color`, `bold`.
+`highlights` color cells by what they hold: `area`, `when`, and the look: `fill`, `color`, `bold`, `italic`, `underline`, `strike`.
 
 | `when` | With |
 |---|---|
 | `greater` `less` `atLeast` `atMost` | `value` |
 | `between` | `value`, `to` |
-| `equal` `notEqual` `contains` | `text` |
-| `blank` `notBlank` `duplicate` | |
+| `equal` `notEqual` `contains` `notContains` `startsWith` `endsWith` | `text` |
+| `blank` `notBlank` `duplicate` `unique` `aboveAverage` `belowAverage` | |
+| `top` `bottom` | `count`, and `percent` if that is a share of the numbers |
+| `during` | `period`: `today`, `yesterday`, `tomorrow`, `last7Days`, or `this`, `last` or `next` with `Week`, `Month` or `Year`, such as `lastMonth`. Weeks start on Sunday |
+| `formula` | `formula`: true for the cells to color. It is written for the first cell of `area`, and its references move along |
 | `scale` | `low`, `high`: the colors of the lowest and highest number |
 
 ### Input rules

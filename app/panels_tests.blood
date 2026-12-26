@@ -42,14 +42,29 @@ test "highlights: add, refuse, remove, undo" {
     h.form(.Tint(3))
     h.form(.AddHighlight)
     assert h.s.sheet().highlights == [calc.Highlight { area: calc.Area.of(at("A1"), at("A3")), when: .Greater(10.0), fill: .Some(0xd3efd8) }]
-    for i in 4u64..12 { h.form(.When(i)); h.form(.A("20")); h.form(.B("$$3")); h.form(.AddHighlight) }
-    assert h.s.sheet().highlights.len() == 9
+    for i in 4u64..WHENS.len() { h.form(.When(i)); h.form(.A("20")); h.form(.B("$$3")); h.form(.AddHighlight); h.show() }
+    assert h.s.sheet().highlights.len() == 31
     // The smaller number comes first, however they were typed.
     assert h.s.sheet().highlights[1].when == .Between(3.0, 20.0)
     h.form(.DropHighlight(0))
-    assert h.s.sheet().highlights.len() == 8
+    assert h.s.sheet().highlights.len() == 30
     h.cmd('z')
-    assert h.s.sheet().highlights.len() == 9
+    assert h.s.sheet().highlights.len() == 31
+}
+
+test "highlights that compare with a cell, and with text styles" {
+    let h = Hand.new([("A1", "5"), ("A2", "50"), ("C1", "10")])
+    h.drag(h.place("A1"), h.place("A2"))
+    h.panel(.Highlight)
+    h.form(.A("C1")); h.form(.Tint(7)); h.form(.AddHighlight)
+    assert h.s.sheet().highlights.is_empty() && h.s.note.contains("text style")
+    h.form(.Bold); h.form(.Ink(0)); h.form(.AddHighlight)
+    let one = h.s.sheet().highlights[0].clone()
+    assert one.when == .Formula("=A1>$$C$$1") && one.fill.is_none() && one.bold && one.ink.is_some()
+    let look = h.s.doc.style_shown(at("A2"), [one.clone()], [h.s.doc.facts(one.when, one.area)])
+    assert look.bold && !h.s.doc.style_shown(at("A1"), [one.clone()], [h.s.doc.facts(one.when, one.area)]).bold
+    h.form(.Topic(3)); h.form(.When(33)); h.form(.A("=NOPE(1)")); h.form(.AddHighlight)
+    assert h.s.sheet().highlights.len() == 1 && h.s.note.contains("NOPE")
 }
 
 test "input rules: every kind, and what the cell then takes" {

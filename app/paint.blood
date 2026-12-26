@@ -57,7 +57,7 @@ fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let r0 = s.sheet().rows.at(top)
     let r1 = s.sheet().rows.at(top + ((h - y0) / s.zoom()).to_f64())
     let facts: Vec<calc.Facts> = []
-    for i in 0..s.sheet().highlights.len() { facts.push(s.doc.facts(s.sheet().highlights[i])) }
+    for i in 0..s.sheet().highlights.len() { facts.push(s.doc.facts(s.sheet().highlights[i].when, s.sheet().highlights[i].area)) }
     let page = v.style(ui.Style { bg: .Some(c.page), clip_children: true })
     v.stack("grid", ui.Box { w: .Fixed(w), h: .Fixed(h), style: page }) { mut v =>
         let main = Pane { x: x0, y: y0, w: w - x0, h: h - y0, c0, c1, r0, r1 }

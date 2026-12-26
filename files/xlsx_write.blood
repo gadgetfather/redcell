@@ -283,9 +283,12 @@ priv fn write_styles(d: calc.Doc, styles: Styles) -> std.bytes.Bytes {
     o.push_str("<dxfs count=\"${styles.marks.len()}\">")
     for h in styles.marks {
         o.push_str("<dxf>")
-        if h.bold || h.ink.is_some() {
+        if h.bold || h.italic || h.underline || h.strike || h.ink.is_some() {
             o.push_str("<font>")
             if h.bold { o.push_str("<b/>") }
+            if h.italic { o.push_str("<i/>") }
+            if h.strike { o.push_str("<strike/>") }
+            if h.underline { o.push_str("<u/>") }
             if h.ink is .Some(c) { put_color(mut o, "color", c) }
             o.push_str("</font>")
         }
@@ -480,6 +483,24 @@ priv fn put_compare(mut o: std.bytes.Bytes, op: str, x: f64) {
     o.push_str("</formula>")
 }
 
+priv fn put_text_mark(mut o: std.bytes.Bytes, kind: str, op: str, t: str, formula: str) {
+    o.push_str(" type=\"$kind\" operator=\"$op\"")
+    put_attr(mut o, "text", t)
+    o.push_str("><formula>")
+    xml.escape_text(mut o, formula)
+    o.push_str("</formula>")
+}
+
+/// The first and last day of a period, as formulas.
+fn period_formulas(p: calc.Period) -> (str, str) {
+    match p {
+        .Today => ("TODAY()", "TODAY()"), .Yesterday => ("TODAY()-1", "TODAY()-1"), .Tomorrow => ("TODAY()+1", "TODAY()+1"), .Last7Days => ("TODAY()-6", "TODAY()")
+        .ThisWeek => ("TODAY()-WEEKDAY(TODAY())+1", "TODAY()-WEEKDAY(TODAY())+7"), .LastWeek => ("TODAY()-WEEKDAY(TODAY())-6", "TODAY()-WEEKDAY(TODAY())"), .NextWeek => ("TODAY()-WEEKDAY(TODAY())+8", "TODAY()-WEEKDAY(TODAY())+14")
+        .ThisMonth => ("EOMONTH(TODAY(),-1)+1", "EOMONTH(TODAY(),0)"), .LastMonth => ("EOMONTH(TODAY(),-2)+1", "EOMONTH(TODAY(),-1)"), .NextMonth => ("EOMONTH(TODAY(),0)+1", "EOMONTH(TODAY(),1)")
+        .ThisYear => ("DATE(YEAR(TODAY()),1,1)", "DATE(YEAR(TODAY()),12,31)"), .LastYear => ("DATE(YEAR(TODAY())-1,1,1)", "DATE(YEAR(TODAY())-1,12,31)"), .NextYear => ("DATE(YEAR(TODAY())+1,1,1)", "DATE(YEAR(TODAY())+1,12,31)")
+    }
+}
+
 priv fn write_mark(mut o: std.bytes.Bytes, d: calc.Doc, h: calc.Highlight, priority: u64, tab: u32, mut styles: Styles) {
     let place = d.area_text(h.area, tab)
     let cell = h.area.first().name()
@@ -501,13 +522,22 @@ priv fn write_mark(mut o: std.bytes.Bytes, d: calc.Doc, h: calc.Highlight, prior
         .Between(x, y) => { put_compare(mut o, "between", x); o.push_str("<formula>"); push_num(mut o, y); o.push_str("</formula>") }
         .Equal(t) => { o.push_str(" type=\"cellIs\" operator=\"equal\"><formula>"); put_constant(mut o, t); o.push_str("</formula>") }
         .NotEqual(t) => { o.push_str(" type=\"cellIs\" operator=\"notEqual\"><formula>"); put_constant(mut o, t); o.push_str("</formula>") }
-        .Contains(t) => {
-            o.push_str(" type=\"containsText\" operator=\"containsText\"")
-            put_attr(mut o, "text", t)
+        .Contains(t) => put_text_mark(mut o, "containsText", "containsText", t, "NOT(ISERROR(SEARCH(\"${t.replace("\"", "\"\"")}\",$cell)))")
+        .Lacks(t) => put_text_mark(mut o, "notContainsText", "notContains", t, "ISERROR(SEARCH(\"${t.replace("\"", "\"\"")}\",$cell))")
+        .StartsWith(t) => put_text_mark(mut o, "beginsWith", "beginsWith", t, "LEFT($cell,LEN(\"${t.replace("\"", "\"\"")}\"))=\"${t.replace("\"", "\"\"")}\"")
+        .EndsWith(t) => put_text_mark(mut o, "endsWith", "endsWith", t, "RIGHT($cell,LEN(\"${t.replace("\"", "\"\"")}\"))=\"${t.replace("\"", "\"\"")}\"")
+        .Unique => o.push_str(" type=\"uniqueValues\">")
+        .Top { count, percent, low } => o.push_str(" type=\"top10\"${if percent { " percent=\"1\"" } else { "" }}${if low { " bottom=\"1\"" } else { "" }} rank=\"$count\">")
+        .Average { above } => o.push_str(" type=\"aboveAverage\"${if above { "" } else { " aboveAverage=\"0\"" }}>")
+        .During(p) => {
+            let (first, last) = period_formulas(p)
+            let known = !(p is .ThisYear | .LastYear | .NextYear)
+            if known { for x in calc.PERIODS { if x.1 == p { o.push_str(" type=\"timePeriod\" timePeriod=\"${x.0}\"") } } } else { o.push_str(" type=\"expression\"") }
             o.push_str("><formula>")
-            xml.escape_text(mut o, "NOT(ISERROR(SEARCH(\"${t.replace("\"", "\"\"")}\",$cell)))")
+            xml.escape_text(mut o, "AND($cell>=$first,$cell<$last+1)")
             o.push_str("</formula>")
         }
+        .Formula(src) => { o.push_str(" type=\"expression\"><formula>"); xml.escape_text(mut o, file_formula(d, src)); o.push_str("</formula>") }
         .Blank => o.push_str(" type=\"containsBlanks\"><formula>LEN(TRIM($cell))=0</formula>")
         .NotBlank => o.push_str(" type=\"notContainsBlanks\"><formula>LEN(TRIM($cell))&gt;0</formula>")
         .Duplicate => o.push_str(" type=\"duplicateValues\">")

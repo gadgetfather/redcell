@@ -272,7 +272,7 @@ priv fn tab_pages(d: Doc, paper: Paper, tab: u32, meter: Meter, mut out: Vec<Pag
     let down = spans(s.rows, rows, s.frozen_rows, room_h / scale, keep_rows)
     let total = across.len() * down.len()
     let facts: Vec<Facts> = []
-    for h in s.highlights { facts.push(d.facts(h)) }
+    for h in s.highlights { facts.push(d.facts(h.when, h.area)) }
     let n: u64 = 0
     for a in across {
         for b in down {

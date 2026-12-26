@@ -214,7 +214,7 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
         if s.filter.is_none() { s.rows.filter([]) }
     }
     let highlights: Vec<Highlight> = []
-    for h in s.highlights { if h.area.after(m) is .Some(area) { highlights.push(Highlight { area, ..h.clone() }) } }
+    for h in s.highlights { if h.area.after(m) is .Some(area) { highlights.push(Highlight { area, when: h.when.on_first_left(h.area, m), ..h.clone() }) } }
     s.highlights = highlights
     let inputs: Vec<InputRule> = []
     for r in s.inputs {
@@ -229,8 +229,12 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
 }
 
 /// Moves what a layout reads from `tab`, which can be another tab. Answers whether any of it moved.
-fn follow_sheet(mut s: Sheet, m: Move, tab: u32) -> bool {
+fn follow_sheet(mut s: Sheet, m: Move, tab: u32, tabs: Vec<str>) -> bool {
     let changed = false
+    for i in 0..s.highlights.len() {
+        let now = s.highlights[i].when.after(m, tab, s.highlights[i].area.first(), tabs)
+        if now != s.highlights[i].when { changed = true; s.highlights[i].when = now }
+    }
     let charts: Vec<Chart> = []
     for c in s.charts {
         let now = c.after(m, tab)
@@ -289,7 +293,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
                 reshape_sheet(mut d.sheets[tab.to_u64()], move_by)
                 for t in d.book.tabs() {
                     let s = d.sheets[t.to_u64()].clone()
-                    if !follow_sheet(mut s, move_by, tab) { continue }
+                    if !follow_sheet(mut s, move_by, tab, d.tab_names()) { continue }
                     let was = std.mem.replace(mut d.sheets[t.to_u64()], s)
                     if t != tab { old.push((t, was)) }
                 }
@@ -323,6 +327,11 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
         .RenameTab { tab, name } => {
             let old = d.book.tab_name(tab)
             d.book.rename_tab(tab, name)
+            for t in d.book.tabs() {
+                for i in 0..d.sheets[t.to_u64()].highlights.len() {
+                    if d.sheets[t.to_u64()].highlights[i].when is .Formula(src) { d.sheets[t.to_u64()].highlights[i].when = .Formula(rename_tab(src, old, name)) }
+                }
+            }
             .Some(.RenameTab { tab, name: old })
         }
         .MoveTab { tab, at } => {

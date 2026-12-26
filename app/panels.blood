@@ -13,24 +13,40 @@ pub struct Form {
     pub b: str = ""
     pub message: str = ""
     pub whole: bool = false
-    /// Which of `TINTS` colours the cells.
+    /// Which of `TINTS` colors the cells, and which the text. One past the last is none.
     pub tint: u64 = 0
+    pub ink: u64 = 7
+    pub bold: bool = false
+    pub italic: bool = false
+    pub underline: bool = false
+    pub strike: bool = false
     /// The pivot table being made, or the one on the open tab.
     pub pivot: calc.Pivot = calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), rows: [], value: 0 }
 }
 
 pub enum FormMsg {
-    When(u64), Accept(u64), A(str), B(str), Message(str), Whole, Tint(u64)
+    When(u64), Accept(u64), A(str), B(str), Message(str), Whole, Tint(u64), Ink(u64), Bold, Italic, Underline, Strike
+    Topic(u64)
     AddHighlight, DropHighlight(u64), AddInput, DropInput(u64), Show(calc.Area)
     AddComment, DropComment
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
 
-const WHENS: [str; 12] = ["Greater than", "At least", "Less than", "At most", "Between", "Contains", "Is", "Is not", "Blank", "Not blank", "Repeated", "Colour scale"]
+/// What conditions are about, and each condition with its topic and how many values it takes.
+const TOPICS: [str; 4] = ["Value", "Text", "Date", "Other"]
+const WHENS: [(str, u64, u64); 34] = [
+    ("Greater than", 0, 1), ("At least", 0, 1), ("Less than", 0, 1), ("At most", 0, 1), ("Between", 0, 2), ("Highest", 0, 1), ("Lowest", 0, 1), ("Above average", 0, 0), ("Below average", 0, 0), ("Color scale", 0, 0)
+    ("Contains", 1, 1), ("Doesn't contain", 1, 1), ("Starts with", 1, 1), ("Ends with", 1, 1), ("Is", 1, 1), ("Is not", 1, 1)
+    ("Today", 2, 0), ("Yesterday", 2, 0), ("Tomorrow", 2, 0), ("Last 7 days", 2, 0), ("This week", 2, 0), ("Last week", 2, 0), ("Next week", 2, 0), ("This month", 2, 0), ("Last month", 2, 0), ("Next month", 2, 0), ("This year", 2, 0), ("Last year", 2, 0), ("Next year", 2, 0)
+    ("Blank", 3, 0), ("Not blank", 3, 0), ("Repeated", 3, 0), ("Only once", 3, 0), ("Formula", 3, 1)
+]
+const SCALE: u64 = 9
+const FIRST_DAY: u64 = 16
 const ACCEPTS: [str; 5] = ["A list", "A list in cells", "Number", "Date", "Checkbox"]
 const TINTS: [(str, u32); 7] = [("Red", 0xfbd5d5), ("Orange", 0xfde3c5), ("Yellow", 0xfdf3c0), ("Green", 0xd3efd8), ("Teal", 0xcdeee9), ("Blue", 0xd5e5fd), ("Purple", 0xe9d8f5)]
-/// The strong end of a colour scale, for each of `TINTS`.
+/// The strong end of a color scale, for each of `TINTS`, and the text in that color.
 priv const DEEP: [u32; 7] = [0xf08a8a, 0xf5b06a, 0xf5d547, 0x7fcf90, 0x6fcabf, 0x86b2fa, 0xbd92e0]
+priv const INKS: [u32; 7] = [0xb42318, 0xb54708, 0x8a6100, 0x1a7f37, 0x0b7a70, 0x1f5fcc, 0x7a35b8]
 
 /// Fills in the form for a panel that opens.
 fn open_form(mut s: State) {
@@ -70,23 +86,55 @@ priv fn guess_pivot(d: calc.Doc, a: calc.Area) -> calc.Pivot {
 /// A number typed as in a cell, so `10%`, `$5` and dates work.
 priv fn number_of(text: str) -> Option<f64> { if calc.parse_input(text.trim()).content is .Num(x) { .Some(x) } else { .None } }
 
-priv fn when_of(f: Form) -> Result<calc.When, str> {
+/// The condition someone filled in, for cells of which `at` is the first.
+fn when_of(d: calc.Doc, f: Form, at: calc.Pos) -> Result<calc.When, str> {
     let a = f.a.trim().clone()
     let x = number_of(a)
-    let need = "Enter a number to compare with."
-    match f.when {
-        0 => .Ok(.Greater(x.ok_or(need)?)), 1 => .Ok(.AtLeast(x.ok_or(need)?)), 2 => .Ok(.Less(x.ok_or(need)?)), 3 => .Ok(.AtMost(x.ok_or(need)?))
-        4 => {
-            let lo = x.ok_or("Enter two numbers.")?
-            let hi = number_of(f.b).ok_or("Enter two numbers.")?
-            .Ok(.Between(std.num.min(lo, hi), std.num.max(lo, hi)))
+    if f.when < 5 {
+        // Another cell, or something worked out, instead of a number.
+        let one = value_in(d, a, at)
+        let two = value_in(d, f.b.trim(), at)
+        if one.is_none() || (f.when == 4 && two.is_none()) { return .Err(if f.when == 4 { "Enter two numbers, dates or cells." } else { "Enter a number, a date or a cell to compare with." }) }
+        if x.is_none() || (f.when == 4 && number_of(f.b).is_none()) {
+            let (cell, from, to) = (at.name(), one ?? "", two ?? "")
+            return .Ok(.Formula(if f.when == 4 { "=AND($cell>=$from,$cell<=$to)" } else { "=$cell${[">", ">=", "<", "<="][f.when]}$from" }))
         }
-        5 | 6 | 7 if a.is_empty() => .Err("Enter a value to look for.")
-        5 => .Ok(.Contains(a)), 6 => .Ok(.Equal(a)), 7 => .Ok(.NotEqual(a))
-        8 => .Ok(.Blank), 9 => .Ok(.NotBlank), 10 => .Ok(.Duplicate)
-        _ => .Ok(.Scale { low: 0xffffff, high: DEEP[f.tint] })
+    }
+    let n = x ?? 0.0
+    match f.when {
+        0 => .Ok(.Greater(n)), 1 => .Ok(.AtLeast(n)), 2 => .Ok(.Less(n)), 3 => .Ok(.AtMost(n))
+        4 => { let m = number_of(f.b) ?? n; .Ok(.Between(std.num.min(n, m), std.num.max(n, m))) }
+        5 | 6 => {
+            let percent = a.ends_with("%")
+            let count = if percent { n * 100.0 } else { n }
+            if count < 1.0 || count > 1000000.0 || (percent && count > 100.0) { return .Err("Enter how many, such as 10, or a share, such as 10%.") }
+            .Ok(.Top { count: count.round().to_u32(), percent, low: f.when == 6 })
+        }
+        7 => .Ok(.Average { above: true }), 8 => .Ok(.Average { above: false })
+        SCALE => .Ok(.Scale { low: 0xffffff, high: DEEP[std.num.min(f.tint, 6)] })
+        10 | 11 | 12 | 13 | 14 | 15 if a.is_empty() => .Err("Enter a text to look for.")
+        10 => .Ok(.Contains(a)), 11 => .Ok(.Lacks(a)), 12 => .Ok(.StartsWith(a)), 13 => .Ok(.EndsWith(a)), 14 => .Ok(.Equal(a)), 15 => .Ok(.NotEqual(a))
+        29 => .Ok(.Blank), 30 => .Ok(.NotBlank), 31 => .Ok(.Duplicate), 32 => .Ok(.Unique)
+        33 => {
+            let src = if a.starts_with("=") { a.clone() } else { "=$a" }
+            if a.is_empty() { return .Err("Enter a formula for ${at.name()}, such as =${at.name()}>10.") }
+            if calc.trouble(src, d.tab_names(), at.tab()) is .Some(why) { return .Err(why) }
+            .Ok(.Formula(src))
+        }
+        _ => .Ok(.During(calc.PERIODS[f.when - FIRST_DAY].1))
     }
 }
+
+/// A value to compare with, as a formula writes it: a number, a fixed cell such as `B1`, or what comes after `=`.
+priv fn value_in(d: calc.Doc, text: str, at: calc.Pos) -> Option<str> {
+    if text.is_empty() { return .None }
+    if text.starts_with("=") { return if calc.trouble(text, d.tab_names(), at.tab()).is_some() { .None } else { .Some("(${text[1..].clone()})") } }
+    if number_of(text) is .Some(x) { return .Some("$x") }
+    if calc.parse_pos(text.replace("$$", "")) is .Some(p) { return .Some("$$${col_letters(p)}$$${p.row + 1}") }
+    .None
+}
+
+priv fn col_letters(p: calc.Pos) -> str { let out: str = ""; calc.push_col(mut out, p.local_col()); out }
 
 priv fn accept_of(s: State) -> Result<calc.Accept, str> {
     let f = s.form.clone()
@@ -111,13 +159,19 @@ priv fn accept_of(s: State) -> Result<calc.Accept, str> {
 
 fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
     match move m {
-        .When(i) => { s.form.when = i }
+        .When(i) => { s.form.when = i; if i == SCALE && s.form.tint > 6 { s.form.tint = 0 } }
         .Accept(i) => { if i != s.form.accept { s.form.a = ""; s.form.b = "" }; s.form.accept = i }
         .A(t) => s.form.a = t
         .B(t) => s.form.b = t
         .Message(t) => s.form.message = t
         .Whole => s.form.whole = !s.form.whole
         .Tint(i) => s.form.tint = i
+        .Ink(i) => s.form.ink = i
+        .Bold => s.form.bold = !s.form.bold
+        .Italic => s.form.italic = !s.form.italic
+        .Underline => s.form.underline = !s.form.underline
+        .Strike => s.form.strike = !s.form.strike
+        .Topic(t) => { for i in 0..WHENS.len() { if WHENS[i].1 == t { s.form.when = i; break } }; if s.form.tint > 6 { s.form.tint = 0 } }
         .AddComment => {
             let line = s.form.a.trim().clone()
             if line.is_empty() { return }
@@ -127,11 +181,18 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(grid_id())
         }
         .DropComment => { let _ = s.doc.set_comment(calc.Comment { at: s.cursor, text: "" }); open_form(mut s) }
-        .AddHighlight => match when_of(s.form) {
+        .AddHighlight => match when_of(s.doc, s.form, s.areas()[0].first()) {
             .Err(why) => s.note = why
             .Ok(when) => {
                 let sheet = s.doc.layout(s.tab)
-                for area in s.areas() { sheet.highlights.push(calc.Highlight { area, when: when.clone(), fill: .Some(TINTS[s.form.tint].1) }) }
+                let f = s.form.clone()
+                let (fill, ink): (Option<u32>, Option<u32>) = (if f.tint < 7 { .Some(TINTS[f.tint].1) } else { .None }, if f.ink < 7 { .Some(INKS[f.ink]) } else { .None })
+                if fill.is_none() && ink.is_none() && !f.bold && !f.italic && !f.underline && !f.strike { s.note = "Choose a color or a text style."; return }
+                let first = s.areas()[0].first()
+                for area in s.areas() {
+                    let own: calc.When = if when is .Formula(src) { .Formula(calc.copied(src, first, area.first())) } else { when.clone() }
+                    sheet.highlights.push(calc.Highlight { area, when: own, fill, ink, bold: f.bold, italic: f.italic, underline: f.underline, strike: f.strike })
+                }
                 let _ = s.doc.set_sheet(s.tab, sheet, s.area)
             }
         }
@@ -188,12 +249,49 @@ priv fn set_pivot(mut s: State, p: calc.Pivot) {
 
 priv fn plain(d: calc.Doc, x: f64) -> str { d.book.show(.Num(x), calc.Style {}) }
 
-/// `Greater than 100`, for the list of highlights.
-priv fn when_text(d: calc.Doc, w: calc.When) -> str {
+/// `Greater than 100`, for a list of conditions on cells that look like `at`.
+fn when_text(d: calc.Doc, w: calc.When, at: calc.Pos) -> str {
+    let style = calc.Style { format: .General }
+    if d.book.is_dated(d.style(at)) { style = d.style(at) }
     match w {
-        .Greater(x) => "Greater than ${plain(d, x)}", .AtLeast(x) => "At least ${plain(d, x)}", .Less(x) => "Less than ${plain(d, x)}", .AtMost(x) => "At most ${plain(d, x)}"
-        .Between(x, y) => "${plain(d, x)} to ${plain(d, y)}", .Contains(t) => "Contains \"$t\"", .Equal(t) => "Is \"$t\"", .NotEqual(t) => "Is not \"$t\""
-        .Blank => "Blank", .NotBlank => "Not blank", .Duplicate => "Repeated", .Scale { .. } => "Colour scale"
+        .Greater(x) => "Greater than ${d.book.show(.Num(x), style)}", .AtLeast(x) => "At least ${d.book.show(.Num(x), style)}", .Less(x) => "Less than ${d.book.show(.Num(x), style)}", .AtMost(x) => "At most ${d.book.show(.Num(x), style)}"
+        .Between(x, y) => "${d.book.show(.Num(x), style)} to ${d.book.show(.Num(y), style)}", .Equal(t) => "Is \"$t\"", .NotEqual(t) => "Is not \"$t\""
+        .Contains(t) => "Contains \"$t\"", .Lacks(t) => "Doesn't contain \"$t\"", .StartsWith(t) => "Starts with \"$t\"", .EndsWith(t) => "Ends with \"$t\""
+        .Top { count, percent, low } => "${if low { "Lowest" } else { "Highest" }} $count${if percent { "%" } else { "" }}"
+        .Average { above } => if above { "Above average" } else { "Below average" }
+        .During(p) => { for i in 0..calc.PERIODS.len() { if calc.PERIODS[i].1 == p { return WHENS[FIRST_DAY + i].0 } }; "" }
+        .Blank => "Blank", .NotBlank => "Not blank", .Duplicate => "Repeated", .Unique => "Only once", .Formula(src) => src.clone(), .Scale { .. } => "Color scale"
+    }
+}
+
+/// The part of a panel that asks for a condition. A filter has no use for a color scale.
+fn draw_when(s: State, mut v: ui.View<Msg>, c: Colors, enter: FormMsg, scale: bool, at: calc.Pos) {
+    let topics: Vec<Pick> = []
+    let topic = WHENS[s.form.when].1
+    for i in 0..TOPICS.len() { topics.push(Pick { label: TOPICS[i], on: topic == i, msg: .Form(.Topic(i)) }) }
+    choices(mut v, c, "topic", 4, topics)
+    let list: Vec<Pick> = []
+    for i in 0..WHENS.len() { if WHENS[i].1 == topic && (scale || i != SCALE) { list.push(Pick { label: WHENS[i].0, on: s.form.when == i, msg: .Form(.When(i)) }) } }
+    choices(mut v, c, "when", 2, list)
+    let need = WHENS[s.form.when].2
+    let hint = if s.form.when == 33 { "=${at.name()}>10" } else if s.form.when == 5 || s.form.when == 6 { "10 or 10%" } else if topic == 0 { if need == 2 { "From" } else { "Number, date or cell" } } else { "Text" }
+    if need > 0 { input_line(mut v, c, "a", hint, s.form.a, enter.clone(), { move t => .Form(.A(t)) }) }
+    if need > 1 { input_line(mut v, c, "b", "To", s.form.b, enter.clone(), { move t => .Form(.B(t)) }) }
+}
+
+/// A row of colors to pick one from, with none as the last.
+priv fn color_row(mut v: ui.View<Msg>, c: Colors, key: str, colors: [u32; 7], picked: u64, none: bool, pick: (u64) -> FormMsg) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(26.0), gap: 4.0 }) { mut v =>
+        for i in 0..if none { 8u64 } else { 7 } {
+            let on = picked == i
+            let name = if i < 7 { TINTS[i].0 } else { "None" }
+            let st = v.style(ui.Style { bg: .Some(if i < 7 { ui.Color.from_rgb(colors[i], 1.0) } else { c.page }), radius: 6.0, border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { c.accent } else { c.edge }) })
+            v.stack(name, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: st }) { mut v =>
+                v.on_click(.Form(pick(i)))
+                named(mut v, name)
+                if i == 7 { v.row("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("mark", "\u{2715}", v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.0, 0) })) } }
+            }
+        }
     }
 }
 
@@ -240,26 +338,26 @@ priv fn target(s: State, mut v: ui.View<Msg>, c: Colors) {
 fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     target(s, mut v, c)
     section(mut v, c, "Highlight when")
-    let list: Vec<Pick> = []
-    for i in 0..WHENS.len() { list.push(Pick { label: WHENS[i], on: s.form.when == i, msg: .Form(.When(i)) }) }
-    choices(mut v, c, "when", 2, list)
-    if s.form.when < 8 { input_line(mut v, c, "a", if s.form.when == 4 { "From" } else { "Value" }, s.form.a, .AddHighlight, { move t => .Form(.A(t)) }) }
-    if s.form.when == 4 { input_line(mut v, c, "b", "To", s.form.b, .AddHighlight, { move t => .Form(.B(t)) }) }
-    section(mut v, c, "Colour")
-    let scale = s.form.when == 11
-    v.row("tints", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0 }) { mut v =>
-        for i in 0..TINTS.len() {
-            let on = s.form.tint == i
-            let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(if scale { DEEP[i] } else { TINTS[i].1 }, 1.0)), radius: 6.0, border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { c.accent } else { c.edge }) })
-            v.stack(TINTS[i].0, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: st }) { mut v => v.on_click(.Form(.Tint(i))); named(mut v, TINTS[i].0) }
-        }
+    draw_when(s, mut v, c, .AddHighlight, true, s.areas()[0].first())
+    let scale = s.form.when == SCALE
+    let light: [u32; 7] = [0; 7]
+    for i in 0..7u64 { light[i] = TINTS[i].1 }
+    section(mut v, c, if scale { "Color" } else { "Fill" })
+    color_row(mut v, c, "tints", if scale { DEEP } else { light }, s.form.tint, !scale, { i => .Tint(i) })
+    if !scale {
+        section(mut v, c, "Text")
+        color_row(mut v, c, "inks", INKS, s.form.ink, true, { i => .Ink(i) })
+        choices(mut v, c, "looks", 2, [
+            Pick { label: "Bold", on: s.form.bold, msg: .Form(.Bold) }, Pick { label: "Italic", on: s.form.italic, msg: .Form(.Italic) }
+            Pick { label: "Underline", on: s.form.underline, msg: .Form(.Underline) }, Pick { label: "Strike", on: s.form.strike, msg: .Form(.Strike) }
+        ])
     }
     main_button(mut v, c, "add", "Add highlight", .Fill, .Form(.AddHighlight))
     if s.sheet().highlights.is_empty() { return }
     section(mut v, c, "On this sheet")
     for i in 0..s.sheet().highlights.len() {
         let h = s.sheet().highlights[i].clone()
-        rule_line(s, mut v, c, "rule", i, when_text(s.doc, h.when), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
+        rule_line(s, mut v, c, "rule", i, calc.cut(when_text(s.doc, h.when, h.area.first()), 12.5, PANEL_W - 110.0), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
     }
 }
 

@@ -167,6 +167,7 @@ fn pose(mut s: State, name: str) {
     for p in panels { if p.0 == name { s.panel = p.1; open_form(mut s) } }
     if name == "Chart" && !s.sheet().charts.is_empty() { let id = s.sheet().charts[0].id; pick_chart(mut s, .Some(id)); s.panel = .Chart }
     if name.starts_with("Typing") { s.edit(.Some(name[6..name.len()].clone()), .Quick); return }
+    if name == "Looks" { s.panel = .Highlight; open_form(mut s); s.form.when = 5; s.form.a = "2"; s.form.bold = true; let c = ui.Cmds.new<Msg>(); s.select(calc.Pos.on(s.tab, 1, 2), calc.Pos.on(s.tab, 3, 2)); on_form(mut s, .AddHighlight, mut c) }
     if name == "Filter" { let c = ui.Cmds.new<Msg>(); run(mut s, .Filter, mut c); open_filter(mut s, s.cursor, 120.0, 150.0) }
     if name == "Unsaved" { let _ = s.doc.type_in(s.cursor, "Changed"); leave(mut s, .Quit) }
 }

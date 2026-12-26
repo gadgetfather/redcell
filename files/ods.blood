@@ -671,6 +671,22 @@ priv fn places_of(t: str) -> Vec<str> {
     out
 }
 
+/// A rule about the start, the end or the lack of a text: its kind in Excel's words, and the text.
+priv fn word_rule(v: str) -> Option<(str, str)> {
+    for k in [("begins-with(", "beginsWith"), ("ends-with(", "endsWith"), ("not-contains-text(", "notContainsText")] {
+        if v.starts_with(k.0) && args_of(v, k.0) is .Some(a) && a.len() == 1 { return .Some((k.1.clone(), a[0].replace("\"", ""))) }
+    }
+    .None
+}
+
+/// A rule about the highest or lowest: how many, and its name.
+priv fn ranked_rule(v: str) -> Option<(str, str)> {
+    for k in ["top-elements(", "bottom-elements(", "top-percent(", "bottom-percent("] {
+        if v.starts_with(k) && args_of(v, k) is .Some(a) && a.len() == 1 { return .Some((a[0].clone(), k.clone())) }
+    }
+    .None
+}
+
 /// Reads the highlights that share an area. The first that fits a cell wins.
 priv fn read_mark_group(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, kit: Kit, group: Node, tab: u32) {
     let places: str = ""
@@ -692,8 +708,19 @@ priv fn read_mark_group(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, kit: Kit, g
             if args_of(v, "contains-text(") is .Some(a) && a.len() == 1 && !v.starts_with("not-") {
                 out.attrs.push(("type", "containsText"))
                 out.attrs.push(("text", a[0].replace("\"", "")))
+            } else if word_rule(v) is .Some(w) {
+                out.attrs.push(("type", w.0))
+                out.attrs.push(("text", w.1))
+            } else if ranked_rule(v) is .Some(k) {
+                out.attrs.push(("type", "top10"))
+                out.attrs.push(("rank", k.0))
+                if k.1.contains("percent") { out.attrs.push(("percent", "1")) }
+                if k.1.starts_with("bottom") { out.attrs.push(("bottom", "1")) }
             } else if v.starts_with("formula-is(LEN(TRIM(") && v.ends_with("=0)") { out.attrs.push(("type", "containsBlanks")) }
             else if v.starts_with("formula-is(LEN(TRIM(") && v.ends_with(">0)") { out.attrs.push(("type", "notContainsBlanks")) }
+            else if v == "unique" { out.attrs.push(("type", "uniqueValues")) }
+            else if v == "above-average" || v == "below-average" { out.attrs.push(("type", "aboveAverage")); if v == "below-average" { out.attrs.push(("aboveAverage", "0")) } }
+            else if v.starts_with("formula-is(") && v.ends_with(")") { out.attrs.push(("type", "expression")); out.kids.push(Node { name: "formula", text: { let src = plain_formula("of:=${v[11..v.len() - 1].clone()}", p.names); src[1..].clone() } }) }
             else if v == "duplicate" { out.attrs.push(("type", "duplicateValues")) }
             else if args_of(v, "between(") is .Some(a) && a.len() == 2 && !v.starts_with("not-") {
                 out.attrs.push(("type", "cellIs"))
@@ -710,6 +737,11 @@ priv fn read_mark_group(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, kit: Kit, g
                 }
             }
             p.marks = [kit.styles.lookup(n.attr("apply-style-name")) ?? calc.Style {}]
+            out.attrs.push(("dxfId", "0"))
+        } else if n.name == "date-is" {
+            out.attrs.push(("type", "timePeriod"))
+            for x in calc.PERIODS { if std.text.lower(x.0) == n.attr("date").replace("-", "") { out.attrs.push(("timePeriod", x.0)) } }
+            p.marks = [kit.styles.lookup(n.attr("style")) ?? calc.Style {}]
             out.attrs.push(("dxfId", "0"))
         }
         read_mark(d, mut p, mut s, out, tab)

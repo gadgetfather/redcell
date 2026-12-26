@@ -97,3 +97,21 @@ test "a formula with a mistake still shows its error after a save" {
         assert back.shown(calc.Pos.new(0, 0)) == "#NAME?" && back.shown(calc.Pos.new(1, 0)) == "#NAME?"
     }
 }
+
+test "every condition comes back from a file" {
+    let d = calc.Doc.new()
+    for i in 0u32..9 { d.book.put(calc.Pos.new(i, 0), .Num(i.to_f64())) }
+    let area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(8, 0))
+    let s = d.layout(0)
+    let all: Vec<calc.When> = [
+        .Greater(1.0), .AtLeast(1.0), .Less(2.0), .AtMost(2.5), .Between(1.0, 3.0), .Equal("4"), .NotEqual("a \"b\""), .Contains("x<y"), .Lacks("n\"o"), .StartsWith("1"), .EndsWith("2"), .Blank, .NotBlank, .Duplicate, .Unique
+        .Top { count: 3, percent: false, low: false }, .Top { count: 25, percent: true, low: true }, .Average { above: true }, .Average { above: false }, .Formula("=A1>$$B$$1"), .Formula("=AND(A1<9,'Sheet 1'!B1=\"\")"), .Scale { low: 1, high: 2 }
+    ]
+    for p in calc.PERIODS { all.push(.During(p.1)) }
+    for w in all { s.highlights.push(calc.Highlight { area, when: w.clone(), fill: if w is .Scale { .. } { .None } else { .Some(0xff0000) }, italic: w is .Blank, strike: w is .Blank, underline: w is .Unique }) }
+    d.load_sheet(0, s)
+    for kind in [Kind.Redcell, .Xlsx] {
+        let back = open(save(d, kind, 0)?, if kind is .Redcell { "a.redcell" } else { "a.xlsx" })?
+        assert back.losses.is_empty() && back.sheet(0).highlights == d.sheet(0).highlights
+    }
+}

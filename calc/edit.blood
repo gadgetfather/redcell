@@ -312,10 +312,10 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
         for t in d.book.tabs() {
             if t == from || t == target.tab() { continue }
             let other = d.layout(t)
-            if follow_sheet(mut other, m, from) { steps.push(.Layout { tab: t, sheet: other }) }
+            if follow_sheet(mut other, m, from, d.tab_names()) { steps.push(.Layout { tab: t, sheet: other }) }
         }
-        let _ = follow_sheet(mut sheet, m, from)
-        if !same { let _ = follow_sheet(mut source, m, from) }
+        let _ = follow_sheet(mut sheet, m, from, d.tab_names())
+        if !same { let _ = follow_sheet(mut source, m, from, d.tab_names()) }
     }
     if clip.cut && !same && source != d.layout(clip.area.tab()) { steps.push(.Layout { tab: clip.area.tab(), sheet: source }) }
     if sheet != d.layout(target.tab()) { steps.push(.Layout { tab: target.tab(), sheet }) }

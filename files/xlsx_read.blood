@@ -554,7 +554,7 @@ priv fn read_cells(mut d: calc.Doc, mut p: Pack, mut r: Reader, mut rows: Rows, 
                 if rows.lines.is_empty() || rows.lines[rows.lines.len() - 1].ix < row { rows.lines.push(line) }
             }
             if t.attr(r.scan.buffer(), "s") is .Some(a) && small(a.raw_value(r.scan.buffer())) is .Some(n) && p.look(n) != 0 { rows.looks.push((row, p.look(n))) }
-            if t.attr(r.scan.buffer(), "outlineLevel").is_some() { p.lose("Grouped rows or columns, which show ungrouped") }
+            if t.attr(r.scan.buffer(), "outlineLevel") is .Some(level) && level.raw_value(r.scan.buffer()) != b"0" { p.lose("Grouped rows or columns, which show ungrouped") }
             continue
         }
         if !t.named(r.scan.buffer(), "c") { continue }
@@ -686,23 +686,60 @@ priv fn constant(s: str) -> Option<calc.Content> {
 fn read_mark(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
     let args: Vec<str> = []
     for k in n.kids { if k.name == "formula" { args.push(k.text.clone()) } }
+    let places = areas(d, n.attr("sqref"), tab)
+    if places.is_empty() { return }
+    let Some(w) = condition(mut p, n, args, places[0].first()) else { p.lose("Highlighting rules of other kinds"); return }
+    let style = calc.Style {}
+    if n.num("dxfId") is .Some(i) { let k = i.max(0.0).to_u64(); if k < p.marks.len() { style = p.marks[k] } }
+    for area in places {
+        // A formula is written for the first cell of the first place.
+        let when: calc.When = if w is .Formula(src) { .Formula(calc.copied(src, places[0].first(), area.first())) } else { w.clone() }
+        s.highlights.push(calc.Highlight { area, when, fill: style.fill, ink: style.ink, bold: style.bold, italic: style.italic, underline: style.underline, strike: style.strike })
+    }
+}
+
+/// What a rule asks. `at` is the cell its formulas are written for.
+priv fn condition(mut p: Pack, n: Node, args: Vec<str>, at: calc.Pos) -> Option<calc.When> {
     let first: Option<calc.Content> = if args.is_empty() { .None } else { constant(args[0]) }
-    let when: Option<calc.When> = match n.attr("type") {
-        "cellIs" => match first {
-            .Some(.Num(x)) => match n.attr("operator") {
-                "greaterThan" => .Some(.Greater(x)), "lessThan" => .Some(.Less(x))
-                "greaterThanOrEqual" => .Some(.AtLeast(x)), "lessThanOrEqual" => .Some(.AtMost(x))
-                "equal" => .Some(.Equal(calc.Content.Num(x).input())), "notEqual" => .Some(.NotEqual(calc.Content.Num(x).input()))
-                "between" => if args.len() > 1 && constant(args[1]) is .Some(.Num(y)) { .Some(.Between(std.num.min(x, y), std.num.max(x, y))) } else { .None }
-                _ => .None
+    match n.attr("type") {
+        "cellIs" => {
+            let op = n.attr("operator")
+            if first is .Some(.Num(x)) {
+                let same = calc.Content.Num(x).input()
+                match op {
+                    "greaterThan" => return .Some(.Greater(x)), "lessThan" => return .Some(.Less(x))
+                    "greaterThanOrEqual" => return .Some(.AtLeast(x)), "lessThanOrEqual" => return .Some(.AtMost(x))
+                    "equal" => return .Some(.Equal(same)), "notEqual" => return .Some(.NotEqual(same))
+                    "between" => if args.len() > 1 && constant(args[1]) is .Some(.Num(y)) { return .Some(.Between(std.num.min(x, y), std.num.max(x, y))) }
+                    _ => {}
+                }
             }
-            .Some(.Text(t)) => match n.attr("operator") { "equal" => .Some(.Equal(t.clone())), "notEqual" => .Some(.NotEqual(t.clone())), _ => .None }
-            _ => .None
+            if first is .Some(.Text(t)) { if op == "equal" { return .Some(.Equal(t.clone())) }; if op == "notEqual" { return .Some(.NotEqual(t.clone())) } }
+            // Compared with another cell, or with something worked out.
+            if args.is_empty() { return .None }
+            let c = at.name()
+            let a = args[0].clone()
+            let sign = match op { "greaterThan" => ">", "lessThan" => "<", "greaterThanOrEqual" => ">=", "lessThanOrEqual" => "<=", "equal" => "=", "notEqual" => "<>", _ => "" }
+            if !sign.is_empty() { return formula_when(mut p, "$c$sign($a)") }
+            if args.len() < 2 { return .None }
+            let b = args[1].clone()
+            if op == "between" { return formula_when(mut p, "AND($c>=($a),$c<=($b))") }
+            if op == "notBetween" { return formula_when(mut p, "OR($c<($a),$c>($b))") }
+            .None
         }
-        "containsText" => .Some(.Contains(n.attr("text")))
-        "containsBlanks" => .Some(.Blank)
-        "notContainsBlanks" => .Some(.NotBlank)
-        "duplicateValues" => .Some(.Duplicate)
+        "containsText" => .Some(.Contains(n.attr("text"))), "notContainsText" => .Some(.Lacks(n.attr("text")))
+        "beginsWith" => .Some(.StartsWith(n.attr("text"))), "endsWith" => .Some(.EndsWith(n.attr("text")))
+        "containsBlanks" => .Some(.Blank), "notContainsBlanks" => .Some(.NotBlank)
+        "duplicateValues" => .Some(.Duplicate), "uniqueValues" => .Some(.Unique)
+        "top10" => .Some(.Top { count: std.num.clamp(n.num("rank") ?? 10.0, 1.0, 1048576.0).to_u32(), percent: n.flag("percent", false), low: n.flag("bottom", false) })
+        "aboveAverage" => if n.has("stdDev") || n.flag("equalAverage", false) { .None } else { .Some(.Average { above: n.flag("aboveAverage", true) }) }
+        "timePeriod" => { for x in calc.PERIODS { if x.0 == n.attr("timePeriod") { return .Some(.During(x.1)) } }; .None }
+        "expression" => {
+            if args.is_empty() { return .None }
+            // Years have no kind of their own in the file.
+            for x in calc.PERIODS { let (a, b) = period_formulas(x.1); if args[0] == "AND(${at.name()}>=$a,${at.name()}<$b+1)" { return .Some(.During(x.1)) } }
+            formula_when(mut p, args[0])
+        }
         "colorScale" => {
             let colors: Vec<u32> = []
             for k in n.at("colorScale").kids { if k.name == "color" { colors.push(p.color(k) ?? 0xFFFFFF) } }
@@ -711,13 +748,9 @@ fn read_mark(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
         }
         _ => .None
     }
-    let Some(w) = when else { p.lose("Highlighting rules of other kinds"); return }
-    let style = calc.Style {}
-    if n.num("dxfId") is .Some(i) { let k = i.max(0.0).to_u64(); if k < p.marks.len() { style = p.marks[k] } }
-    for area in areas(d, n.attr("sqref"), tab) {
-        s.highlights.push(calc.Highlight { area, when: w.clone(), fill: style.fill, ink: style.ink, bold: style.bold })
-    }
 }
+
+priv fn formula_when(mut p: Pack, src: str) -> Option<calc.When> { .Some(.Formula(from_file(src, p.names))) }
 
 fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
     // Newer files wrap the formula and the places in elements of their own.
