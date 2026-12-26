@@ -19,6 +19,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - The `redcell` command comes inside the Mac app.
 - Redcell says so when an Excel file has headers, margins, print areas, tables and other things it leaves out, and saves `.xlsm` files that Excel opens.
 - Errors say what went wrong and where, in the window and to agents, and each reference in a formula gets its own color while it is edited.
+- Filters with rules, such as cost over 100 or a date in this month, matching all or any, kept in Excel files.
+- Sorting by several columns, from the Data menu.
 - Sorting from the menu on a filtered column, and Insert and Data menus on the toolbar.
 - Highlights by date, by rank, by average, by another cell and by any formula, with text colors and styles. Rules of these kinds in Excel files now work.
 - Words from the same column are offered while typing.

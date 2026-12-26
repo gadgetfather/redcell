@@ -794,6 +794,46 @@ fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u3
     for area in areas(d, places, tab) { s.inputs.push(calc.InputRule { area, accept: rule.clone(), message: n.attr("error") }) }
 }
 
+/// Reads a column's rules, if they are ones that Redcell has.
+priv fn read_rules(c: Node, mut f: calc.Filter, col: u32) -> bool {
+    let rules: Vec<calc.When> = []
+    let any = false
+    if c.kid("filters") is .Some(t) && t.kids.is_empty() && t.flag("blank", false) { rules.push(.Blank) }
+    if c.kid("top10") is .Some(t) { rules.push(.Top { count: std.num.clamp(t.num("val") ?? 10.0, 1.0, 1048576.0).to_u32(), percent: t.flag("percent", false), low: !t.flag("top", true) }) }
+    if c.kid("dynamicFilter") is .Some(t) {
+        if t.attr("type") == "aboveAverage" || t.attr("type") == "belowAverage" { rules.push(.Average { above: t.attr("type") == "aboveAverage" }) }
+        for x in calc.PERIODS { if x.0 == t.attr("type") { rules.push(.During(x.1)) } }
+    }
+    if c.kid("customFilters") is .Some(t) {
+        any = !t.flag("and", false)
+        for k in t.kids {
+            if k.name != "customFilter" { return false }
+            let op = if k.has("operator") { k.attr("operator") } else { "equal" }
+            let v = k.attr("val")
+            if number_of(v) is .Some(x) {
+                rules.push(match op { "greaterThan" => .Greater(x), "greaterThanOrEqual" => .AtLeast(x), "lessThan" => .Less(x), "lessThanOrEqual" => .AtMost(x), "notEqual" => .NotEqual(v), _ => .Equal(v) })
+                continue
+            }
+            if op != "equal" && op != "notEqual" { return false }
+            if v.trim().is_empty() { rules.push(if op == "equal" { .Blank } else { .NotBlank }); continue }
+            let (front, back) = (v.starts_with("*"), v.len() > 1 && v.ends_with("*") && !v.ends_with("~*"))
+            let start: u64 = if front { 1 } else { 0 }
+            let end: u64 = if back { v.len() - 1 } else { v.len() }
+            let word: str = v[start..end].clone()
+            let plain = word.replace("~~", "\u{1}").replace("~*", "\u{2}").replace("~?", "\u{3}")
+            if plain.contains("*") || plain.contains("?") || word.is_empty() || (op == "notEqual" && front != back) { return false }
+            let text = plain.replace("\u{1}", "~").replace("\u{2}", "*").replace("\u{3}", "?")
+            rules.push(if op == "notEqual" { if front { .Lacks(text) } else { .NotEqual(text) } } else if front && back { .Contains(text) } else if front { .EndsWith(text) } else if back { .StartsWith(text) } else { .Equal(text) })
+        }
+        if rules.len() == 2 && !any && rules[0] is .AtLeast(x) && rules[1] is .AtMost(y) && x <= y { rules = [.Between(x, y)] }
+    }
+    if rules.is_empty() { return false }
+    // Any of two rules fits Redcell only if they are all there are.
+    if rules.len() > 1 && any { if !f.rules.is_empty() { return false }; f.any = true } else if f.any { return false }
+    for w in rules { f.rules.push(calc.FilterRule { col, when: w.clone() }) }
+    true
+}
+
 /// The file lists the texts a filter shows. Redcell keeps those it hides, so new rows show.
 fn read_filter(mut d: calc.Doc, n: Node, tab: u32) {
     let Some(area) = d.area_from(n.attr("ref"), tab) else { return }
@@ -805,6 +845,7 @@ fn read_filter(mut d: calc.Doc, n: Node, tab: u32) {
         let col = area.c0 + (c.num("colId") ?? 0.0).max(0.0).to_u32()
         if col > area.c1 { continue }
         let hidden: Vec<str> = []
+        if read_rules(c, mut f, col) { continue }
         if c.kid("filters") is .Some(list) && !list.kids.any({ k => k.name != "filter" }) {
             let shown: Set<str> = Set.new()
             for k in list.kids { let _ = shown.insert(std.text.lower(k.attr("val"))) }
@@ -817,7 +858,7 @@ fn read_filter(mut d: calc.Doc, n: Node, tab: u32) {
         }
         if !hidden.is_empty() { f.hidden.push((col, hidden)) }
     }
-    if !f.hidden.is_empty() {
+    if !f.hidden.is_empty() || !f.rules.is_empty() {
         let lines: Vec<calc.Line> = []
         for l in s.rows.lines() { if l.hidden && l.ix > area.r0 && l.ix <= area.r1 { lines.push(calc.Line { hidden: false, ..l }) } }
         s.rows.put(lines)

@@ -733,10 +733,34 @@ priv fn filtered_rows(d: Doc, f: Filter) -> Vec<u32> {
         for t in item.1 { let _ = set.insert(t.clone()) }
         if set.len() > 0 { sets.push((item.0, set)) }
     }
-    if sets.is_empty() { return out }
+    if sets.is_empty() && f.rules.is_empty() { return out }
+    let facts: Vec<Facts> = []
+    for k in f.rules { facts.push(d.facts(k.when, f.body(k.col))) }
     for r in a.r0 + 1..a.r1 + 1 {
-        for s in sets { if s.1.contains(d.shown(Pos.new(r, s.0))) { out.push(r); break } }
+        let gone = false
+        for s in sets { if s.1.contains(d.shown(Pos.new(r, s.0))) { gone = true; break } }
+        if !gone && !f.rules.is_empty() {
+            let hits: u64 = 0
+            for i in 0..f.rules.len() {
+                let p = Pos.new(r, f.rules[i].col)
+                // A highlight leaves empty cells alone, but a filter for "is not" keeps their rows.
+                let empty = f.rules[i].when is .NotEqual(_) && d.book.value(p) is .Empty
+                if empty || (facts.get_view(i) is .Some(k) && d.holds(f.rules[i].when, f.body(p.col), p, k)) { hits += 1 }
+            }
+            gone = if f.any { hits == 0 } else { hits < f.rules.len() }
+        }
+        if gone { out.push(r) }
     }
+    out
+}
+
+/// The texts of a column in the rows that a filter lets through.
+pub fn Doc.texts_passing(d: Doc, f: Filter, col: u32) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let Some(a) = d.used(f.area) else { return out }
+    let gone: Set<u32> = Set.new()
+    for r in filtered_rows(d, f) { let _ = gone.insert(r) }
+    for r in a.r0 + 1..a.r1 + 1 { if !gone.contains(r) { let _ = out.insert(d.shown(Pos.new(r, col))) } }
     out
 }
 
@@ -927,7 +951,9 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
     if sheet.filter is .Some(f) {
         let hidden: Vec<(u32, Vec<str>)> = []
         for item in f.hidden { hidden.push((Pos.on(new, 0, Pos.new(0, item.0).local_col()).col, item.1.clone())) }
-        sheet.filter = .Some(Filter { area: f.area.on_tab(new), hidden })
+        let rules: Vec<FilterRule> = []
+        for r in f.rules { rules.push(FilterRule { col: Pos.on(new, 0, Pos.new(0, r.col).local_col()).col, when: r.when.clone() }) }
+        sheet.filter = .Some(Filter { area: f.area.on_tab(new), hidden, rules, any: f.any })
     }
     for i in 0..sheet.comments.len() { sheet.comments[i].at = Pos.on(new, sheet.comments[i].at.row, sheet.comments[i].at.local_col()) }
     for i in 0..sheet.highlights.len() { sheet.highlights[i].area = sheet.highlights[i].area.on_tab(new) }

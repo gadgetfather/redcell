@@ -11,6 +11,7 @@ pub fn xlsx_losses(d: calc.Doc) -> Vec<str> {
     let out: Vec<str> = []
     for tab in d.book.tabs() {
         if d.sheet(tab).pivot.is_some() { out.push("The pivot table on ${d.book.tab_name(tab)} is saved as plain values.") }
+        if d.sheet(tab).filter is .Some(f) && is_loose(f) { out.push("The filter on ${d.book.tab_name(tab)} matches any of its rules, which Excel can only do in one column. The rows it hides stay hidden.") }
     }
     let broken: u64 = 0
     d.book.each_formula { p, _src => if d.book.refused(p) == .Some(.Syntax) && !d.book.is_imported(p) { broken += 1 } }
@@ -456,22 +457,75 @@ priv fn put_cell(mut o: std.bytes.Bytes, d: calc.Doc, p: calc.Pos, mut styles: S
 priv fn write_filter(mut o: std.bytes.Bytes, d: calc.Doc, f: calc.Filter, tab: u32) {
     let a = d.used(f.area) ?? f.area
     o.push_str("<autoFilter ref=\"${d.area_text(calc.Area { r1: std.num.max(a.r1, f.area.r0), ..f.area }, tab)}\">")
-    for item in f.hidden {
-        if item.1.is_empty() { continue }
+    for col in f.area.c0..=a.c1 {
+        let rules: Vec<calc.When> = []
+        if !is_loose(f) { for r in f.rules { if r.col == col { rules.push(r.when.clone()) } } }
         let gone: Set<str> = Set.new()
-        for t in item.1 { let _ = gone.insert(t.clone()) }
-        o.push_str("<filterColumn colId=\"${item.0 - f.area.c0}\"><filters")
-        let shown: Vec<str> = []
-        for t in d.filter_texts(f, item.0) { if !gone.contains(t) { shown.push(t.clone()) } }
-        if shown.any({ t => t.is_empty() }) { o.push_str(" blank=\"1\"") }
-        o.push_byte('>')
-        for t in shown { if !t.is_empty() { o.push_str("<filter"); put_attr(mut o, "val", t); o.push_str("/>") } }
-        o.push_str("</filters></filterColumn>")
+        for item in f.hidden { if item.0 == col { for t in item.1 { let _ = gone.insert(t.clone()) } } }
+        if rules.is_empty() && gone.len() == 0 { continue }
+        o.push_str("<filterColumn colId=\"${col - f.area.c0}\">")
+        if gone.len() > 0 || !write_rules(mut o, d, f, col, rules) {
+            // The texts that show say the same, as long as nothing changes.
+            let shown: Vec<str> = []
+            let one = calc.Filter { hidden: [], rules: [], ..f.clone() }
+            for r in f.rules { if r.col == col && !is_loose(f) { one.rules.push(r.clone()) } }
+            let passed = d.texts_passing(one, col)
+            for t in d.filter_texts(f, col) { if !gone.contains(t) && passed.contains(t) { shown.push(t.clone()) } }
+            o.push_str("<filters")
+            if shown.any({ t => t.is_empty() }) { o.push_str(" blank=\"1\"") }
+            o.push_byte('>')
+            for t in shown { if !t.is_empty() { o.push_str("<filter"); put_attr(mut o, "val", t); o.push_str("/>") } }
+            o.push_str("</filters>")
+        }
+        o.push_str("</filterColumn>")
     }
     o.push_str("</autoFilter>")
 }
 
-/// A constant as a rule writes it: a number, or text in quotes.
+/// Whether a filter matches any of its rules in several columns, which Excel can't.
+priv fn is_loose(f: calc.Filter) -> bool { f.any && f.rules.any({ r => r.col != f.rules[0].col }) }
+
+/// Writes a column's rules the way Excel has them. Answers false, with nothing written, if it hasn't.
+priv fn write_rules(mut o: std.bytes.Bytes, d: calc.Doc, f: calc.Filter, col: u32, rules: Vec<calc.When>) -> bool {
+    if rules.len() == 1 {
+        match rules[0] {
+            .Blank => { o.push_str("<filters blank=\"1\"/>"); return true }
+            .Top { count, percent, low } => { o.push_str("<top10${if low { " top=\"0\"" } else { "" }}${if percent { " percent=\"1\"" } else { "" }} val=\"$count\"/>"); return true }
+            .Average { above } => { o.push_str("<dynamicFilter type=\"${if above { "above" } else { "below" }}Average\"/>"); return true }
+            .During(p) if !(p is .Last7Days) => {
+                let (first, last) = p.days(d.book.now)
+                for x in calc.PERIODS { if x.1 == p { o.push_str("<dynamicFilter type=\"${x.0}\" val=\"$first\" maxVal=\"${last + 1.0}\"/>") } }
+                return true
+            }
+            .Between(x, y) => { o.push_str("<customFilters and=\"1\">"); put_custom(mut o, "greaterThanOrEqual", decimal(x)); put_custom(mut o, "lessThanOrEqual", decimal(y)); o.push_str("</customFilters>"); return true }
+            _ => {}
+        }
+    }
+    if rules.len() > 2 { return false }
+    let list: Vec<(str, str)> = []
+    for w in rules {
+        list.push(match w {
+            .Greater(x) => ("greaterThan", decimal(x)), .AtLeast(x) => ("greaterThanOrEqual", decimal(x)), .Less(x) => ("lessThan", decimal(x)), .AtMost(x) => ("lessThanOrEqual", decimal(x))
+            .Equal(t) => ("equal", tilde(t)), .NotEqual(t) => ("notEqual", tilde(t)), .Contains(t) => ("equal", "*${tilde(t)}*"), .Lacks(t) => ("notEqual", "*${tilde(t)}*")
+            .StartsWith(t) => ("equal", "${tilde(t)}*"), .EndsWith(t) => ("equal", "*${tilde(t)}"), .NotBlank => ("notEqual", " ")
+            _ => return false
+        })
+    }
+    o.push_str(if list.len() == 2 && !f.any { "<customFilters and=\"1\">" } else { "<customFilters>" })
+    for x in list { put_custom(mut o, x.0, x.1) }
+    o.push_str("</customFilters>")
+    true
+}
+
+priv fn put_custom(mut o: std.bytes.Bytes, op: str, v: str) {
+    o.push_str(if op == "equal" { "<customFilter" } else { "<customFilter operator=\"$op\"" })
+    put_attr(mut o, "val", v)
+    o.push_str("/>")
+}
+
+/// A text for a place that reads `*` and `?` as any letters.
+priv fn tilde(t: str) -> str { t.replace("~", "~~").replace("*", "~*").replace("?", "~?") }
+
 priv fn put_constant(mut o: std.bytes.Bytes, t: str) {
     if calc.parse_input(t).content is .Num(x) { push_num(mut o, x); return }
     xml.escape_text(mut o, "\"${t.replace("\"", "\"\"")}\"")

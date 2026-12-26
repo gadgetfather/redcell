@@ -115,3 +115,38 @@ test "every condition comes back from a file" {
         assert back.losses.is_empty() && back.sheet(0).highlights == d.sheet(0).highlights
     }
 }
+
+test "filter rules hide rows, and come back from files" {
+    let d = calc.Doc.new()
+    let rows: [(str, f64); 6] = [("Paper", 5.0), ("paper*", 7.0), ("Ink", 1.0), ("Pen", 9.0), ("", 3.0), ("Pencil", 2.0)]
+    let _ = d.type_in(calc.Pos.new(0, 0), "Item")
+    let _ = d.type_in(calc.Pos.new(0, 1), "Cost")
+    for i in 0..rows.len() { let _ = d.type_in(calc.Pos.new(i.to_u32() + 1, 0), rows[i].0); d.book.put(calc.Pos.new(i.to_u32() + 1, 1), .Num(rows[i].1)) }
+    let area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(6, 1))
+    let cases: [(Vec<(u32, calc.When)>, bool, str); 14] = [
+        ([(1, .Greater(3.0))], false, "Paper paper* Pen"), ([(1, .Between(2.0, 5.0))], false, "Paper  Pencil"), ([(0, .Contains("pe"))], false, "Paper paper* Pen Pencil")
+        ([(0, .StartsWith("pen"))], false, "Pen Pencil"), ([(0, .EndsWith("r*"))], false, "paper*"), ([(0, .Lacks("p")), (1, .Less(3.0))], false, "Ink")
+        ([(1, .Less(2.0)), (1, .Greater(8.0))], true, "Ink Pen"), ([(1, .AtLeast(2.0)), (1, .AtMost(7.0)), (0, .NotBlank)], false, "Paper paper* Pencil")
+        ([(1, .Top { count: 2, percent: false, low: false })], false, "paper* Pen"), ([(1, .Average { above: false })], false, "Ink  Pencil"), ([(0, .Blank)], false, ""), ([(0, .NotEqual("ink"))], false, "Paper paper* Pen  Pencil")
+        ([(0, .Unique)], false, "Paper paper* Ink Pen Pencil"), ([(0, .Equal("ink")), (1, .Greater(8.0))], true, "Ink Pen")
+    ]
+    for c in cases {
+        let f = calc.Filter { area, any: c.1 }
+        for r in c.0 { f.rules.push(calc.FilterRule { col: r.0, when: r.1.clone() }) }
+        let _ = d.set_filter(0, .Some(f))
+        assert left_in(d) == c.2
+        let same = open(save(d, .Redcell, 0)?, "a.redcell")?
+        assert same.sheet(0).filter == d.sheet(0).filter && left_in(same) == c.2
+        let excel = open(save(d, .Xlsx, 0)?, "a.xlsx")?
+        assert left_in(excel) == c.2
+        if c.0.len() < 3 && !(c.0[0].1 is .Unique) && !(c.0[0].1 is .Equal(_)) { assert excel.sheet(0).filter == d.sheet(0).filter }
+    }
+    assert save_losses(d, .Xlsx).len() == 1
+}
+
+/// The first column of the rows that show, under the header.
+fn left_in(d: calc.Doc) -> str {
+    let out: Vec<str> = []
+    for r in 1u32..7 { let l = d.sheet(0).rows.line(r); if !l.hidden && !l.filtered { out.push(d.shown(calc.Pos.new(r, 0))) } }
+    std.text.join(out, " ")
+}

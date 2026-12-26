@@ -2,21 +2,35 @@
 namespace calc
 
 
-/// Hides rows whose cell in a column shows one of the listed texts. The first row is a header.
+/// Hides rows. The first row is a header.
 @derive(Eq, Show)
 pub struct Filter {
     pub area: Area
+    /// Rows whose cell in a column shows one of the listed texts.
     pub hidden: Vec<(u32, Vec<str>)> = []
+    /// Rows that don't match all of these, or not any of them.
+    pub rules: Vec<FilterRule> = []
+    pub any: bool = false
 }
+
+@derive(Eq, Show)
+pub struct FilterRule { pub col: u32, pub when: When }
+
+/// A column of a filter without its header, which a condition is about.
+pub fn Filter.body(f: Filter, col: u32) -> Area { Area { r0: std.num.min(f.area.r0 + 1, f.area.r1), c0: col, r1: f.area.r1, c1: col } }
 
 fn Filter.moved_to(f: Filter, area: Area, m: Move) -> Filter {
     let hidden: Vec<(u32, Vec<str>)> = []
-    for item in f.hidden {
-        let cell = Area { r0: area.r0, c0: item.0, r1: area.r0, c1: item.0 }
-        let col: Option<Area> = match m { .InsertCols { .. } | .DeleteCols { .. } | .Relocate { .. } => cell.after(m), _ => .Some(cell) }
-        if col is .Some(c) { hidden.push((c.c0, item.1.clone())) }
-    }
-    Filter { area, hidden }
+    let sideways = m is .InsertCols { .. } | .DeleteCols { .. } | .Relocate { .. }
+    for item in f.hidden { if f.col_after(item.0, m, sideways) is .Some(c) { hidden.push((c, item.1.clone())) } }
+    let rules: Vec<FilterRule> = []
+    for r in f.rules { if f.col_after(r.col, m, sideways) is .Some(c) { rules.push(FilterRule { col: c, when: r.when.on_first_left(f.body(r.col), m) }) } }
+    Filter { area, hidden, rules, any: f.any }
+}
+
+priv fn Filter.col_after(f: Filter, col: u32, m: Move, sideways: bool) -> Option<u32> {
+    if !sideways { return .Some(col) }
+    .Some(Area { r0: f.area.r0, c0: col, r1: f.area.r0, c1: col }.after(m)?.c0)
 }
 
 /// Conditional formatting: changes the look of the cells that match.

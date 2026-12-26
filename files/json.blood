@@ -249,8 +249,24 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
         o.b.push_byte('{')
         o.first = true
         for item in f.hidden { strings(mut o, col_name(item.0), item.1) }
-        o.b.push_str("}}")
+        o.b.push_byte('}')
         o.first = false
+        if !f.rules.is_empty() {
+            if f.any { o.str("match", "any") }
+            o.near("rules")
+            o.b.push_byte('[')
+            for i in 0..f.rules.len() {
+                if i > 0 { o.b.push_str(", ") }
+                o.b.push_byte('{')
+                o.first = true
+                o.str("column", col_name(f.rules[i].col))
+                write_when(mut o, f.rules[i].when)
+                o.b.push_byte('}')
+            }
+            o.b.push_byte(']')
+            o.first = false
+        }
+        o.b.push_byte('}')
     }
     if !s.highlights.is_empty() {
         o.key("highlights")
@@ -541,6 +557,10 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
                 if calc.parse_pos("${x.key_str()}1") is .Some(p) { filter.hidden.push((calc.Pos.on(tab, 0, p.col).col, texts(x.value))) }
             }
         }
+        filter.any = text(f, "match") == "any"
+        each<Error>(f, "rules", { x =>
+            if calc.parse_pos("${text(x, "column")}1") is .Some(p) && read_when(x)? is .Some(when) { filter.rules.push(calc.FilterRule { col: calc.Pos.on(tab, 0, p.col).col, when }) }
+        })?
         s.filter = .Some(filter)
     }
     each<Error>(n, "highlights", { x => if read_highlight(d, x, tab, area(d, x, "area", tab)?)? is .Some(h) { s.highlights.push(h) } })?

@@ -235,6 +235,10 @@ fn follow_sheet(mut s: Sheet, m: Move, tab: u32, tabs: Vec<str>) -> bool {
         let now = s.highlights[i].when.after(m, tab, s.highlights[i].area.first(), tabs)
         if now != s.highlights[i].when { changed = true; s.highlights[i].when = now }
     }
+    if s.filter.clone() is .Some(f) {
+        for i in 0..f.rules.len() { f.rules[i].when = f.rules[i].when.after(m, tab, f.body(f.rules[i].col).first(), tabs) }
+        if s.filter != .Some(f.clone()) { changed = true; s.filter = .Some(f) }
+    }
     let charts: Vec<Chart> = []
     for c in s.charts {
         let now = c.after(m, tab)
@@ -330,6 +334,10 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
             for t in d.book.tabs() {
                 for i in 0..d.sheets[t.to_u64()].highlights.len() {
                     if d.sheets[t.to_u64()].highlights[i].when is .Formula(src) { d.sheets[t.to_u64()].highlights[i].when = .Formula(rename_tab(src, old, name)) }
+                }
+                if d.sheets[t.to_u64()].filter.clone() is .Some(f) {
+                    for i in 0..f.rules.len() { if f.rules[i].when is .Formula(src) { f.rules[i].when = .Formula(rename_tab(src, old, name)) } }
+                    d.sheets[t.to_u64()].filter = .Some(f)
                 }
             }
             .Some(.RenameTab { tab, name: old })

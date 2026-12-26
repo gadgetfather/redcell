@@ -39,8 +39,8 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Moving cells, rows and columns by dragging
 - [x] Suggestions from the same column while typing
 - [x] A list of functions with help, and one key to pin a reference
-- [ ] Sorting by several columns in the window
-- [ ] Filters with rules, matching all or any
+- [x] Sorting by several columns in the window
+- [x] Filters with rules, matching all or any
 - [ ] Date and time styles, and dates typed the way each country writes them
 - [ ] Fractions, scientific and accounting formats, more currencies, and custom formats in the window
 - [ ] Any color, and border colors, thickness and line styles

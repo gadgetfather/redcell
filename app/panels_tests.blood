@@ -122,3 +122,24 @@ test "pivot tables: made from the table around the cell, then changed" {
     h.cmd('z')
     assert h.s.doc.book.tabs().len() == 1 && h.s.panel is .None
 }
+
+test "sorting by several columns, and filtering by rules" {
+    let h = Hand.new([("A1", "Name"), ("B1", "Region"), ("C1", "Cost"), ("A2", "d"), ("B2", "North"), ("C2", "1"), ("A3", "a"), ("B3", "South"), ("C3", "5"), ("A4", "b"), ("B4", "North"), ("C4", "9"), ("A5", "c"), ("B5", "South"), ("C5", "7")])
+    h.click("B2")
+    h.panel(.Sort)
+    assert h.s.form.head && h.s.form.keys == [(1, false)]
+    h.form(.SortBy(2)); h.form(.SortFlip(1)); h.form(.SortGo)
+    assert "${h.shown("A2")}${h.shown("A3")}${h.shown("A4")}${h.shown("A5")}" == "bdca" && h.shown("A1") == "Name"
+    h.panel(.Filter)
+    assert h.s.form.col == 1
+    h.form(.Column(2)); h.form(.A("6")); h.form(.AddRule)
+    assert h.s.sheet().rows.line(2).filtered && !h.s.sheet().rows.line(1).filtered && !h.s.sheet().rows.line(3).filtered
+    h.form(.Column(0)); h.form(.Topic(1)); h.form(.When(14)); h.form(.A("d")); h.form(.AddRule)
+    assert h.s.sheet().rows.line(1).filtered && h.s.sheet().rows.line(2).filtered
+    h.form(.MatchAny(true))
+    assert !h.s.sheet().rows.line(1).filtered && !h.s.sheet().rows.line(2).filtered && h.s.sheet().rows.line(4).filtered
+    h.form(.DropRule(0))
+    assert h.s.sheet().rows.line(1).filtered && !h.s.sheet().rows.line(2).filtered
+    h.form(.DropFilter)
+    assert h.s.sheet().filter.is_none() && !h.s.sheet().rows.line(1).filtered
+}

@@ -1,4 +1,4 @@
-/// The panel beside the grid for highlights, input rules and pivot tables.
+/// The panel beside the grid for highlights, input rules, filters, sorting and pivot tables.
 namespace redcell
 
 /// What someone has filled in on the panel so far.
@@ -20,6 +20,12 @@ pub struct Form {
     pub italic: bool = false
     pub underline: bool = false
     pub strike: bool = false
+    /// The column that a filter's next rule is about.
+    pub col: u32 = 0
+    /// The table to sort, whether its first row has names, and the columns to sort by, each up or down.
+    pub table: calc.Area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0))
+    pub head: bool = false
+    pub keys: Vec<(u32, bool)> = []
     /// The pivot table being made, or the one on the open tab.
     pub pivot: calc.Pivot = calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), rows: [], value: 0 }
 }
@@ -29,6 +35,8 @@ pub enum FormMsg {
     Topic(u64)
     AddHighlight, DropHighlight(u64), AddInput, DropInput(u64), Show(calc.Area)
     AddComment, DropComment
+    Column(u32), AddRule, DropRule(u64), MatchAny(bool), DropFilter
+    SortBy(u32), SortFlip(u64), SortDrop(u64), SortHead, SortGo
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
 
@@ -55,6 +63,17 @@ fn open_form(mut s: State) {
         // One line can be changed in place. Longer ones only get more lines.
         s.form.at = .Some(s.cursor)
         if s.doc.comment_at(s.cursor) is .Some(c) && !c.text.contains("\n") { s.form.a = c.text }
+    }
+    if s.panel is .Filter {
+        s.form.table = if s.sheet().filter is .Some(f) { f.area } else { s.doc.used(table_at(s)) ?? s.area }
+        s.form.col = std.num.clamp(s.cursor.col, s.form.table.c0, s.form.table.c1)
+        return
+    }
+    if s.panel is .Sort {
+        s.form.table = s.doc.used(table_at(s)) ?? s.area
+        s.form.head = s.form.table.rows() > 1 && s.doc.has_header(s.form.table)
+        if s.form.table.c0 <= s.cursor.col && s.cursor.col <= s.form.table.c1 { s.form.keys = [(s.cursor.col, false)] }
+        return
     }
     if !(s.panel is .Pivot) { return }
     if s.sheet().pivot.clone() is .Some(p) { s.form = Form { pivot: p, ..Form {} } }
@@ -181,6 +200,33 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(grid_id())
         }
         .DropComment => { let _ = s.doc.set_comment(calc.Comment { at: s.cursor, text: "" }); open_form(mut s) }
+        .Column(c) => s.form.col = c
+        .AddRule => {
+            let f = s.sheet().filter.clone() ?? calc.Filter { area: s.form.table }
+            if f.area.rows() < 2 { s.note = "Select a table with a header row to filter."; return }
+            match when_of(s.doc, s.form, f.body(s.form.col).first()) {
+                .Err(why) => s.note = why
+                .Ok(when) => {
+                    f.rules.push(calc.FilterRule { col: s.form.col, when })
+                    let _ = s.doc.set_filter(s.tab, .Some(f))
+                }
+            }
+        }
+        .DropRule(i) => if s.sheet().filter.clone() is .Some(f) && i < f.rules.len() {
+            let _ = f.rules.remove(i) catch { std.NotFound { .. } => return }
+            let _ = s.doc.set_filter(s.tab, .Some(f))
+        }
+        .MatchAny(on) => if s.sheet().filter.clone() is .Some(f) { let _ = s.doc.set_filter(s.tab, .Some(calc.Filter { any: on, ..f })) }
+        .DropFilter => { let _ = s.doc.set_filter(s.tab, .None) }
+        .SortBy(c) => s.form.keys.push((c, false))
+        .SortFlip(i) => if i < s.form.keys.len() { s.form.keys[i].1 = !s.form.keys[i].1 }
+        .SortDrop(i) => { let _ = s.form.keys.remove(i) catch { std.NotFound { .. } => return } }
+        .SortHead => s.form.head = !s.form.head
+        .SortGo => {
+            if s.form.keys.is_empty() { s.note = "Choose a column to sort by."; return }
+            let a = s.form.table
+            sort_rows(mut s, if s.form.head { calc.Area { r0: std.num.min(a.r0 + 1, a.r1), ..a } } else { a }, s.form.keys.clone())
+        }
         .AddHighlight => match when_of(s.doc, s.form, s.areas()[0].first()) {
             .Err(why) => s.note = why
             .Ok(when) => {
@@ -359,6 +405,60 @@ fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
         let h = s.sheet().highlights[i].clone()
         rule_line(s, mut v, c, "rule", i, calc.cut(when_text(s.doc, h.when, h.area.first()), 12.5, PANEL_W - 110.0), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
     }
+}
+
+/// A column's name for a list: its header, or its letters.
+priv fn column_name(d: calc.Doc, row: Option<u32>, col: u32) -> str {
+    let name = if row is .Some(r) { d.shown(calc.Pos.new(r, col)) } else { "" }
+    if name.trim().is_empty() { "Column ${col_letters(calc.Pos.new(0, col))}" } else { name }
+}
+
+fn draw_filter_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let f = s.sheet().filter.clone() ?? calc.Filter { area: s.form.table }
+    section(mut v, c, "Table")
+    v.text_box("cells", s.doc.area_text(f.area, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+    if !f.rules.is_empty() {
+        section(mut v, c, "Show rows that match")
+        if f.rules.len() > 1 { choices(mut v, c, "any", 2, [Pick { label: "All of these", on: !f.any, msg: .Form(.MatchAny(false)) }, Pick { label: "Any of these", on: f.any, msg: .Form(.MatchAny(true)) }]) }
+        for i in 0..f.rules.len() {
+            let r = f.rules[i].clone()
+            let what = "${column_name(s.doc, .Some(f.area.r0), r.col)}: ${when_text(s.doc, r.when, f.body(r.col).first())}"
+            rule_line(s, mut v, c, "rule", i, calc.cut(what, 12.5, PANEL_W - 90.0), f.body(r.col), .None, .Form(.DropRule(i)))
+        }
+    }
+    section(mut v, c, "Add a rule for")
+    let list: Vec<Pick> = []
+    for k in f.area.c0..std.num.min(f.area.c1, f.area.c0 + 99) + 1 { list.push(Pick { label: calc.cut(column_name(s.doc, .Some(f.area.r0), k), 13.0, 84.0), on: s.form.col == k, msg: .Form(.Column(k)) }) }
+    choices(mut v, c, "column", 2, list)
+    section(mut v, c, "Show it when")
+    draw_when(s, mut v, c, .AddRule, false, f.body(s.form.col).first())
+    main_button(mut v, c, "add", "Add rule", .Fill, .Form(.AddRule))
+    if s.sheet().filter.is_some() { ui.kit.button(mut v, "drop", "Remove the filter", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.DropFilter)) }
+}
+
+fn draw_sort_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let a = s.form.table
+    let names: Option<u32> = if s.form.head { .Some(a.r0) } else { .None }
+    section(mut v, c, "Table")
+    v.text_box("cells", s.doc.area_text(a, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+    tick(mut v, c, "head", "The first row has names", s.form.head, .Form(.SortHead))
+    if !s.form.keys.is_empty() { section(mut v, c, "Sort by") }
+    for i in 0..s.form.keys.len() {
+        let (col, down) = s.form.keys[i]
+        v.row_at("key", i, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+            v.text_box("name", calc.cut("${if i > 0 { "then " } else { "" }}${column_name(s.doc, names, col)}", 13.0, PANEL_W - 150.0), .Fill, .Fixed(18.0), ui.StyleId.none())
+            let st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 0.0), radius: 6.0, border_w: 1.0, border: .Some(c.edge), bg: .Some(c.page), hover_bg: .Some(c.hover), font: ui.Font.aligned(12.0, 0, .Center) })
+            v.button_box("way", if down { "Z to A" } else { "A to Z" }, .Fixed(64.0), .Fixed(24.0), st, .Form(.SortFlip(i)))
+            tool(mut v, c, mut 0.0, "drop", "\u{2715}", 24.0, false, 0, .Form(.SortDrop(i)))
+        }
+    }
+    let list: Vec<Pick> = []
+    for k in a.c0..std.num.min(a.c1, a.c0 + 99) + 1 { if !s.form.keys.any({ x => x.0 == k }) { list.push(Pick { label: calc.cut(column_name(s.doc, names, k), 13.0, 84.0), on: false, msg: .Form(.SortBy(k)) }) } }
+    if !list.is_empty() {
+        section(mut v, c, if s.form.keys.is_empty() { "Sort by" } else { "Then by" })
+        choices(mut v, c, "column", 2, list)
+    }
+    main_button(mut v, c, "sort", "Sort", .Fill, .Form(.SortGo))
 }
 
 fn draw_input_panel(s: State, mut v: ui.View<Msg>, c: Colors) {

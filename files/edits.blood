@@ -3,7 +3,7 @@
 namespace files
 
 /// The edits, in a few lines, for an agent that has not read `docs/agents.md`.
-pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
+pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
 
 /// What a document holds, in one JSON object: its sheets, how far each is used, and what it lost.
 pub fn describe(d: calc.Doc) -> str {
@@ -188,7 +188,7 @@ priv fn keys_of(op: str) -> str {
         "moveSheet" => "to!"
         "fill" => "from! to!"
         "sort" => "range! header by! descending"
-        "filter" => "range! show hide"
+        "filter" => "range! show hide rules match"
         "replace" => "find! with! range matchCase wholeCell formulas"
         "freeze" => "rows columns"
         "size" => "row column to size hidden"
@@ -323,6 +323,11 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
                     f.hidden.push((col, hidden))
                 }
             }
+            f.any = text(e, "match") == "any"
+            each<Error>(e, "rules", { k =>
+                let Some(when) = read_when(k)? else { fail Error.Refused("\"when\" is not a condition Redcell knows.") }
+                f.rules.push(calc.FilterRule { col: column_in(d, f.area, text(k, "column"))?, when })
+            })?
             let _ = d.set_filter(a.tab(), .Some(f))
         }
         "clearFilter" => { let _ = d.set_filter(find_area(d, "", sheet)?.tab(), .None) }

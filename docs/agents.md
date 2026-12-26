@@ -78,7 +78,7 @@ cells, the others have a `filledBy` with the name of that cell.
 | `merge` `unmerge` | `range` | |
 | `fill` | `from`, `to` (contains `from`) | |
 | `sort` | `range`, `by` (a column, or a list of `{"column", "descending"}`) | `header` `descending` |
-| `filter` | `range` | `show` or `hide`: `{"Column": ["text"]}` |
+| `filter` | `range` | `show` or `hide`: `{"Column": ["text"]}`; `rules`: a list of `{"column", "when"}` with what `highlight` takes; `match`: `all` or `any` |
 | `clearFilter` | | |
 | `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
 | `freeze` | | `rows` `columns` |

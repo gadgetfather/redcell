@@ -43,7 +43,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `zoom`: how large the window shows the sheet, in percent. 100 if left out
 - `comments`: `{"cell": "B2", "author": "Ann", "text": "Is this right?\nBob: yes"}`, with replies on lines of their own
 - `merged`: a list of ranges
-- `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column
+- `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column. `"rules": [{"column": "C", "when": "greater", "value": 3}]` keeps the rows that match every rule, or any of them with `"match": "any"`. The conditions are the ones highlights have
 - `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`
 - `pivot`: `source` (a range with a header row), `rows` and `columns` (letters), `value` (letters), `summary`
 
