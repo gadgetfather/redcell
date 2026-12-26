@@ -554,6 +554,7 @@ pub fn Doc.sort(mut d: Doc, area: Area, keys: Vec<(u32, bool)>) -> bool {
         out
     }
     let cells: Vec<Saved> = []
+    let names = d.book.tabs
     for i in 0..rows.len() {
         let from = a.r0 + rows[i]
         let to = a.r0 + i.to_u32()
@@ -561,7 +562,9 @@ pub fn Doc.sort(mut d: Doc, area: Area, keys: Vec<(u32, bool)>) -> bool {
         for c in a.c0..=a.c1 {
             let src = Pos.new(from, c)
             let dst = Pos.new(to, c)
-            cells.push(Saved { pos: dst, content: shifted(d, d.book.content(src), src, dst), look: d.book.look(src) })
+            let content = d.book.content(src)
+            if content is .Formula(f) { content = .Formula(rewrite_sorted(f, a, to.to_i64() - from.to_i64(), names)) }
+            cells.push(Saved { pos: dst, content, look: d.book.look(src) })
         }
     }
     if cells.is_empty() { return true }
