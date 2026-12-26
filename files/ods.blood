@@ -193,8 +193,9 @@ priv fn dress(mut book: calc.Book, mut p: Pack, mut s: calc.Style, n: Node, size
         let up = if x > 180.0 { x - 360.0 } else { x }
         s.turn = if up >= -90.0 && up <= 90.0 { up.round().to_i16() } else { 0 }
     }
-    // LibreOffice writes one of Excel's steps as 10 points.
-    if length_of(n.at("paragraph-properties").attr("margin-left")) is .Some(w) { s.indent = std.num.clamp((w * 0.075).round(), 0.0, 15.0).to_u8() }
+    if c.attr("direction") == "ttb" { s.turn = calc.STACKED }
+    // LibreOffice writes one of Excel's steps as 7.5 points.
+    if length_of(n.at("paragraph-properties").attr("margin-left")) is .Some(w) { s.indent = std.num.clamp((w * 0.1).round(), 0.0, 15.0).to_u8() }
     match n.at("paragraph-properties").attr("text-align") {
         "start" | "left" => { s.align = .Left }, "center" => { s.align = .Center }, "end" | "right" => { s.align = .Right }
         "justify" => p.lose("Justified or repeated text")
