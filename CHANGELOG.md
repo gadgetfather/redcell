@@ -4,6 +4,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-26
+
 ### Added
 
 - Indented text, from the Align menu and from Excel, LibreOffice and older Excel files.

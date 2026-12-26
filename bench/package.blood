@@ -1,7 +1,7 @@
 /// Times the engine on large sheets: `blood run --release bench.main`.
 Package {
     name: "bench"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "bench.main"
     caps: [.Env, .Stdio]
     deps: [Dep { name: "calc" }, Dep { name: "files" }]

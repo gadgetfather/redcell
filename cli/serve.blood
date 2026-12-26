@@ -52,7 +52,7 @@ priv fn call(name: str, args: str) -> str needs { std.sys.Fs, std.sys.Stdio, std
 
 fn serve() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     try {
-        let session = mcp.Session.new(mcp.Session.Config.new("redcell", "0.1.0"), catalog()?)?
+        let session = mcp.Session.new(mcp.Session.Config.new("redcell", "0.2.0"), catalog()?)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {

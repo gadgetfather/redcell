@@ -1,7 +1,7 @@
 /// File formats: reading and writing documents. Pure Blood: bytes in, bytes out.
 Package {
     name: "files"
-    version: "0.1.0"
+    version: "0.2.0"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [

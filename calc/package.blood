@@ -1,7 +1,7 @@
 /// The spreadsheet engine. Pure Blood: no host access, no C.
 Package {
     name: "calc"
-    version: "0.1.0"
+    version: "0.2.0"
     caps: []
     test_caps: [.Clock, .Env, .Scheduler, .Stdio]
     deps: [Dep { name: "csv", source: .Blood }]

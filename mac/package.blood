@@ -1,7 +1,7 @@
 /// The menu bar at the top of the Mac's screen, printing, and the names of fonts: Blood's own window library has none of them.
 Package {
     name: "mac"
-    version: "0.1.0"
+    version: "0.2.0"
     src: "."
     caps: []
     ffi: Ffi {

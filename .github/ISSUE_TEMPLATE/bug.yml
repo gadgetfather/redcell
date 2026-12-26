@@ -15,6 +15,6 @@ body:
   - type: input
     attributes:
       label: Versions
-      placeholder: Redcell 0.1.0, macOS 15.2, M3
+      placeholder: Redcell 0.2.0, macOS 15.2, M3
     validations:
       required: true

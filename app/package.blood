@@ -1,7 +1,7 @@
 /// The Redcell app: a window over `calc`.
 Package {
     name: "redcell"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "redcell.main"
     deps: [
         Dep { name: "calc" }

@@ -37,7 +37,7 @@ Times are the median of five runs on 26 December 2026, from starting the closed 
 - **Calculating:** a file usually holds the result of each formula, and an app may show those without checking. Redcell works out every formula
   each time it opens a file. One file here comes without any results, so both apps have to calculate. It made next to no difference to either.
 - **Answers:** ten cells in each of the four files with formulas or real data, from the first rows to the last, were the same in both apps.
-- **What is lost:** Redcell 0.1.0 turned the seven Excel tables in the sales data into plain cells, and said so. The next version keeps them.
+- **What is lost:** Redcell 0.1.0 turned the seven Excel tables in the sales data into plain cells, and said so. Version 0.2.0 keeps them.
 
 ## Method
 
