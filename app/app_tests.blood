@@ -357,3 +357,13 @@ test "the sum at the bottom leaves out dates" {
     h.drag(h.place("A2"), h.place("A1"))
     assert h.s.stats == "Count 2"
 }
+
+test "VoiceOver can press a sheet's tab" {
+    let h = Hand.new([])
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.NewTab), mut cmds)
+    h.show()
+    assert h.s.tab == 1
+    h.send(.Activate { id: ui.key("root").child("page").child("tabs").child("tab").index(0) })
+    assert h.s.tab == 0
+}

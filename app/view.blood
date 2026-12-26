@@ -227,6 +227,8 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>, c: Colors) {
                 color: .Some(if on { c.accent } else { c.text }), bg: .Some(if on { c.page } else { c.panel }), hover_bg: .Some(if on { c.page } else { c.hover })
             })
             v.col_at("tab", t.to_u64(), ui.Box { w: .Hug, h: .Fixed(25.0), max_w: 180.0, style: st }) { mut v => v.text("name", name, ui.StyleId.none()) }
+            // So that VoiceOver and the keyboard can press it too.
+            v.on_click(.Tab(t))
             v.on_input({ move e =>
                 match e.kind {
                     .Down { button, clicks } => {
