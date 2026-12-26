@@ -1,5 +1,15 @@
 namespace redcell
 
+test "the page setup menu changes this sheet, and undo changes it back" {
+    let s = State {}
+    tap(mut s, .Do(.Paper(.Letter)))
+    tap(mut s, .Do(.Turn(.Sideways)))
+    tap(mut s, .Do(.FitWidth))
+    assert s.sheet().page == calc.PageSetup { paper: .Letter, turn: .Sideways, fit: true }
+    tap(mut s, .Do(.Undo))
+    assert !s.sheet().page.fit && s.sheet().page.paper is .Letter
+}
+
 test "the menu bar lists every command once, and its lines do what they say" {
     let s = State {}
     let _ = s.doc.type_in(at("A1"), "b")

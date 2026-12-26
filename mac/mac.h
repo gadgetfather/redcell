@@ -24,6 +24,12 @@ uint64_t redcell_face_name(const uint8_t *family, uint64_t len, uint32_t look, u
 // The number of a chosen line, or -1 when there are no more.
 int32_t redcell_menu_next(void);
 
+// Whether the Mac is dark. When that changes, the menu's file descriptor becomes readable too.
+int32_t redcell_is_dark(void);
+
+// The printer's paper in tenths of a point: the width in the upper 16 bits and the height in the lower, or 0.
+uint32_t redcell_paper(void);
+
 // Shows the print window for a PDF, and prints it if the person says so. Answers 0, or -1 if the PDF
 // can't be read or there is nothing to print with.
 int32_t redcell_print_pdf(const uint8_t *pdf, uint64_t len, const uint8_t *title, uint64_t title_len);

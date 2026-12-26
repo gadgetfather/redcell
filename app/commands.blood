@@ -132,7 +132,11 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             let at = s.doc.book.tabs().index_of(tab) ?? 0
             let _ = s.doc.move_tab(tab, if c is .TabLeft { at.saturating_sub(1) } else { at + 1 })
         }
-        .Dark => s.dark = !s.dark
+        // The window's loop asks the Mac when this leaves the choice to it.
+        .Look(l) => { s.look = l; s.dark = l is .Dark }
+        .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page })
+        .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page })
+        .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, ..s.sheet().page })
         .Panel(p) => { s.panel = if s.panel == p { .None } else { p }; open_form(mut s) }
         .Chart(k) => insert_chart(mut s, k)
         .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })
@@ -149,6 +153,12 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     s.sync_field()
     s.limit_scroll()
     if !s.is_editing() { cmds.focus(grid_id()) }
+}
+
+priv fn set_page(mut s: State, page: calc.PageSetup) {
+    let sheet = s.doc.layout(s.tab)
+    sheet.page = page
+    let _ = s.doc.set_sheet(s.tab, sheet, s.area)
 }
 
 priv fn plain_patch() -> calc.Patch {

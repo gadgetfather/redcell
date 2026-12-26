@@ -601,6 +601,7 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
     let anchor: Vec<u64> = []
     let charts: Vec<(calc.Chart, Vec<u64>)> = []
     let frozen = false
+    let fits = false
     let pane: (u64, u64) = (0, 0)
     let opened = false
     while record_at(all, at) is .Some(found) {
@@ -699,6 +700,16 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
             0x23E => frozen = r.u16(0) & 8 != 0
             0x41 => pane = (r.u16(0), r.u16(2))
             0x12 => if r.u16(0) != 0 { p.lose("Sheet protection") }
+            0x81 => fits = r.u16(0) & 0x100 != 0
+            // The paper and which way up it is, unless the file says it never had a printer.
+            0xA1 => {
+                let flags = r.u16(10)
+                if flags & 4 == 0 {
+                    for k in calc.PAPERS { if k.excel == r.u16(0).to_u32() { s.page.paper = k.kind } }
+                    if flags & 0x42 == 0 { s.page.turn = .Sideways }
+                }
+                s.page.fit = fits && r.u16(6) == 1
+            }
             0x1C => p.lose("Comments")
             0x1B8 => p.lose("Links on cells")
             0xB0 => p.lose("Pivot tables, which keep their values")

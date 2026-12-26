@@ -290,7 +290,11 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
     let s = d.layout(tab)
     let o = std.bytes.Bytes.new()
     o.push_str("$HEAD<worksheet xmlns=\"$MAIN\" xmlns:r=\"$REL\">")
-    if s.filter.is_some() { o.push_str("<sheetPr filterMode=\"1\"/>") }
+    if s.filter.is_some() || s.page.fit {
+        o.push_str("<sheetPr${if s.filter.is_some() { " filterMode=\"1\"" } else { "" }}>")
+        if s.page.fit { o.push_str("<pageSetUpPr fitToPage=\"1\"/>") }
+        o.push_str("</sheetPr>")
+    }
     o.push_str("<sheetViews><sheetView workbookViewId=\"0\">")
     if s.frozen_rows + s.frozen_cols > 0 {
         o.push_str("<pane")
@@ -319,6 +323,13 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
         o.push_str("</dataValidations>")
     }
     o.push_str("<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>")
+    if s.page != (calc.PageSetup {}) {
+        o.push_str("<pageSetup")
+        for p in calc.PAPERS { if p.kind == s.page.paper { o.push_str(" paperSize=\"${p.excel}\"") } }
+        if s.page.fit { o.push_str(" fitToWidth=\"1\" fitToHeight=\"0\"") }
+        if !(s.page.turn is .Auto) { o.push_str(if s.page.turn is .Sideways { " orientation=\"landscape\"" } else { " orientation=\"portrait\"" }) }
+        o.push_str("/>")
+    }
     if !s.charts.is_empty() { o.push_str("<drawing r:id=\"rId1\"/>") }
     o.push_str("</worksheet>")
     o

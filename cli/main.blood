@@ -67,7 +67,7 @@ fn store(d: calc.Doc, path: str, sheet: str) needs { std.sys.Fs } fails { Stop }
     let tab = d.book.tabs()[0]
     if !sheet.is_empty() { tab = d.book.tab_named(sheet) ?? fail Stop.Because("There is no sheet named \"$sheet\".") }
     let only: Option<u32> = if sheet.is_empty() { .None } else { .Some(tab) }
-    let data = if kind is .Pdf { files.print(d, only, files.plain_name(path), extra_fonts(d, only)) catch { e => fail Stop.Because("$path: ${e.text()}") } }
+    let data = if kind is .Pdf { files.print(d, only, calc.Paper {}, files.plain_name(path), extra_fonts(d, only)) catch { e => fail Stop.Because("$path: ${e.text()}") } }
         else { files.save(d, kind, tab) catch { e => fail Stop.Because("$path: ${e.text()}") } }
     std.sys.Fs.write_atomic(path, data) catch { e => fail Stop.Because(io_text(e)) }
 }

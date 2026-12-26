@@ -11,6 +11,14 @@ pub extern service Bar {
     fn next() -> i32 = "redcell_menu_next"
 }
 
+/// Choices the person made for the whole Mac.
+pub extern service System {
+    @target(os = "macos", os = "linux")
+    fn dark() -> i32 = "redcell_is_dark"
+    @target(os = "macos", os = "linux")
+    fn paper() -> u32 = "redcell_paper"
+}
+
 /// The fonts on this computer.
 pub extern service Faces {
     @target(os = "macos", os = "linux")

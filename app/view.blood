@@ -278,7 +278,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), gap()
             act("Save", "\u{2318}S", .Save), act("Save as\u{2026}", "\u{21E7}\u{2318}S", .SaveAs), gap()
             act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "", .Export(4)), gap()
-            act("Print\u{2026}", "\u{2318}P", .Print)
+            under("Page setup", .Page), act("Print\u{2026}", "\u{2318}P", .Print)
         ]
         .Edit => [
             // The window library puts Undo, Redo, Cut, Copy, Paste and Select All above these.
@@ -299,8 +299,23 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .View => [
             act("Freeze above and left of this cell", "", .Freeze), act("Unfreeze", "", .Unfreeze), gap()
             act("Show hidden rows and columns", "", .ShowHidden), gap()
-            Item { on: s.dark, ..act("Dark", "", .Dark) }
+            under("Appearance", .Look)
         ]
+        .Look => [
+            Item { on: s.look is .Auto, ..act("Same as the Mac", "", .Look(.Auto)) }, Item { on: s.look is .Light, ..act("Light", "", .Look(.Light)) }, Item { on: s.look is .Dark, ..act("Dark", "", .Look(.Dark)) }
+        ]
+        .Page => {
+            let page = s.sheet().page
+            let out = [Item { on: page.paper is .Auto, ..act("Printer's paper", "", .Paper(.Auto)) }]
+            for p in calc.PAPERS { out.push(Item { on: page.paper == p.kind, ..act(p.name, "", .Paper(p.kind)) }) }
+            out.push(gap())
+            out.push(Item { on: page.turn is .Auto, ..act("Turn wide sheets", "", .Turn(.Auto)) })
+            out.push(Item { on: page.turn is .Upright, ..act("Portrait", "", .Turn(.Upright)) })
+            out.push(Item { on: page.turn is .Sideways, ..act("Landscape", "", .Turn(.Sideways)) })
+            out.push(gap())
+            out.push(Item { on: page.fit, ..act("Fit all columns on one page", "", .FitWidth) })
+            out
+        }
         .Help => [act("Keyboard shortcuts", "", .Shortcuts), gap(), act("Buy the maker a coffee\u{2026}", "", .Support)]
         .FormatMenu => [
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }

@@ -23,6 +23,38 @@ pub struct Page { pub w: f32, pub h: f32, pub marks: Vec<Mark> }
 @derive(Copy, Eq, Show)
 pub struct Paper { pub w: f32 = 595.28, pub h: f32 = 841.89, pub margin: f32 = 40.0 }
 
+@derive(Copy, Eq, Show)
+pub enum PaperKind { Auto, A3, A4, A5, Letter, Legal, Tabloid }
+
+@derive(Copy, Eq, Show)
+pub enum Turn { Auto, Upright, Sideways }
+
+/// How a tab goes on paper. Left alone, it uses the printer's paper, and turns it when the tab is wide.
+@derive(Copy, Eq, Show)
+pub struct PageSetup {
+    pub paper: PaperKind = .Auto
+    pub turn: Turn = .Auto
+    /// Makes the tab as small as it takes for every column to share a page.
+    pub fit: bool = false
+}
+
+/// A size of paper, in points, and its number in Excel's files.
+pub struct PaperSize { pub kind: PaperKind, pub name: str, pub w: f32, pub h: f32, pub excel: u32 }
+
+pub const PAPERS: [PaperSize; 6] = [
+    PaperSize { kind: .A3, name: "A3", w: 841.89, h: 1190.55, excel: 8 }, PaperSize { kind: .A4, name: "A4", w: 595.28, h: 841.89, excel: 9 }
+    PaperSize { kind: .A5, name: "A5", w: 419.53, h: 595.28, excel: 11 }, PaperSize { kind: .Letter, name: "Letter", w: 612.0, h: 792.0, excel: 1 }
+    PaperSize { kind: .Legal, name: "Legal", w: 612.0, h: 1008.0, excel: 5 }, PaperSize { kind: .Tabloid, name: "Tabloid", w: 792.0, h: 1224.0, excel: 3 }
+]
+
+/// The paper with these sides in points, whichever way it is turned.
+pub fn paper_sized(w: f64, h: f64) -> PaperKind {
+    for p in PAPERS {
+        if (std.num.min(w, h) - p.w.to_f64()).abs() < 6.0 && (std.num.max(w, h) - p.h.to_f64()).abs() < 6.0 { return p.kind }
+    }
+    .Auto
+}
+
 /// More pages than this is a mistake rather than a wish.
 pub const MAX_PAGES: u64 = 5_000
 
@@ -208,11 +240,12 @@ priv fn tab_pages(d: Doc, paper: Paper, tab: u32, mut out: Vec<Page>) {
     let (wide, tall) = (s.cols.start(cols), s.rows.start(rows))
     if wide <= 0.0 || tall <= 0.0 { return }
     // Turn the paper when the sheet is too wide for it standing up.
-    let (pw, ph) = (paper.w, paper.h)
-    if wide * 0.65 > (paper.w - 2.0 * paper.margin).to_f64() && paper.w < paper.h { pw = paper.h; ph = paper.w }
+    let (pw, ph) = (std.num.min(paper.w, paper.h), std.num.max(paper.w, paper.h))
+    for p in PAPERS { if p.kind == s.page.paper { pw = p.w; ph = p.h } }
+    if s.page.turn is .Sideways || (s.page.turn is .Auto && wide * 0.65 > (pw - 2.0 * paper.margin).to_f64()) { std.mem.swap(mut pw, mut ph) }
     let room_w = (pw - 2.0 * paper.margin).to_f64()
     let room_h = (ph - 2.0 * paper.margin - FOOT).to_f64()
-    let scale = std.num.clamp(room_w / wide, LEAST.to_f64(), FULL.to_f64())
+    let scale = std.num.clamp(room_w / wide, if s.page.fit { 0.1 } else { LEAST.to_f64() }, FULL.to_f64())
     let across = spans(s.cols, cols, s.frozen_cols, room_w / scale, keep_cols)
     let down = spans(s.rows, rows, s.frozen_rows, room_h / scale, keep_rows)
     let total = across.len() * down.len()

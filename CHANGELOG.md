@@ -12,5 +12,6 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Opening LibreOffice and OpenOffice `.ods` files.
 - Opening and saving `.xlsx`, CSV, TSV and Redcell's own JSON format, and saving Markdown.
 - The `redcell` command and MCP server.
-- PDF files, and printing on a Mac.
+- PDF files, and printing on a Mac, with the paper and its direction chosen for each sheet.
+- Light and dark, following the Mac.
 - The app: menu bar, grid, tabs, formatting with fonts, charts, highlights, input rules and pivot tables.

@@ -13,6 +13,7 @@ pub struct Sheet {
     /// Rows and columns that stay in view.
     pub frozen_rows: u32 = 0
     pub frozen_cols: u32 = 0
+    pub page: PageSetup = PageSetup {}
     /// Cells shown as one. The top left cell holds the content.
     pub merges: Vec<Area> = []
     /// Styles of whole columns, by local column: a cell without a style of its own shows this.

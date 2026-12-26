@@ -25,6 +25,13 @@ static NSData *g_marks = nil;
     item.state = (mark & 1) ? NSControlStateValueOn : NSControlStateValueOff;
     return (mark & 2) == 0;
 }
+
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    (void)path; (void)object; (void)change; (void)context;
+    // No line has this number: it only wakes the app, which then asks again.
+    int32_t number = INT32_MAX;
+    (void)!write(g_pipe[1], &number, sizeof number);
+}
 @end
 
 static RedcellMenu *g_target = nil;
@@ -90,6 +97,7 @@ int32_t redcell_menu_install(const uint8_t *spec, uint64_t len) {
             (void)fcntl(g_pipe[i], F_SETFD, FD_CLOEXEC);
         }
         g_target = [[RedcellMenu alloc] init];
+        [NSApp addObserver:g_target forKeyPath:@"effectiveAppearance" options:0 context:NULL];
         name_app_menu([bar itemAtIndex:0].submenu);
         NSMenu *menu = nil;
         NSMutableArray<NSMenu *> *outer = [NSMutableArray array];
@@ -122,6 +130,13 @@ int32_t redcell_menu_install(const uint8_t *spec, uint64_t len) {
 
 void redcell_menu_marks(const uint8_t *marks, uint64_t len) {
     @autoreleasepool { g_marks = [NSData dataWithBytes:marks length:(NSUInteger)len]; }
+}
+
+int32_t redcell_is_dark(void) {
+    @autoreleasepool {
+        NSAppearanceName name = [NSApplication.sharedApplication.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        return [name isEqualToString:NSAppearanceNameDarkAqua];
+    }
 }
 
 int32_t redcell_menu_next(void) {

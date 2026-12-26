@@ -6,7 +6,7 @@ test "a PDF opens, and its pages hold the text" {
     let sheet = d.layout(0)
     sheet.frozen_rows = 1
     let _ = d.set_sheet(0, sheet, calc.Area.all(0))
-    let data = print(d, .None, "Test (1)", [])?
+    let data = print(d, .None, calc.Paper {}, "Test (1)", [])?
     let p = pdf.parse_doc(data)?
     let _ = pdf.check_doc(data, mut p)?
     let pages = pdf.collect_pages(data, mut p)?
@@ -20,7 +20,7 @@ test "a PDF opens, and its pages hold the text" {
 }
 
 test "an empty document has nothing to print" {
-    let why = try { let _ = print(calc.Doc.new(), .None, "", [])?; "" } catch { e => e.text() }
+    let why = try { let _ = print(calc.Doc.new(), .None, calc.Paper {}, "", [])?; "" } catch { e => e.text() }
     assert why.contains("nothing to print")
 }
 
@@ -31,7 +31,25 @@ test "every page keeps to its paper, with every row and column once" {
             if m is .Clip { x, y, w, h } && w > 200.0 { assert x >= 38.0 && y >= 38.0 && x + w <= page.w - 38.0 && y + h <= page.h - 38.0 }
         }
     }
-    assert print(d, .None, "Sample", [])?.len() > 1000
+    assert print(d, .None, calc.Paper {}, "Sample", [])?.len() > 1000
+}
+
+/// The first page's size in whole points, and how many pages a sheet of 30 columns takes.
+priv fn paged(setup: calc.PageSetup) -> (f32, f32, u64) {
+    let d = calc.Doc.new()
+    for c in 0u32..30 { let _ = d.type_in(calc.Pos.new(0, c), "$c") }
+    let s = d.layout(0)
+    s.page = setup
+    let _ = d.set_sheet(0, s, calc.Area.all(0))
+    let all = d.pages(calc.Paper {}, .None)
+    (all[0].w.round(), all[0].h.round(), all.len())
+}
+
+test "a tab can choose its paper, its way up, and to keep every column on a page" {
+    assert paged(calc.PageSetup {}) == (842.0, 595.0, 2)
+    assert paged(calc.PageSetup { turn: .Upright }) == (595.0, 842.0, 3)
+    assert paged(calc.PageSetup { paper: .Letter, fit: true }) == (792.0, 612.0, 1)
+    assert calc.paper_sized(1190.0, 842.0) == .A3 && calc.paper_sized(100.0, 100.0) == .Auto
 }
 
 test "text wraps between words, or inside one that is too long" {

@@ -14,14 +14,19 @@ pub enum Cmd {
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
     SortUp, SortDown, Filter
     NewTab, CopyTab, DeleteTab, RenameTab, TabLeft, TabRight
-    Dark, Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
+    Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
+    Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
+
+/// Light, dark, or whichever the Mac is.
+@derive(Copy, Eq, Show)
+pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
 pub enum Panel { None, Find, Highlight, Input, Pivot, Chart }
 
 @derive(Copy, Eq)
-pub enum MenuKind { File, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Cell, Tab, Choice, Filter }
+pub enum MenuKind { File, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Cell, Tab, Choice, Filter }
 
 /// Where an open menu hangs.
 @derive(Copy, Eq)
@@ -161,7 +166,10 @@ pub struct State {
     /// The file whose format the person agreed to save in, though it leaves something out.
     pub agreed: str = ""
     pub dialog: Option<Dialog> = .None
+    pub look: Look = .Auto
     pub dark: bool = false
+    /// The printer's paper, for tabs that don't choose their own.
+    pub paper: calc.Paper = calc.Paper {}
     /// Nothing changes: the window is only being drawn to a picture.
     pub still: bool = false
     /// Sum, average and count of the selection, for the status line.

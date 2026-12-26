@@ -374,6 +374,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     let marks: Vec<(f64, Node)> = []
     let drawings: Vec<str> = []
     let links = p.links(path)?
+    let fits = false
     // The first tag is the sheet itself.
     let _ = r.next()?
     while r.next()? is .Some(t) {
@@ -381,6 +382,14 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
         match r.name(t) {
             "worksheet" => {}
             "sheetData" => if t.kind is .StartTag { read_cells(mut d, mut p, mut r, mut rows, tab, s.rows.normal)? }
+            // Fitting to a number of pages is off unless the first of these says so.
+            "sheetPr" => fits = r.node(t, 0)?.at("pageSetUpPr").num("fitToPage") == .Some(1.0)
+            "pageSetup" => {
+                let n = r.node(t, 0)?
+                for p in calc.PAPERS { if n.num("paperSize") == .Some(p.excel.to_f64()) { s.page.paper = p.kind } }
+                s.page.turn = match n.attr("orientation") { "landscape" => .Sideways, "portrait" => .Upright, _ => .Auto }
+                s.page.fit = fits && (n.num("fitToWidth") ?? 1.0) == 1.0
+            }
             "sheetViews" => {
                 let pane = r.node(t, 0)?.at("sheetView/pane")
                 if pane.attr("state") == "frozen" || pane.attr("state") == "frozenSplit" {

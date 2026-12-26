@@ -19,3 +19,5 @@ uint64_t redcell_face_name(const uint8_t *family, uint64_t len, uint32_t look, u
     memcpy(out, name, n);
     return n;
 }
+int32_t redcell_is_dark(void) { return 0; }
+uint32_t redcell_paper(void) { return 0; }

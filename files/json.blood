@@ -184,12 +184,33 @@ priv fn note_style(mut slots: Map<u32, u32>, mut styles: Vec<u32>, look: u32) {
     slots.insert(look, styles.len().to_u32())
 }
 
+priv fn paper_name(k: calc.PaperKind) -> Option<str> {
+    for p in calc.PAPERS { if p.kind == k { return .Some(p.name.clone()) } }
+    .None
+}
+
+/// How a tab goes on paper, which edits describe in the same way as files.
+fn page_of(n: std.json.DocNode) -> calc.PageSetup {
+    let out = calc.PageSetup { fit: yes(n, "fitWidth"), turn: match text(n, "orientation") { "landscape" => .Sideways, "portrait" => .Upright, _ => .Auto } }
+    let name = std.text.lower(text(n, "paper"))
+    for p in calc.PAPERS { if std.text.lower(p.name) == name { out.paper = p.kind } }
+    out
+}
+
 priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
     let s = d.layout(tab)
     o.open('{')
     o.key("name"); std.json.push_str(mut o.b, d.book.tab_name(tab))
     if s.frozen_rows > 0 { o.key("frozenRows"); o.b.push_u64(s.frozen_rows.to_u64()) }
     if s.frozen_cols > 0 { o.key("frozenColumns"); o.b.push_u64(s.frozen_cols.to_u64()) }
+    if s.page != (calc.PageSetup {}) {
+        o.key("page")
+        o.open('{')
+        if paper_name(s.page.paper) is .Some(name) { o.str("paper", name) }
+        if !(s.page.turn is .Auto) { o.str("orientation", if s.page.turn is .Sideways { "landscape" } else { "portrait" }) }
+        o.yes("fitWidth", s.page.fit)
+        o.shut('}')
+    }
     if s.rows.normal != calc.ROW_HEIGHT { o.key("rowHeight"); push_num(mut o.b, s.rows.normal.to_f64()) }
     if s.cols.normal != calc.COL_WIDTH { o.key("columnWidth"); push_num(mut o.b, s.cols.normal.to_f64()) }
     write_axis(mut o, s.rows, Map.new(), true)
@@ -455,6 +476,7 @@ priv fn look(n: std.json.DocNode, styles: Vec<u32>) -> u32 {
 
 priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u32>) fails { Error } {
     let s = calc.Sheet { frozen_rows: count(n, "frozenRows", 1000), frozen_cols: count(n, "frozenColumns", 1000) }
+    if n.get("page") is .Some(p) { s.page = page_of(p) }
     if number(n, "rowHeight") is .Some(h) && h >= 1.0 && h < 5000.0 { s.rows.normal = h.to_f32() }
     if number(n, "columnWidth") is .Some(w) && w >= 1.0 && w < 5000.0 { s.cols.normal = w.to_f32() }
     let rows: Vec<calc.Line> = []

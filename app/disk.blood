@@ -26,7 +26,7 @@ fn leave(mut s: State, next: Next) {
 /// Puts another document in the window.
 fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
     let now = s.doc.book.now
-    s = State { doc: move d, path: path.clone(), dark: s.dark, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
+    s = State { doc: move d, path: path.clone(), look: s.look, dark: s.dark, paper: s.paper, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
     s.doc.tick(now)
     s.tab = s.doc.book.tabs()[0]
     let first = calc.Pos.on(s.tab, 0, 0)
@@ -71,10 +71,10 @@ fn store(mut s: State, path: str, export: bool) -> bool needs { std.sys.Fs } {
 /// The document as pages, or nothing and a message with `trouble` for its title.
 fn as_pdf(mut s: State, trouble: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     s.note = ""
-    let odd = files.odd_letters(s.doc.pages(calc.Paper {}, .None))
+    let odd = files.odd_letters(s.doc.pages(s.paper, .None))
     let fonts: Vec<Vec<u8>> = []
     if !odd.is_empty() { for p in files.FONT_PATHS { fonts.push(std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }) } }
-    let out = files.print(s.doc, .None, files.plain_name(s.path ?? "Untitled"), fonts) catch { e => { tell(mut s, trouble, [e.text()]); return .None } }
+    let out = files.print(s.doc, .None, s.paper, files.plain_name(s.path ?? "Untitled"), fonts) catch { e => { tell(mut s, trouble, [e.text()]); return .None } }
     for t in files.letter_losses(odd, fonts) { s.note.push(" "); s.note.push(t) }
     .Some(out)
 }

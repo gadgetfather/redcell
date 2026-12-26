@@ -117,7 +117,7 @@ pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
         .Csv => write_table(d, tab, ',')
         .Tsv => write_table(d, tab, '\t')
         .Markdown => write_markdown(d)
-        .Pdf => print(d, .None, "", [])?
+        .Pdf => print(d, .None, calc.Paper {}, "", [])?
     }
 }
 
@@ -142,9 +142,9 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
     }
 }
 
-/// A document, or one of its tabs, as a PDF. `fonts` are files to look in for letters that Helvetica lacks.
-pub fn print(d: calc.Doc, tab: Option<u32>, title: str, fonts: Vec<Vec<u8>>) -> Vec<u8> fails { Error } {
-    write_pdf(d.pages(calc.Paper {}, tab), title, open_fonts(fonts))?
+/// A document, or one of its tabs, as a PDF. `paper` is for tabs that don't choose their own, and `fonts` are files to look in for letters that Helvetica lacks.
+pub fn print(d: calc.Doc, tab: Option<u32>, paper: calc.Paper, title: str, fonts: Vec<Vec<u8>>) -> Vec<u8> fails { Error } {
+    write_pdf(d.pages(paper, tab), title, open_fonts(fonts))?
 }
 
 /// The font files that Redcell can take letters from.

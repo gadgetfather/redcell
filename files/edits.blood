@@ -322,6 +322,14 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
             s.frozen_cols = count(e, "columns", 100)
             let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
         }
+        "page" => {
+            let tab = find_area(d, "", sheet)?.tab()
+            let s = d.layout(tab)
+            s.page = page_of(e)
+            let name = text(e, "paper")
+            done(name.is_empty() || std.text.lower(name) == "automatic" || !(s.page.paper is .Auto), "Paper is A3, A4, A5, Letter, Legal, Tabloid or automatic.")?
+            let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
+        }
         "size" => {
             let tab = find_area(d, "", sheet)?.tab()
             let s = d.layout(tab)

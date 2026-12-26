@@ -38,6 +38,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `frozenRows`, `frozenColumns`, and `rowHeight`, `columnWidth` for lines without a size of their own
 - `rows`: `{"row": 3, "height": 40, "hidden": true, "style": 1}`
 - `columns`: `{"column": "B", "width": 120}`, with the same extras
+- `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page
 - `merged`: a list of ranges
 - `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column
 - `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`
