@@ -1,0 +1,177 @@
+/// Charts on the sheet: drawing them, and moving, sizing and changing them.
+namespace redcell
+
+/// Where a chart is on screen, from the grid's top left corner.
+fn State.chart_rect(s: State, c: calc.Chart) -> ui.Rect {
+    let (dx, dy, dw, dh) = match s.drag {
+        .MoveChart { grab: _, by } if s.chart == .Some(c.id) => (by.0, by.1, 0.0f32, 0.0f32)
+        .SizeChart { grab: _, by } if s.chart == .Some(c.id) => (0.0f32, 0.0f32, by.0, by.1)
+        _ => (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    }
+    let x = (HEAD_W.to_f64() + c.x - s.scroll_x).to_f32() + dx
+    let y = (HEAD_H.to_f64() + c.y - s.scroll_y).to_f32() + dy
+    ui.Rect.new(x, y, std.num.max(c.w.to_f32() + dw, 120.0), std.num.max(c.h.to_f32() + dh, 90.0))
+}
+
+fn State.picked_chart(s: State) -> Option<calc.Chart> {
+    let id = s.chart?
+    for c in s.sheet().charts { if c.id == id { return .Some(c.clone()) } }
+    .None
+}
+
+/// The chart under the pointer, and whether the pointer is on the corner that sizes it.
+fn State.chart_at(s: State, x: f32, y: f32) -> Option<(u32, bool)> {
+    if x < HEAD_W || y < HEAD_H { return .None }
+    let i = s.sheet().charts.len()
+    while i > 0 {
+        i -= 1
+        let c = s.sheet().charts[i].clone()
+        let r = s.chart_rect(c)
+        if x >= r.x && x <= r.right() + 4.0 && y >= r.y && y <= r.bottom() + 4.0 {
+            return .Some((c.id, s.chart == .Some(c.id) && x > r.right() - 14.0 && y > r.bottom() - 14.0))
+        }
+    }
+    .None
+}
+
+/// Changes the picked chart as one edit.
+fn change_chart(mut s: State, f: |calc.Chart| -> calc.Chart) {
+    let Some(id) = s.chart else { return }
+    let sheet = s.doc.layout(s.tab)
+    let changed = false
+    for i in 0..sheet.charts.len() {
+        if sheet.charts[i].id != id { continue }
+        let new = f(sheet.charts[i].clone())
+        if new != sheet.charts[i] { sheet.charts[i] = new; changed = true }
+    }
+    if changed { let _ = s.doc.set_sheet(s.tab, sheet, s.area) }
+}
+
+fn pick_chart(mut s: State, id: Option<u32>) {
+    s.chart = id
+    s.title = if s.picked_chart() is .Some(c) { c.title.clone() } else { "" }
+    if id.is_none() && s.panel is .Chart { s.panel = .None }
+}
+
+fn delete_chart(mut s: State) {
+    let Some(id) = s.chart else { return }
+    let sheet = s.doc.layout(s.tab)
+    sheet.charts.retain { c => c.id != id }
+    let _ = s.doc.set_sheet(s.tab, sheet, s.area)
+    pick_chart(mut s, .None)
+}
+
+fn insert_chart(mut s: State, kind: calc.ChartKind) {
+    let a = table_at(s)
+    let c = s.doc.new_chart(a, kind)
+    // Beside the data if that is in view, or else inside the window.
+    let seen = s.scroll_x + (s.grid_w - HEAD_W).to_f64()
+    if c.x + c.w * 0.6 > seen { c.x = std.num.max(seen - c.w - 24.0, s.scroll_x + 24.0) }
+    let low = s.scroll_y + (s.grid_h - HEAD_H).to_f64()
+    if c.y + c.h * 0.6 > low || c.y < s.scroll_y { c.y = std.num.max(low - c.h - 24.0, s.scroll_y + 24.0) }
+    let sheet = s.doc.layout(s.tab)
+    sheet.charts.push(c.clone())
+    let _ = s.doc.set_sheet(s.tab, sheet, a)
+    pick_chart(mut s, .Some(c.id))
+    s.panel = .Chart
+}
+
+priv fn ink_of(p: calc.Paint, c: Colors, dark: bool) -> ui.Color {
+    match p {
+        .Series(i) => ui.Color.from_rgb(calc.series_ink(i.to_u64(), dark), 1.0)
+        .Text => c.text, .Muted => c.muted, .Grid => c.line, .Page => c.page
+    }
+}
+
+/// Draws the charts of the open tab over its cells.
+fn draw_charts(s: State, mut v: ui.View<Msg>, c: Colors, p: ui.Rect) {
+    if s.sheet().charts.is_empty() { return }
+    // Charts slide under frozen rows and columns, but only once the sheet has scrolled.
+    let x0 = if s.scroll_x > 0.0 { p.x } else { HEAD_W }
+    let y0 = if s.scroll_y > 0.0 { p.y } else { HEAD_H }
+    let (outer, inner) = open_at(mut v, "charts", x0, y0, p.right() - x0, p.bottom() - y0)
+    for i in 0..s.sheet().charts.len() {
+        let chart = s.sheet().charts[i].clone()
+        let r = s.chart_rect(chart)
+        if r.right() < x0 || r.x > p.right() || r.bottom() < y0 || r.y > p.bottom() { continue }
+        let picked = s.chart == .Some(chart.id)
+        let place = v.open_stack("chart$i", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x - x0, top: r.y - y0, right: 0.0, bottom: 0.0 } })
+        let clip = v.style(ui.Style { bg: .Some(c.page), radius: 8.0, border_w: if picked { 2.0 } else { 1.0 }, border: .Some(if picked { c.accent } else { c.edge }), clip_children: true })
+        v.stack("card", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: clip }) { mut v => draw_shapes(mut v, s.doc.plot(chart, r.w, r.h), c, s.dark, r) }
+        v.end(move place)
+        if picked {
+            let grip = v.open_stack("grip$i", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.right() - x0 - 7.0, top: r.bottom() - y0 - 7.0, right: 0.0, bottom: 0.0 } })
+            v.rect("dot", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(c.accent), radius: 5.0, border_w: 2.0, border: .Some(c.page) }) })
+            v.end(move grip)
+        }
+    }
+    v.end(move inner)
+    v.end(move outer)
+}
+
+/// Straight strokes a canvas holds before the next one takes over.
+priv const STROKES: u64 = 200
+
+priv fn draw_shapes(mut v: ui.View<Msg>, shapes: Vec<calc.Shape>, c: Colors, dark: bool, r: ui.Rect) {
+    let mesh: Vec<ui.engine.TriInst> = []
+    let lines: Vec<(f32, f32, f32, f32, f32, ui.Color)> = []
+    v.stack("flat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for sh in shapes {
+            match sh {
+                .Rect { x, y, w, h, radius, paint } => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: ink_of(paint, c, dark), radius }) }
+                .Line { a, b, width, paint } => {
+                    let ink = ink_of(paint, c, dark)
+                    let level = a.1 == b.1
+                    if (paint is .Grid | .Muted) && (level || a.0 == b.0) {
+                        let at = if level { ui.Rect.new(a.0, a.1.round() - 0.5, b.0 - a.0, width) } else { ui.Rect.new(a.0.round() - 0.5, a.1, width, b.1 - a.1) }
+                        let _ = v.paint_rect(ui.PaintRect { at, fill: ink })
+                    } else { lines.push((a.0, a.1, b.0, b.1, width, ink)) }
+                }
+                .Patch { a, b, c: d, paint, fade } => {
+                    // The edges inside a slice or an area stay sharp, or each would show as a faint line.
+                    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA | (if fade < 1.0 { ui.engine.TRI_SHARP_BC } else { 0u32 })
+                    mesh.push(ui.engine.tri_solid(a.0, a.1, b.0, b.1, d.0, d.1, ink_of(paint, c, dark), fade, ui.engine.NO_CLIP, sharp))
+                }
+                .Label { x, y, w, side, size, strong, text, paint } => {
+                    let align: ui.TextAlign = match side { .Left => .Left, .Center => .Center, .Right => .Right }
+                    let font = ui.Font { size_pt: size, face: if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, align, explicit_face: true, tabular_digits: true }
+                    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, size * 1.35), color: ink_of(paint, c, dark), font })
+                }
+            }
+        }
+    }
+    if !mesh.is_empty() { v.stack("mesh", ui.Box { w: .Fill, h: .Fill }) { mut v => v.tris(mesh.view_of()) } }
+    let from: u64 = 0
+    while from < lines.len() {
+        let to = std.num.min(from + STROKES, lines.len())
+        v.canvas("lines$from", ui.Size { w: r.w, h: r.h }, { mut k, _t =>
+            for i in from..to {
+                let l = lines[i]
+                k.line(ui.canvas.Pt.new(l.0, l.1), ui.canvas.Pt.new(l.2, l.3), ui.canvas.StrokeStyle { width: l.4, ink: l.5, caps: ui.CAP_ROUND })
+            }
+        })
+        from = to
+    }
+}
+
+/// The panel for the picked chart.
+fn draw_chart_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let Some(chart) = s.picked_chart() else { return }
+    section(mut v, c, "Title")
+    v.field("title", "Chart title", s.title, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c) }, { move t => .ChartTitle(t) })
+    v.on_key(.Enter, ui.Mods {}, .ChartTitled)
+    section(mut v, c, "Kind")
+    let kinds: [(str, calc.ChartKind); 6] = [("Column", .Column), ("Bar", .Bar), ("Line", .Line), ("Area", .Area), ("Pie", .Pie), ("Scatter", .Scatter)]
+    let list: Vec<Pick> = []
+    for k in kinds { list.push(Pick { label: k.0, on: chart.kind == k.1, msg: .Do(.ChartKind(k.1)) }) }
+    choices(mut v, c, "kind", 3, list)
+    if !(chart.kind is .Pie | .Scatter | .Line) {
+        tick(mut v, c, "stack", "Stack series", chart.stacked, .Do(.ChartStack))
+    }
+    section(mut v, c, "Data")
+    let names: str = ""
+    for x in chart.series { if !names.is_empty() { names.push(", ") }; names.push(s.doc.area_text(x.values, s.tab)) }
+    v.text_box("from", names, .Fill, .Hug, v.style(ui.Style { color: .Some(c.muted) }))
+    ui.kit.button(mut v, "use", "Use the selected cells", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Do(.ChartData))
+    ui.kit.button(mut v, "drop", "Delete chart", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Do(.ChartDelete))
+}

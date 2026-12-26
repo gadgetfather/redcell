@@ -35,19 +35,6 @@ fn colors(dark: bool) -> Colors {
 
 fn text_size(s: calc.Style) -> f32 { if s.size == 0 { 13.0 } else { s.size.to_f32() } }
 
-/// A width text surely fits in, without asking the font: wide letters count for more.
-fn rough_width(t: str, size: f32) -> f32 {
-    let em: f32 = 0.0
-    for c in t.chars() {
-        em += if c >= 0x2e80 { 1.05 }
-            else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 0.95 }
-            else if c >= 'A' && c <= 'Z' { 0.75 }
-            else if c == 'i' || c == 'l' || c == 'j' || c == '.' || c == ',' || c == ' ' || c == '\'' { 0.34 }
-            else { 0.65 }
-    }
-    em * size
-}
-
 fn cell_font(s: calc.Style, align: ui.TextAlign) -> ui.Font {
     let face = if s.italic { ui.FACE_USER } else if s.bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
     ui.Font { size_pt: text_size(s), face, align, explicit_face: true, tabular_digits: true }
@@ -80,6 +67,7 @@ fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
         if fr > 0 { draw_pane(s, mut v, c, facts, "top", Pane { y: HEAD_H, h: fh, r0: 0, r1: fr - 1, ..main }) }
         if fc > 0 { draw_pane(s, mut v, c, facts, "left", Pane { x: HEAD_W, w: fw, c0: 0, c1: fc - 1, ..main }) }
         if fr > 0 && fc > 0 { draw_pane(s, mut v, c, facts, "corner", Pane { x: HEAD_W, y: HEAD_H, w: fw, h: fh, r0: 0, r1: fr - 1, c0: 0, c1: fc - 1 }) }
+        draw_charts(s, mut v, c, ui.Rect.new(main.x, main.y, main.w, main.h))
         draw_heads(s, mut v, c, main)
         if s.editing is .Quick | .Full { bar: false } { if s.cursor.tab() == s.tab { draw_editor(s, mut v, c, w) } }
     }
@@ -98,7 +86,7 @@ priv fn rect_mark(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.
 }
 
 /// A group at a place inside the grid that clips what it draws.
-priv fn open_at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32) -> (ui.Group, ui.Group) {
+fn open_at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32) -> (ui.Group, ui.Group) {
     let outer = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
     let clip = v.style(ui.Style { clip_children: true })
     let inner = v.open_stack("in", ui.Box { w: .Fixed(std.num.max(w, 0.0)), h: .Fixed(std.num.max(h, 0.0)), style: clip })
@@ -268,7 +256,7 @@ priv fn draw_cell(
     let line = size * 1.3
     let y = if r.h < ROOMY { r.y + (r.h - line) / 2.0 - 0.5 } else { r.y + 3.0 }
     let at = ui.Rect.new(r.x + 4.0, y, room - extra, line)
-    let wide = rough_width(text, size)
+    let wide = calc.rough_width(text, size)
     let fits = wide <= at.w || v.measure_text(text, font) <= at.w
     if look.underline || look.strike {
         let w = std.num.min(v.measure_text(text, font), at.w)
@@ -364,12 +352,21 @@ priv fn draw_selection(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
     if s.clip is .Some(k) && k.area.tab() == s.tab { frame(s, mut v, k.area, p, c.muted, false) }
     if s.fill_to is .Some(a) { if a != s.area { frame(s, mut v, a, p, c.muted, false) } }
     if s.area.tab() != s.tab || (s.is_editing() && s.cursor.tab() != s.tab) { return }
+    if s.chart.is_some() { return }
+    inner_line(s, mut v, c, p)
     frame(s, mut v, s.area, p, c.accent, false)
     if s.area != s.doc.merged(s.cursor) { frame(s, mut v, s.doc.merged(s.cursor), p, c.accent, false) }
     if !s.is_editing() {
         let r = s.rect_of(s.area)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.right() - p.x - 4.5, r.bottom() - p.y - 4.5, 7.0, 7.0), fill: c.accent, border_w: 1.0, border_color: c.page, radius: 1.5 })
     }
+}
+
+/// A thin line inside the selection, so its outline also shows on a cell filled with a like colour.
+priv fn inner_line(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
+    let r = s.rect_of(s.area)
+    let (x, y, w, h) = (r.x - p.x + 1.0, r.y - p.y + 1.0, std.num.min(r.w, 5000.0) - 3.0, std.num.min(r.h, 5000.0) - 3.0)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: c.page.with_alpha(0.0), border_w: 1.0, border_color: c.page.with_alpha(0.8) })
 }
 
 /// Outlines an area, two points thick.
@@ -455,7 +452,7 @@ priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
     let r = s.rect_of(s.doc.merged(s.cursor))
     let look = s.doc.style(s.cursor)
     let font = ui.Font { size_pt: text_size(look), face: if look.bold { ui.FACE_SEMIBOLD } else { 0 }, explicit_face: true }
-    let want = std.num.max(r.w + 1.0, rough_width(s.field.value, text_size(look)) + 24.0)
+    let want = std.num.max(r.w + 1.0, calc.rough_width(s.field.value, text_size(look)) + 24.0)
     let w = std.num.max(std.num.min(want, grid_w - r.x - 4.0), std.num.min(r.w, 60.0))
     let box = ui.Style { bg: .Some(c.page), border: .Some(c.accent), border_w: 2.0, font, color: .Some(c.text), pad: ui.Insets.xy(3.0, 0.0) }
     v.stack("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(r.x - 1.0, 0.0), top: std.num.max(r.y - 1.0, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>

@@ -102,7 +102,7 @@ test "formula bar edits the active cell" {
 test "menus run commands" {
     let h = Hand.new([("A1", "b"), ("A2", "a")])
     h.click("A1")
-    let r = h.w.rect_of(ui.key("root").child("page").child("tools").child("Data")) ?? ui.Rect.zero()
+    let r = h.w.rect_of(ui.key("root").child("page").child("menubar").child("Data")) ?? ui.Rect.zero()
     h.send(.Down { x: r.x + 5.0, y: r.y + 5.0 })
     h.send(.Up { x: r.x + 5.0, y: r.y + 5.0 })
     assert h.s.menu.is_some()
@@ -130,4 +130,28 @@ test "scrolling far down, and back with the keyboard" {
     assert h.s.cursor == at("A500000")
     h.send(.Key { key: .Home, mods: ui.Mods { cmd: true } })
     assert h.s.cursor == at("A1") && h.s.scroll_y == 0.0
+}
+
+test "charts are picked, moved, sized and deleted" {
+    let h = Hand.new([("A1", "Jan"), ("A2", "Feb"), ("B1", "4"), ("B2", "7")])
+    let _ = h.s.doc.set_sheet(0, calc.Sheet { charts: [calc.Chart { x: 300.0, y: 100.0, w: 300.0, h: 200.0, ..h.s.doc.new_chart(calc.Area.of(at("A1"), at("B2")), .Column) }], ..calc.Sheet {} }, h.s.area)
+    h.show()
+    let g = h.w.rect_of(grid_id()) ?? ui.Rect.zero()
+    let (x, y) = (g.x + HEAD_W, g.y + HEAD_H)
+    h.drag((x + 400.0, y + 150.0), (x + 420.0, y + 130.0))
+    let c = h.s.sheet().charts[0].clone()
+    assert c.x == 320.0
+    assert c.y == 80.0
+    assert h.s.chart == .Some(c.id)
+    h.drag((x + 620.0, y + 280.0), (x + 660.0, y + 310.0))
+    let c = h.s.sheet().charts[0].clone()
+    assert c.w == 340.0
+    assert c.h == 230.0
+    h.key(.Delete)
+    assert h.s.sheet().charts.is_empty()
+    assert h.shown("B1") == "4"
+    h.cmd('z')
+    assert h.s.sheet().charts.len() == 1
+    h.click("A1")
+    assert h.s.chart.is_none()
 }

@@ -112,7 +112,17 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         }
         .Dark => s.dark = !s.dark
         .Panel(p) => s.panel = if s.panel == p { .None } else { p }
-        .Chart(_) => {}
+        .Chart(k) => insert_chart(mut s, k)
+        .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })
+        .ChartStack => change_chart(mut s, { x => calc.Chart { stacked: !x.stacked, ..x.clone() } })
+        .ChartData => {
+            let from = table_at(s)
+            if s.picked_chart() is .Some(old) {
+                let new = s.doc.chart_of(from, old.kind)
+                change_chart(mut s, { x => calc.Chart { labels: new.labels, series: new.series.clone(), ..x.clone() } })
+            }
+        }
+        .ChartDelete => delete_chart(mut s)
     }
     s.sync_field()
     s.limit_scroll()

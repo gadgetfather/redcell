@@ -133,6 +133,14 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
         return
     }
     if !(button is .Left) { return }
+    if s.chart_at(e.x, e.y) is .Some(at) {
+        pick_chart(mut s, .Some(at.0))
+        s.drag = if at.1 { .SizeChart { grab: (e.x, e.y), by: (0.0, 0.0) } } else { .MoveChart { grab: (e.x, e.y), by: (0.0, 0.0) } }
+        if clicks >= 2 { s.panel = .Chart }
+        cmds.focus(grid_id())
+        return
+    }
+    pick_chart(mut s, .None)
     match hit {
         .Corner => s.select(calc.Pos.on(s.tab, 0, 0), calc.Pos.on(s.tab, last_row, last_col))
         .Col(c) => {
@@ -199,7 +207,7 @@ priv fn fit_col(mut s: State, col: u32) {
     let widest: f32 = 0.0
     let first = calc.Pos.on(s.tab, 0, col)
     s.doc.book.each_used(calc.Area.of(first, calc.Pos.on(s.tab, (calc.MAX_ROWS - 1).to_u32(), col))) { p =>
-        if s.doc.merged(p).cols() == 1 { widest = std.num.max(widest, rough_width(s.doc.shown(p), text_size(s.doc.style(p)))) }
+        if s.doc.merged(p).cols() == 1 { widest = std.num.max(widest, calc.rough_width(s.doc.shown(p), text_size(s.doc.style(p)))) }
     }
     if widest == 0.0 { return }
     let sheet = s.doc.layout(s.tab)
@@ -211,6 +219,8 @@ priv fn drag_to(mut s: State, x: f32, y: f32) {
     if s.drag is .None { return }
     if s.drag is .SizeCol { grab, .. } { s.sizing = std.num.clamp(x - grab, 12.0, 2000.0); return }
     if s.drag is .SizeRow { grab, .. } { s.sizing = std.num.clamp(y - grab, 10.0, 1000.0); return }
+    if s.drag is .MoveChart { grab, .. } { s.drag = .MoveChart { grab, by: (x - grab.0, y - grab.1) }; return }
+    if s.drag is .SizeChart { grab, .. } { s.drag = .SizeChart { grab, by: (x - grab.0, y - grab.1) }; return }
     // Past an edge, the sheet scrolls under the pointer.
     if y > s.grid_h { s.scroll_y += (y - s.grid_h).to_f64() } else if y < HEAD_H { s.scroll_y += (y - HEAD_H).to_f64() }
     if x > s.grid_w { s.scroll_x += (x - s.grid_w).to_f64() } else if x < HEAD_W { s.scroll_x += (x - HEAD_W).to_f64() }
@@ -237,6 +247,15 @@ priv fn drag_to(mut s: State, x: f32, y: f32) {
 
 priv fn release(mut s: State, x: f32, y: f32) {
     let drag = s.drag
+    if drag is .MoveChart { by, .. } | .SizeChart { by, .. } && s.picked_chart() is .Some(c) {
+        // What is on screen now is what the chart becomes.
+        let r = s.chart_rect(c)
+        s.drag = .None
+        if by.0.abs() + by.1.abs() < 2.0 { return }
+        let (left, top) = (s.scroll_x - HEAD_W.to_f64(), s.scroll_y - HEAD_H.to_f64())
+        change_chart(mut s, { k => calc.Chart { x: std.num.max(r.x.to_f64() + left, 0.0), y: std.num.max(r.y.to_f64() + top, 0.0), w: r.w.to_f64(), h: r.h.to_f64(), ..k.clone() } })
+        return
+    }
     s.drag = .None
     match drag {
         .Fill => {
@@ -263,6 +282,11 @@ priv fn release(mut s: State, x: f32, y: f32) {
 }
 
 priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    if s.chart.is_some() {
+        if key is .Backspace | .Delete { delete_chart(mut s); return }
+        pick_chart(mut s, .None)
+        if key is .Escape { return }
+    }
     let way: Way = match key { .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down, _ => .Stay }
     if !(way is .Stay) {
         // With shift, the far corner moves and the active cell stays.
