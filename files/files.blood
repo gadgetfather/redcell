@@ -6,6 +6,8 @@ pub enum Kind {
     /// Redcell's own format: JSON that keeps everything. See `docs/format.md`.
     Redcell
     Xlsx
+    /// LibreOffice and OpenOffice. It can be opened, not saved.
+    Ods
     Csv
     Tsv
     /// Tables in Markdown, for reading. It cannot be opened again.
@@ -24,8 +26,10 @@ pub enum Error {
     Locked
     /// Something that cannot be done: what and why.
     Refused(str)
-    /// The format can be written but not read, or the other way round.
+    /// The format can be written but not read.
     OneWay
+    /// The format can be read but not written.
+    OnlyOpens
 }
 
 /// What went wrong, for a person.
@@ -36,6 +40,7 @@ pub fn Error.text(e: Error) -> str {
         .Locked => "This file has a password. Remove the password in the app that made it, then open it here."
         .Refused(why) => why.clone()
         .OneWay => "Redcell can write this kind of file but not open it."
+        .OnlyOpens => "Redcell can open this kind of file but not save it. Save it as .xlsx or .redcell instead."
     }
 }
 
@@ -46,6 +51,7 @@ pub fn kind_of(path: str) -> Option<Kind> {
     match ending {
         "redcell" | "json" => .Some(.Redcell)
         "xlsx" | "xlsm" | "xltx" => .Some(.Xlsx)
+        "ods" | "ots" => .Some(.Ods)
         "csv" => .Some(.Csv)
         "tsv" | "tab" | "txt" => .Some(.Tsv)
         "md" | "markdown" => .Some(.Markdown)
@@ -57,17 +63,20 @@ pub fn kind_of(path: str) -> Option<Kind> {
 /// Whether saving in a format keeps all of a document.
 pub fn Kind.is_lossless(k: Kind) -> bool { k is .Redcell }
 
+/// Whether documents can be saved in a format.
+pub fn Kind.saves(k: Kind) -> bool { !(k is .Ods) }
+
 /// Reads a document. The bytes decide the format; the name settles only what they leave open.
 /// What the document cannot hold is listed in its `losses`.
 pub fn open(data: [u8], path: str) -> calc.Doc fails { Error } {
-    if starts(data, "PK\x03\x04") { return read_xlsx(data)? }
+    if starts(data, "PK\x03\x04") { return read_zip(data)? }
     // The container of old Excel files, and of new ones with a password.
     if data.len > 8 && data[0] == 0xD0 && data[1] == 0xCF && data[2] == 0x11 && data[3] == 0xE0 { fail Error.Unknown }
     match kind_of(path) {
         .Some(.Redcell) => read_json(data)?
         .Some(.Tsv) => read_table(data, '\t')?
         .Some(.Csv) => read_table(data, 0)?
-        .Some(.Xlsx) => fail Error.Broken("it is not a workbook inside")
+        .Some(.Xlsx) | .Some(.Ods) => fail Error.Broken("it is not a workbook inside")
         .Some(.Markdown) | .Some(.Pdf) => fail Error.OneWay
         .None => {
             if data.len > 0 && (data[0] == '{' || data[0] == '[') { return read_json(data)? }
@@ -86,6 +95,7 @@ pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
     match kind {
         .Redcell => write_json(d)
         .Xlsx => write_xlsx(d)?
+        .Ods => fail Error.OnlyOpens
         .Csv => write_table(d, tab, ',')
         .Tsv => write_table(d, tab, '\t')
         .Markdown => write_markdown(d)
@@ -98,6 +108,7 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
     match kind {
         .Redcell => []
         .Xlsx => xlsx_losses(d)
+        .Ods => []
         .Pdf => ["A PDF can't be opened as a spreadsheet again."]
         .Csv | .Tsv | .Markdown => {
             let out: Vec<str> = []

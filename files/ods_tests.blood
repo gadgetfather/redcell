@@ -1,0 +1,55 @@
+namespace files
+
+priv const SPACES: str = r#"xmlns:office="o" xmlns:table="t" xmlns:text="x" xmlns:style="s" xmlns:fo="f" xmlns:number="n" xmlns:calcext="c" xmlns:config="g" xmlns:draw="d" xmlns:chart="h" xmlns:xlink="l" xmlns:svg="v" xmlns:manifest="m""#
+
+/// An OpenDocument spreadsheet from its parts, in the shape LibreOffice writes.
+fn ods_of(parts: Vec<(str, str)>) -> Vec<u8> fails { Error } {
+    let z = zip.Archive.new()
+    z.put("mimetype", std.bytes.of_str("application/vnd.oasis.opendocument.spreadsheet"), .Stored) catch { _ => fail Error.Unknown }
+    for p in parts { z.put(p.0, std.bytes.of_str(p.1.replace("SPACES", SPACES)), .Deflated) catch { _ => fail Error.Unknown } }
+    zip.Archive.to_bytes(z)
+}
+
+priv const CONTENT: str = r##"<?xml version="1.0"?><office:document-content SPACES><office:automatic-styles>
+<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="2in"/></style:style>
+<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="0.5in"/></style:style>
+<number:percentage-style style:name="N1"><number:number number:decimal-places="1" number:min-integer-digits="1"/><number:text>%</number:text></number:percentage-style>
+<style:style style:name="bold" style:family="table-cell" style:parent-style-name="Default"><style:table-cell-properties fo:background-color="#ffcc00"/><style:text-properties fo:font-weight="bold" fo:color="#102030"/></style:style>
+<style:style style:name="share" style:family="table-cell" style:data-style-name="N1"/>
+</office:automatic-styles><office:body><office:spreadsheet>
+<table:content-validations><table:content-validation table:name="v1" table:condition="of:cell-content-is-in-list(&quot;Yes&quot;;&quot;No&quot;)"/></table:content-validations>
+<table:table table:name="My costs">
+<table:table-column table:style-name="co1"/><table:table-column table:number-columns-repeated="16383"/>
+<table:table-row table:style-name="ro1"><table:table-cell table:style-name="bold" office:value-type="string"><text:p>Two<text:s text:c="2"/>words</text:p><text:p>below</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="1.5" table:number-columns-repeated="3"><text:p>1.5</text:p></table:table-cell></table:table-row>
+<table:table-row><table:table-cell table:style-name="share" office:value-type="percentage" office:value="0.125"><text:p>12.5%</text:p></table:table-cell><table:table-cell table:formula="of:=SUM([.B1:.D1];2)" office:value-type="float" office:value="6.5"><text:p>6.5</text:p></table:table-cell><table:table-cell table:formula="of:=[$'It''s'.$A1]*2" office:value-type="float" office:value="14"/></table:table-row>
+<table:table-row table:number-rows-repeated="2"><table:table-cell office:value-type="date" office:date-value="2026-12-26"/><table:table-cell office:value-type="boolean" office:boolean-value="true"/><table:table-cell table:content-validation-name="v1"/></table:table-row>
+<table:table-row table:visibility="collapse"><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="1" office:value-type="string"><text:p>joined</text:p></table:table-cell><table:covered-table-cell/></table:table-row>
+<table:table-row table:number-rows-repeated="1048571"><table:table-cell table:style-name="bold" table:number-columns-repeated="16384"/></table:table-row>
+<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="'My costs'.B1:'My costs'.D1"><calcext:condition calcext:apply-style-name="Good" calcext:value="&gt;1"/></calcext:conditional-format></calcext:conditional-formats>
+</table:table>
+<table:table table:name="It's"><table:table-row><table:table-cell office:value-type="float" office:value="7"/></table:table-row></table:table>
+<table:data-pilot-tables/>
+</office:spreadsheet></office:body></office:document-content>"##
+
+priv const STYLES: str = r##"<office:document-styles SPACES><office:styles><style:style style:name="Default" style:family="table-cell"/><style:style style:name="Good" style:family="table-cell"><style:table-cell-properties fo:background-color="#ccffcc"/></style:style></office:styles></office:document-styles>"##
+
+priv const SETTINGS: str = r#"<office:document-settings SPACES><office:settings><config:config-item-set><config:config-item-map-indexed config:name="Views"><config:config-item-map-entry><config:config-item-map-named config:name="Tables"><config:config-item-map-entry config:name="My costs"><config:config-item config:name="HorizontalSplitMode">2</config:config-item><config:config-item config:name="VerticalSplitMode">2</config:config-item><config:config-item config:name="HorizontalSplitPosition">1</config:config-item><config:config-item config:name="VerticalSplitPosition">2</config:config-item></config:config-item-map-entry></config:config-item-map-named></config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set></office:settings></office:document-settings>"#
+
+test "LibreOffice files open with their formulas and looks" {
+    let d = open(ods_of([("content.xml", CONTENT), ("styles.xml", STYLES), ("settings.xml", SETTINGS)])?, "a.ods")?
+    assert d.book.tabs().len() == 2
+    let text = std.text.from_utf8_lossy(write_json(d))
+    let missing: Vec<str> = []
+    for part in ["Two  words\\nbelow", "\"=SUM(B1:D1,2)\"", "\"='It''s'!$$A1*2\"", "\"name\": \"My costs\"", "\"frozenRows\": 2", "\"frozenColumns\": 1", "\"bold\": true", "#ffcc00", "#102030", "#ccffcc", "\"greater\"", "\"Yes\"", "\"A5:B5\"", "46382"] {
+        if !text.contains(part) { missing.push(part.clone()) }
+    }
+    assert missing == []
+    assert d.losses == ["Pivot tables, which keep their values."]
+}
+
+test "OpenDocument files that can't be opened say why" {
+    let locked = ods_of([("META-INF/manifest.xml", r#"<manifest:manifest SPACES><manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data/></manifest:file-entry></manifest:manifest>"#), ("content.xml", "x")])?
+    assert (try open(locked, "a.ods")) is .Err(.Locked)
+    assert (try open(ods_of([("content.xml", "<office:document-content SPACES><office:body>")])?, "a.ods")) is .Err(.Broken(_))
+    assert (try save(calc.Doc.new(), .Ods, 0)) is .Err(.OnlyOpens)
+}

@@ -10,7 +10,7 @@ struct FindArgs { file: str, text: str, formulas: Option<bool> }
 @derive(std.Json)
 struct ConvertArgs { from: str, to: str, sheet: Option<str> }
 
-priv const FILE: str = r#""file":{"type":"string","description":"Path to a .xlsx, .csv, .tsv, .json or .redcell file"}"#
+priv const FILE: str = r#""file":{"type":"string","description":"Path to a .xlsx, .ods (to read only), .csv, .tsv, .json or .redcell file"}"#
 
 priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
     mcp.Catalog.new(tools: [
