@@ -100,7 +100,8 @@ fn plain(d: calc.Doc, p: calc.Pos) -> str {
                 return calc.Value.Num(x).show_as(calc.Style { format: f })
             }
             let s: str = ""
-            calc.push_general(mut s, x)
+            // A result such as 0.1+0.2 is written as 0.3, but a number someone put in keeps every digit.
+            if x == x.trunc() || d.book.content(p) is .Formula(_) { calc.push_general(mut s, x) } else { s.push_f64_shortest_compact(x) }
             s
         }
         .Empty => ""

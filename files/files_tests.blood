@@ -6,12 +6,12 @@ fn text_of(v: Vec<u8>) -> str { std.text.from_utf8_lossy(v) }
 
 test "Redcell's own format keeps everything" {
     let d = sample()
-    let raw = save(d, .Redcell, 0)
+    let raw = save(d, .Redcell, 0)?
     let back = open(raw, "x.redcell")?
     assert difference(d, back) == ""
     assert back.losses.is_empty()
     // The same document gives the same bytes, so files compare well in git.
-    assert text_of(save(back, .Redcell, 0)) == text_of(raw)
+    assert text_of(save(back, .Redcell, 0)?) == text_of(raw)
 }
 
 test "a hand-written document" {
@@ -21,7 +21,7 @@ test "a hand-written document" {
 
 test "JSON from elsewhere opens as a table" {
     let d = open(bytes("[{\"a\": 1, \"b\": \"x\"}, {\"b\": true, \"c\": [1, 2]}]"), "x.json")?
-    assert text_of(save(d, .Csv, 0)) == "a,b,c\r\n1,x,\r\n,TRUE,\"[1, 2]\"\r\n"
+    assert text_of(save(d, .Csv, 0)?) == "a,b,c\r\n1,x,\r\n,TRUE,\"[1, 2]\"\r\n"
 }
 
 test "broken documents say so" {
@@ -35,10 +35,15 @@ test "CSV" {
     let d = open(bytes("\u{FEFF}Name;Cost\r\n\"Smith; J\";$$1,200.50\r\n\"two\nlines\";2026-01-31"), "x.csv")?
     assert d.shown(calc.Pos.new(1, 0)) == "Smith; J"
     assert d.shown(calc.Pos.new(1, 1)) == "$$1,200.50"
-    assert text_of(save(d, .Csv, 0)) == "Name,Cost\r\nSmith; J,1200.5\r\n\"two\nlines\",2026-01-31\r\n"
+    assert text_of(save(d, .Csv, 0)?) == "Name,Cost\r\nSmith; J,1200.5\r\n\"two\nlines\",2026-01-31\r\n"
     assert open(bytes("a\tb"), "x.tsv")?.shown(calc.Pos.new(0, 1)) == "b"
     assert open([0x63, 0x61, 0x66, 0xE9], "x.csv")?.shown(calc.Pos.new(0, 0)) == "caf\u{E9}"
     assert open([0xFF, 0xFE, 0x68, 0, 0x69, 0], "x.csv")?.shown(calc.Pos.new(0, 0)) == "hi"
+}
+
+test "CSV keeps every digit" {
+    let d = open(bytes("0.1234567890123456,1e-7,=0.1+0.2"), "x.csv")?
+    assert text_of(save(d, .Csv, 0)?) == "0.1234567890123456,1e-7,0.3\r\n"
 }
 
 test "Markdown" {
@@ -47,7 +52,7 @@ test "Markdown" {
     let _ = d.type_in(calc.Pos.new(0, 1), "Cost")
     let _ = d.type_in(calc.Pos.new(1, 0), "a|b")
     let _ = d.type_in(calc.Pos.new(1, 1), "$$5")
-    assert text_of(save(d, .Markdown, 0)) == "## Sheet 1\n\n| Item | Cost |\n| --- | ---: |\n| a\\|b | $$5.00 |\n"
+    assert text_of(save(d, .Markdown, 0)?) == "## Sheet 1\n\n| Item | Cost |\n| --- | ---: |\n| a\\|b | $$5.00 |\n"
 }
 
 /// The sample without its pivot table, which Excel files get as values.
@@ -60,7 +65,7 @@ fn plain_sample() -> calc.Doc {
 
 test "Excel files keep everything but pivot tables" {
     let d = plain_sample()
-    let back = open(save(d, .Xlsx, 0), "x.xlsx")?
+    let back = open(save(d, .Xlsx, 0)?, "x.xlsx")?
     assert difference(d, back) == ""
     assert back.losses.is_empty()
     assert xlsx_losses(sample()).len() == 1

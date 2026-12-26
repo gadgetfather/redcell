@@ -42,12 +42,11 @@ priv fn Strings.of(mut s: Strings, t: str) -> u32 {
     n
 }
 
-priv fn put_part(mut z: zip.Archive, path: str, b: std.bytes.Bytes) {
-    // Only a repeated or unusable name can fail, and these are fixed.
-    z.put(path, b.view_of(), .Deflated) catch { _ => return }
+priv fn put_part(mut z: zip.Archive, path: str, b: std.bytes.Bytes) fails { Error } {
+    z.put(path, b.view_of(), .Deflated) catch { e => fail Error.Refused("This document is too large for an Excel file ($path: $e).") }
 }
 
-pub fn write_xlsx(d: calc.Doc) -> Vec<u8> {
+pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
     let z = zip.Archive.new()
     let styles = Styles {}
     let strings = Strings {}
@@ -67,7 +66,7 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> {
         let tab = tabs[i]
         // The first styles part must know every look, so sheets are written before it.
         let body = write_sheet_part(d, tab, mut styles, mut strings)
-        put_part(mut z, "xl/worksheets/sheet$n.xml", body)
+        put_part(mut z, "xl/worksheets/sheet$n.xml", body)?
         types.push_str("<Override PartName=\"/xl/worksheets/sheet$n.xml\" ContentType=\"$spread.worksheet+xml\"/>")
         book.push_str("<sheet")
         put_attr(mut book, "name", file_name(d, tab))
@@ -81,20 +80,20 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> {
         if d.sheet(tab).charts.is_empty() { continue }
         let sheet_rels = std.bytes.Bytes.new()
         sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\"><Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/></Relationships>")
-        put_part(mut z, "xl/worksheets/_rels/sheet$n.xml.rels", sheet_rels)
+        put_part(mut z, "xl/worksheets/_rels/sheet$n.xml.rels", sheet_rels)?
         types.push_str("<Override PartName=\"/xl/drawings/drawing$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>")
         let links = std.bytes.Bytes.new()
         links.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
         let list = d.layout(tab).charts
-        put_part(mut z, "xl/drawings/drawing$n.xml", write_drawing(d.layout(tab)))
+        put_part(mut z, "xl/drawings/drawing$n.xml", write_drawing(d.layout(tab)))?
         for k in 0..list.len() {
             charts += 1
             links.push_str("<Relationship Id=\"rId${k + 1}\" Type=\"$REL/chart\" Target=\"../charts/chart$charts.xml\"/>")
             types.push_str("<Override PartName=\"/xl/charts/chart$charts.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>")
-            put_part(mut z, "xl/charts/chart$charts.xml", write_chart(d, list[k]))
+            put_part(mut z, "xl/charts/chart$charts.xml", write_chart(d, list[k]))?
         }
         links.push_str("</Relationships>")
-        put_part(mut z, "xl/drawings/_rels/drawing$n.xml.rels", links)
+        put_part(mut z, "xl/drawings/_rels/drawing$n.xml.rels", links)?
     }
     let n = tabs.len()
     book.push_str("</sheets>")
@@ -103,14 +102,14 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> {
     book.push_str("<calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/></workbook>")
     rels.push_str("<Relationship Id=\"rId${n + 1}\" Type=\"$REL/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId${n + 2}\" Type=\"$REL/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>")
     types.push_str("</Types>")
-    put_part(mut z, "xl/workbook.xml", book)
-    put_part(mut z, "xl/_rels/workbook.xml.rels", rels)
-    put_part(mut z, "xl/styles.xml", write_styles(d, styles))
-    put_part(mut z, "xl/sharedStrings.xml", write_strings(strings))
-    put_part(mut z, "[Content_Types].xml", types)
+    put_part(mut z, "xl/workbook.xml", book)?
+    put_part(mut z, "xl/_rels/workbook.xml.rels", rels)?
+    put_part(mut z, "xl/styles.xml", write_styles(d, styles))?
+    put_part(mut z, "xl/sharedStrings.xml", write_strings(strings))?
+    put_part(mut z, "[Content_Types].xml", types)?
     let root = std.bytes.Bytes.new()
     root.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\"><Relationship Id=\"rId1\" Type=\"$REL/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
-    put_part(mut z, "_rels/.rels", root)
+    put_part(mut z, "_rels/.rels", root)?
     zip.Archive.to_bytes(z)
 }
 
@@ -550,6 +549,8 @@ priv fn put_title(mut o: std.bytes.Bytes, t: str) {
     o.push_str("</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>")
 }
 
+priv fn rgb_hex(rgb: u32) -> str { hex(rgb)[1..].clone() }
+
 priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
     let o = std.bytes.Bytes.new()
     o.push_str("$HEAD<c:chartSpace xmlns:c=\"$DRAW/chart\" xmlns:a=\"$DRAW/main\" xmlns:r=\"$REL\"><c:chart>")
@@ -568,8 +569,15 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
         o.push_str("<c:ser><c:idx val=\"$i\"/><c:order val=\"$i\"/>")
         if s.name_at is .Some(a) { o.push_str("<c:tx>"); put_ref(mut o, d, a, false); o.push_str("</c:tx>") }
         else if !s.name.is_empty() { o.push_str("<c:tx><c:v>"); put_text(mut o, s.name); o.push_str("</c:v></c:tx>") }
-        // Points alone, as Redcell draws them.
-        if scatter { o.push_str("<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>") }
+        let fill = "<a:solidFill><a:srgbClr val=\"${rgb_hex(calc.series_ink(i, false))}\"/></a:solidFill>"
+        // A scatter chart is points alone, as Redcell draws it.
+        if scatter { o.push_str("<c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"7\"/><c:spPr>$fill</c:spPr></c:marker>") }
+        else if c.kind is .Line { o.push_str("<c:spPr><a:ln w=\"25400\" cap=\"rnd\">$fill<a:round/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>") }
+        else if c.kind is .Pie {
+            for k in 0..std.num.min(s.values.rows() * s.values.cols(), 256) {
+                o.push_str("<c:dPt><c:idx val=\"$k\"/><c:spPr><a:solidFill><a:srgbClr val=\"${rgb_hex(calc.series_ink(k, false))}\"/></a:solidFill></c:spPr></c:dPt>")
+            }
+        } else { o.push_str("<c:spPr>$fill</c:spPr>") }
         if c.labels is .Some(a) {
             o.push_str(if scatter { "<c:xVal>" } else { "<c:cat>" })
             put_ref(mut o, d, a, scatter)
@@ -577,7 +585,10 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
         }
         o.push_str(if scatter { "<c:yVal>" } else { "<c:val>" })
         put_ref(mut o, d, s.values, true)
-        o.push_str(if scatter { "</c:yVal></c:ser>" } else { "</c:val></c:ser>" })
+        o.push_str(if scatter { "</c:yVal>" } else { "</c:val>" })
+        // Without this, some apps bend the lines.
+        if scatter || c.kind is .Line { o.push_str("<c:smooth val=\"0\"/>") }
+        o.push_str("</c:ser>")
     }
     if flat { o.push_str("<c:gapWidth val=\"60\"/>") }
     if flat && c.stacked { o.push_str("<c:overlap val=\"100\"/>") }
@@ -588,10 +599,10 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
         let (low, side) = if c.kind is .Bar { ("l", "b") } else { ("b", "l") }
         let axis = if scatter { "valAx" } else { "catAx" }
         o.push_str("<c:$axis><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$low\"/><c:crossAx val=\"2\"/></c:$axis>")
-        o.push_str("<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/><c:majorGridlines/><c:crossAx val=\"1\"/></c:valAx>")
+        o.push_str("<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/><c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"E1E1E1\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:crossAx val=\"1\"/></c:valAx>")
     }
     o.push_str("</c:plotArea>")
     if c.series.len() > 1 || c.kind is .Pie { o.push_str("<c:legend><c:legendPos val=\"r\"/><c:overlay val=\"0\"/></c:legend>") }
-    o.push_str("<c:plotVisOnly val=\"1\"/></c:chart></c:chartSpace>")
+    o.push_str("<c:plotVisOnly val=\"1\"/></c:chart><c:spPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"D0D0D0\"/></a:solidFill></a:ln></c:spPr></c:chartSpace>")
     o
 }

@@ -20,6 +20,8 @@ pub enum Error {
     Broken(str)
     /// The file needs a password.
     Locked
+    /// Something that cannot be done: what and why.
+    Refused(str)
     /// The format can be written but not read, or the other way round.
     OneWay
 }
@@ -30,6 +32,7 @@ pub fn Error.text(e: Error) -> str {
         .Unknown => "Redcell can't read this kind of file."
         .Broken(where_) => "This file is damaged: $where_."
         .Locked => "This file has a password. Remove the password in the app that made it, then open it here."
+        .Refused(why) => why.clone()
         .OneWay => "Redcell can write this kind of file but not open it."
     }
 }
@@ -76,12 +79,31 @@ priv fn starts(data: [u8], with: str) -> bool {
 }
 
 /// Writes a document. Formats that hold a single table take the tab `tab`.
-pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> {
+pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
     match kind {
         .Redcell => write_json(d)
-        .Xlsx => write_xlsx(d)
+        .Xlsx => write_xlsx(d)?
         .Csv => write_table(d, tab, ',')
         .Tsv => write_table(d, tab, '\t')
         .Markdown => write_markdown(d)
+    }
+}
+
+/// What saving in a format leaves out, in words. Empty when the file will hold everything.
+pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
+    match kind {
+        .Redcell => []
+        .Xlsx => xlsx_losses(d)
+        .Csv | .Tsv | .Markdown => {
+            let out: Vec<str> = []
+            let used: u64 = 0
+            for tab in d.book.tabs() {
+                if d.used(calc.Area.all(tab)).is_some() { used += 1 }
+            }
+            if used > 1 && !(kind is .Markdown) { out.push("Only one sheet is saved.") }
+            if d.book.formula_count() > 0 { out.push("Formulas are saved as their values.") }
+            out.push("Formatting is not saved.")
+            out
+        }
     }
 }

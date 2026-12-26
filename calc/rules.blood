@@ -226,6 +226,14 @@ pub struct Pivot {
     pub summary: Summary = .Sum
 }
 
+/// The colour of a chart's series, or of a pie's slice, as 0xRRGGBB. The order keeps neighbours
+/// apart for people with colour-blindness, so take them in order.
+pub fn series_ink(i: u64, dark: bool) -> u32 {
+    let light: [u32; 8] = [0x257DE0, 0xF47230, 0x00B894, 0xF2A600, 0xEE7FAC, 0x008A17, 0x6A4CE2, 0xEC4647]
+    let on_dark: [u32; 8] = [0x338CED, 0xE76624, 0x00A888, 0xD28E05, 0xE24D8B, 0x0AAC23, 0x9887EF, 0xEB6263]
+    if dark { on_dark[i % 8] } else { light[i % 8] }
+}
+
 /// A chart of an area, as someone means it when they select a table: text in its first row and first
 /// column become names, and series run along the longer side.
 pub fn Doc.chart_of(d: Doc, area: Area, kind: ChartKind) -> Chart {
