@@ -106,6 +106,9 @@ priv fn State.refer_ends(s: State, at: u64) -> bool { s.field.selection.start() 
 /// Keys the grid acts on itself. Others go on to the window's shortcuts.
 fn grid_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
     if key is .Left | .Right | .Up | .Down | .Home | .End | .PageUp | .PageDown { return true }
+    if key is .Backspace | .Delete && mods.cmd { return mods.opt || mods.ctrl }
+    if key is .Enter && mods.opt { return false }
+    if key is .Space && mods.ctrl { return !mods.cmd }
     if mods.cmd || mods.ctrl { return false }
     key is .Enter | .Tab | .Escape | .Backspace | .Delete | .Space | .F { n: 2 }
 }
@@ -132,7 +135,7 @@ fn on_grid(mut s: State, e: ui.InputEvent, mut cmds: ui.Cmds<Msg>) {
             s.edit(.Some(text.clone()), .Quick)
             cmds.focus(cell_field_id())
         }
-        .Key { key, .. } => on_key(mut s, key, e.mods, mut cmds)
+        .Key { key, .. } => on_key(mut s, key, e.mods, (e.rect.x, e.rect.y), mut cmds)
         _ => {}
     }
 }
@@ -225,6 +228,7 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
         .Handle => { s.drag = .Fill; s.fill_to = .Some(s.area) }
         .Cell(p) => {
             if clicks >= 2 {
+                if s.doc.merged(p).first() != s.cursor { s.select(p, p) }
                 s.edit(.None, .Full { bar: false })
                 cmds.focus(cell_field_id())
                 return
@@ -232,9 +236,7 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
             if s.doc.input_rule(p) is .Some(r) && !e.mods.shift {
                 if r.accept is .Checkbox {
                     s.select(p, p)
-                    let on = s.doc.book.value(p) == .Bool(true)
-                    let _ = s.doc.type_in(p, if on { "FALSE" } else { "TRUE" })
-                    s.sync_field()
+                    let _ = turn_checkbox(mut s, p)
                     return
                 }
                 let box = s.rect_of(s.doc.merged(p))
@@ -255,6 +257,26 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
             s.drag = .Select
         }
     }
+}
+
+/// Ticks or clears a checkbox. Answers false if the cell has none.
+priv fn turn_checkbox(mut s: State, p: calc.Pos) -> bool {
+    if s.doc.input_rule(p) is .Some(r) && r.accept is .Checkbox {
+        let on = s.doc.book.value(p) == .Bool(true)
+        let _ = s.doc.type_in(p, if on { "FALSE" } else { "TRUE" })
+        s.sync_field()
+        return true
+    }
+    false
+}
+
+/// Opens the list of the active cell. Answers false if it has none.
+priv fn open_choices(mut s: State, at: (f32, f32)) -> bool {
+    if !(s.doc.input_rule(s.cursor) is .Some(r) && r.accept is .OneOf(_) | .OneIn(_)) { return false }
+    let box = s.rect_of(s.doc.merged(s.cursor))
+    s.menu_row = .None
+    s.menu = .Some(MenuAt { kind: .Choice, x: at.0 + box.x, y: at.1 + box.bottom() })
+    true
 }
 
 /// The selected cell nearest to a place.
@@ -418,31 +440,42 @@ priv fn release(mut s: State, e: ui.InputEvent) {
     }
 }
 
-priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+/// `at` is where the grid is in the window.
+priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, at: (f32, f32), mut cmds: ui.Cmds<Msg>) {
     if s.chart.is_some() {
         if key is .Backspace | .Delete { delete_chart(mut s); return }
         pick_chart(mut s, .None)
         if key is .Escape { return }
     }
+    // Control-Page Down and Up go through the sheets, as in Excel.
+    if mods.ctrl && key is .PageDown | .PageUp { run(mut s, .NextTab(key is .PageDown), mut cmds); return }
+    // Option-Down opens the list of a cell.
+    if key is .Down && mods.opt && open_choices(mut s, at) { return }
     let way: Way = match key { .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down, _ => .Stay }
     if !(way is .Stay) {
         // With shift, the far corner moves and the active cell stays.
         let from = if mods.shift { far_corner(s) } else { s.cursor }
-        let to = if mods.cmd { s.leap(from, way) } else { s.step(from, way) }
+        let to = if mods.cmd || mods.ctrl { s.leap(from, way) } else { s.step(from, way) }
         if mods.shift { let a = s.anchor; s.aim(a, to) } else { s.select(to, to) }
         s.reveal(to)
         return
     }
     match key {
-        .Enter => { if s.area == s.doc.merged(s.cursor) { s.edit(.None, .Full { bar: false }); cmds.focus(cell_field_id()) } else { update(mut s, .Commit(if mods.shift { .Up } else { .Down }), mut cmds) } }
+        // As in Excel and Numbers, Return moves on. Option-Return edits, and is one of the window's shortcuts.
+        .Enter => update(mut s, .Commit(if mods.shift { .Up } else { .Down }), mut cmds)
         .Tab => update(mut s, .Commit(if mods.shift { .Left } else { .Right }), mut cmds)
         .Escape => { s.clip = .None; let c = s.cursor; s.select(c, c) }
-        .Backspace | .Delete => run(mut s, .Clear, mut cmds)
-        .Space => { s.edit(.Some(" "), .Quick); cmds.focus(cell_field_id()) }
+        .Backspace | .Delete => run(mut s, if mods.cmd && mods.opt { .DeleteRows } else if mods.cmd { .DeleteCols } else { .Clear }, mut cmds)
+        .Space if mods.shift || mods.ctrl => run(mut s, if mods.shift { .PickRows } else { .PickCols }, mut cmds)
+        .Space => {
+            if turn_checkbox(mut s, s.cursor) || open_choices(mut s, at) { return }
+            s.edit(.Some(" "), .Quick)
+            cmds.focus(cell_field_id())
+        }
         .F { .. } => { s.edit(.None, .Full { bar: false }); cmds.focus(cell_field_id()) }
         .Home | .End => {
             let (rows, cols) = s.doc.book.extent(s.tab)
-            let row = if key is .Home { if mods.cmd { 0 } else { s.cursor.row } } else if mods.cmd { rows.saturating_sub(1).to_u32() } else { s.cursor.row }
+            let row = if key is .Home { if mods.cmd || mods.ctrl { 0 } else { s.cursor.row } } else if mods.cmd || mods.ctrl { rows.saturating_sub(1).to_u32() } else { s.cursor.row }
             let col = if key is .Home { 0 } else { cols.saturating_sub(1).to_u32() }
             let to = calc.Pos.on(s.tab, row, col)
             if mods.shift { let a = s.anchor; s.aim(a, to) } else { s.select(to, to) }

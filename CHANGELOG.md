@@ -13,12 +13,18 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Colors on sheet tabs, and sheets without gridlines, from the menus and in every file that has them.
 - 36 more functions, among them `NETWORKDAYS.INTL`, `TREND`, `CELL`, and `DSUM` and the others that read a small table of tests.
 - Pivot tables with several values side by side, eleven kinds of summary, dates grouped by day, week, month, quarter, year or weekday, and numbers as a share of the total, their row or their column.
+- Keys that people know from Excel and Numbers: fill down and right, sum, today and the time now, whole rows and columns, number formats, going through sheets, the same in every selected cell, and more. Help > Keyboard shortcuts lists them.
+- ⌥Return starts a new line in a cell.
+- The first formula in a column of a table fills the column.
 - `(5)` is typed as -5 and `1 1/2` as one and a half, shown as a fraction.
 - `A1:C1 B1:B9` in a formula is where the ranges meet, `(A1:A3, C1:C3)` is both, and `#NULL!` says they don't touch.
 
 ### Changed
 
 - Results follow Excel where they didn't yet: dates in early 1900, `0^0`, rounding with a negative step, numbers joined to text, comparing numbers that differ only past the 15th digit, and texts such as `"5/6/2026"` read as dates the way your Mac writes them.
+- Return moves to the cell below, as in Excel and Numbers, and goes back below the column where Tab began. F2, ⌥Return or a double-click edit a cell.
+- Each sheet stays selected and scrolled where it was left.
+- Changing the text of a cell with several lines keeps its line breaks.
 - `RAND` and its kin pick again with every change.
 
 ## 0.1.0 - 2026-12-26

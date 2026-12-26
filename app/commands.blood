@@ -57,7 +57,7 @@ priv fn from_the_end(all: Vec<calc.Area>, rows: bool) -> Vec<calc.Area> {
 
 priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     // Undo in the cell editor belongs to the editor, and everything else applies to the finished cell.
-    if s.is_editing() && !(c is .Copy | .Cut | .Paste | .Pin | .Panel(.Functions)) && !s.finish() { return }
+    if s.is_editing() && !(c is .Copy | .Cut | .Paste | .Pin | .PutDate | .PutTime | .Panel(.Functions)) && !s.finish() { return }
     let a = s.area
     let tab = s.tab
     let col = a.first().local_col()
@@ -70,14 +70,16 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Save | .SaveAs | .Export(_) | .Print | .Support | .ForgetRecent => { s.asks.push(.Command(c)); return }
         .Shortcuts => {
             tell(mut s, "Keyboard shortcuts", [
-                "Return, or just type: edit the cell. Escape: leave it as it was."
-                "Tab and the arrow keys: move. Hold shift to select, or \u{2318} to jump to the edge of the data."
+                "Just type to fill a cell. F2, \u{2325}Return or a double-click: change what is in it. \u{2325}Return while typing: a new line."
+                "Return, Tab and Escape: keep it and go down, keep it and go right, or leave the cell as it was. \u{2303}Return: the same in every selected cell."
+                "Arrow keys: move. Hold shift to select, or \u{2318} to jump to the edge of the data. \u{21E7}Space and \u{2303}Space: whole rows and columns."
                 "\u{2318}-click: select separate cells, rows or columns."
                 "Drag the outline of selected cells to move them, with \u{2325} to copy. Drag the letters or numbers of selected columns or rows to move those."
                 "\u{2318}C, \u{2318}X, \u{2318}V: copy, cut, paste. \u{21E7}\u{2318}V: paste only the values."
                 "\u{2318}Z, \u{21E7}\u{2318}Z: undo, redo. \u{2318}F: find."
                 "\u{2318}B, \u{2318}I, \u{2318}U: bold, italic, underline. \u{2318}] and \u{2318}[: more and fewer decimals."
-                "\u{2318}T: new sheet. Double-click a sheet's name to rename it."
+                "\u{2318}D, \u{2318}R: fill down, right. \u{21E7}\u{2318}T: sum. \u{2303}; and \u{2318};: today, the time now. \u{2318}1: number formats. \u{21E7}\u{2318}F: filter."
+                "\u{2318}T: new sheet. \u{21E7}\u{2318}[ and \u{21E7}\u{2318}]: the sheet before and after. Double-click a sheet's name to rename it."
             ])
             return
         }
@@ -197,6 +199,35 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             let made = s.doc.tables()
             s.note = "This is now ${made[made.len() - 1].name}. Formulas can name its columns${if names { ", such as [${made[made.len() - 1].columns[0]}]" } else { "" }}."
         }
+        .FillDown | .FillRight => {
+            let down = c is .FillDown
+            let lines = if down { rows } else { cols }
+            let at = if down { a.r0 } else { col }
+            // One row takes the cells above it, as in Excel.
+            if lines == 1 && at == 0 { return }
+            let from = if down { let r = if lines == 1 { a.r0 - 1 } else { a.r0 }; calc.Area { r0: r, r1: r, ..a } } else { let k = if lines == 1 { a.c0 - 1 } else { a.c0 }; calc.Area { c0: k, c1: k, ..a } }
+            let to = if lines == 1 { a } else if down { calc.Area { r0: a.r0 + 1, ..a } } else { calc.Area { c0: a.c0 + 1, ..a } }
+            // Whole columns end where the data does.
+            if to.rows() * to.cols() > 2_000_000 { let Some(used) = s.doc.used(calc.Area.all(tab)) else { return }; to = calc.Area { r1: std.num.max(std.num.min(to.r1, used.r1), to.r0), c1: std.num.max(std.num.min(to.c1, used.c1), to.c0), ..to } }
+            let _ = s.doc.paste(to, s.doc.clip(from, false), .All)
+        }
+        .AutoSum => { auto_sum(mut s, mut cmds); return }
+        .PutDate | .PutTime => {
+            let now = s.doc.book.now
+            let text = if c is .PutDate { s.doc.date_text(now.floor()) } else { calc.show_code(.Num(now - now.floor()), "h:mm") }
+            // In the middle of typing it goes where the caret is.
+            if s.is_editing() { let _ = s.field.paste(text); return }
+            if s.doc.type_in(s.cursor, text) is .Some(why) { s.note = why }
+        }
+        .PickRows => s.select_lines(calc.Area { c0: calc.Pos.on(tab, 0, 0).col, c1: calc.Pos.on(tab, 0, (calc.MAX_COLS - 1).to_u32()).col, ..a })
+        .PickCols => s.select_lines(calc.Area { r0: 0, r1: (calc.MAX_ROWS - 1).to_u32(), ..a })
+        .Recalc => { let _ = s.doc.book.recalc_all() }
+        .NextTab(on) => {
+            let shown = s.doc.visible_tabs()
+            let at = shown.index_of(tab) ?? 0
+            let to = if on { at + 1 } else { at.saturating_sub(1) }
+            if to < shown.len() { go_to_tab(mut s, shown[to]) }
+        }
         .NewTab => { if s.doc.add_tab("Sheet ${s.doc.book.tabs().len() + 1}") is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .CopyTab => { if s.doc.copy_tab(tab) is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .DeleteTab => {
@@ -283,6 +314,47 @@ priv fn beside(s: State, tab: u32) -> u32 {
     if at > 0 { shown[at - 1] } else if shown.len() > 1 { shown[1] } else { tab }
 }
 
+/// Selects whole rows or columns, and keeps the active cell.
+priv fn State.select_lines(mut s: State, a: calc.Area) {
+    let at = s.cursor
+    s.select_area(a)
+    s.cursor = at
+    s.anchor = at
+    s.sync_field()
+}
+
+/// Sums up numbers: those above the active cell or left of it, to look over before Return, or each column of a
+/// selection, in the row below it.
+priv fn auto_sum(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let a = s.area
+    if a.rows() > 1 && a.rows() < 1_000_000 && a.cols() < 1000 {
+        // An empty last row is there for the sums.
+        let blank = true
+        for c in a.c0..=a.c1 { if !s.doc.book.is_blank(calc.Pos.new(a.r1, c)) { blank = false } }
+        let row = if blank { a.r1 } else { a.r1 + 1 }
+        let before = s.doc.edits()
+        for c in a.c0..=a.c1 {
+            let list = calc.Area { r0: a.r0, r1: row - 1, c0: c, c1: c }
+            if s.doc.book.is_blank(calc.Pos.new(row, c)) { let _ = s.doc.type_in(calc.Pos.new(row, c), "=SUM(${s.doc.area_text(list, s.tab)})") }
+        }
+        s.doc.join(s.doc.edits() - before)
+        let at = calc.Area { r0: row, r1: row, ..a }
+        s.select_area(at)
+        s.reveal(at.first())
+        return
+    }
+    let p = s.cursor
+    let text = "=SUM()"
+    let top = p.row
+    while top > 0 && s.doc.book.value(calc.Pos.new(top - 1, p.col)) is .Num(_) { top -= 1 }
+    let left = p.local_col()
+    while left > 0 && s.doc.book.value(calc.Pos.on(s.tab, p.row, left - 1)) is .Num(_) { left -= 1 }
+    if top < p.row { text = "=SUM(${s.doc.area_text(calc.Area { r0: top, r1: p.row - 1, c0: p.col, c1: p.col }, s.tab)})" }
+    else if left < p.local_col() { text = "=SUM(${s.doc.area_text(calc.Area { r0: p.row, r1: p.row, c0: calc.Pos.on(s.tab, 0, left).col, c1: p.col - 1 }, s.tab)})" }
+    s.edit(.Some(text), .Full { bar: false })
+    cmds.focus(cell_field_id())
+}
+
 /// Moves to what an undo or redo changed. The tab may be gone.
 priv fn show_change(mut s: State, a: calc.Area) {
     let order = s.doc.visible_tabs()
@@ -311,7 +383,7 @@ priv fn shape(mut s: State, m: calc.Move) {
 }
 
 /// Makes rows tall enough for the text in an area, as part of the edit before if `joined`.
-priv fn grow_rows(mut s: State, a: calc.Area, joined: bool) {
+fn grow_rows(mut s: State, a: calc.Area, joined: bool) {
     let sheet = s.doc.fit_rows(s.tab, .Some(a))
     if sheet != s.doc.layout(s.tab) { if s.doc.set_sheet(s.tab, sheet, a) && joined { s.doc.join(2) } }
 }

@@ -64,6 +64,27 @@ priv fn draw_dialog(s: State, mut v: ui.View<Msg>, c: Colors, d: Dialog) {
 }
 
 priv fn shortcuts(mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { ctrl: true }
+    let ctrl_shift = ui.Mods { ctrl: true, shift: true }
+    // Excel's, some of which come as the letter and some as what shift makes of it.
+    for m in [ui.Mods { cmd: true }, ctrl] {
+        v.key(.Char { ch: 'd' }, m, .Do(.FillDown))
+        v.key(.Char { ch: 'r' }, m, .Do(.FillRight))
+    }
+    v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, .Do(.Panel(.Number)))
+    v.key(.Char { ch: ';' }, ctrl, .Do(.PutDate))
+    v.key(.Char { ch: ';' }, ui.Mods { cmd: true }, .Do(.PutTime))
+    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindNext)
+    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .FindBack)
+    v.key(.Char { ch: '9' }, ctrl, .Do(.HideRows))
+    v.key(.Char { ch: '0' }, ctrl, .Do(.HideCols))
+    let shows: [u32; 4] = ['(', ')', '9', '0']
+    for ch in shows { v.key(.Char { ch }, ctrl_shift, .Do(.ShowHidden)) }
+    let looks: [(u32, u32, Cmd); 6] = [('$', '4', .Currency('$')), ('%', '5', .Format(.Percent)), ('!', '1', .Format(.Number)), ('#', '3', .Format(.Date)), ('@', '2', .Format(.Time)), ('~', '`', .Format(.General))]
+    for k in looks { v.key(.Char { ch: k.0 }, ctrl_shift, .Do(k.2)); v.key(.Char { ch: k.1 }, ctrl_shift, .Do(k.2)) }
+    v.key(.Enter, ui.Mods { opt: true }, .NewLine)
+    v.key(.F { n: 9 }, ui.Mods {}, .Do(.Recalc))
+    v.key(.F { n: 11 }, ui.Mods { shift: true }, .Do(.NewTab))
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { cmd: true, shift: true }
     v.key(.Char { ch: '+' }, shift, .Do(.ZoomIn))
@@ -75,7 +96,7 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
         ('b', .Bold), ('i', .Italic), ('u', .Underline), ('p', .Print), ('y', .Redo), ('t', .NewTab), (']', .MoreDecimals), ('[', .FewerDecimals),
     ]
     for k in plain { v.key(.Char { ch: k.0 }, cmd, .Do(k.1)) }
-    let more: [(u32, Cmd); 5] = [('k', .Panel(.Comment)), ('z', .Redo), ('s', .SaveAs), ('v', .PasteValues), ('x', .Strike)]
+    let more: [(u32, Cmd); 12] = [('t', .AutoSum), ('l', .Filter), ('f', .Filter), ('[', .NextTab(false)), ('{', .NextTab(false)), (']', .NextTab(true)), ('}', .NextTab(true)), ('k', .Panel(.Comment)), ('z', .Redo), ('s', .SaveAs), ('v', .PasteValues), ('x', .Strike)]
     for k in more { v.key(.Char { ch: k.0 }, shift, .Do(k.1)) }
 }
 
@@ -308,16 +329,17 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             // The window library puts Undo, Redo, Cut, Copy, Paste and Select All above these.
             act("Paste values", "\u{21E7}\u{2318}V", .PasteValues), act("Paste styles", "", .PasteStyles), gap()
             act("Clear content", "\u{232B}", .Clear), act("Clear content and style", "", .ClearAll), gap()
+            act("Fill down", "\u{2318}D", .FillDown), act("Fill right", "\u{2318}R", .FillRight), gap()
             act("Pin reference with $$", "\u{2318}4", .Pin), act("Find and replace", "\u{2318}F", .Find)
         ]
         .Insert => [
             act("Row above", "", .RowAbove), act("Row below", "", .RowBelow), act("Column before", "", .ColBefore), act("Column after", "", .ColAfter), act("Sheet", "\u{2318}T", .NewTab), gap()
             act("Column chart", "", .Chart(.Column)), act("Bar chart", "", .Chart(.Bar)), act("Line chart", "", .Chart(.Line)), act("Area chart", "", .Chart(.Area)), act("Pie chart", "", .Chart(.Pie)), act("Scatter chart", "", .Chart(.Scatter)), gap()
-            Item { on: s.doc.table_at(s.cursor).is_some(), ..act("Table", "", .Table) }, act("Function\u{2026}", "", .Panel(.Functions)), act("Name\u{2026}", "", .Panel(.Names)), act("Link\u{2026}", "\u{2318}K", .Panel(.Link)), act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
+            Item { on: s.doc.table_at(s.cursor).is_some(), ..act("Table", "", .Table) }, act("Sum", "\u{21E7}\u{2318}T", .AutoSum), act("Function\u{2026}", "", .Panel(.Functions)), act("Today", "", .PutDate), act("Time now", "", .PutTime), act("Name\u{2026}", "", .Panel(.Names)), act("Link\u{2026}", "\u{2318}K", .Panel(.Link)), act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
         ]
         .Data => [
             act("Sort A to Z", "", .SortUp), act("Sort Z to A", "", .SortDown), act("Sort by several columns\u{2026}", "", .Panel(.Sort)), gap()
-            Item { on: s.sheet().filter.is_some(), ..act("Filter", "", .Filter) }, act("Filter by rules\u{2026}", "", .Panel(.Filter)), gap()
+            Item { on: s.sheet().filter.is_some(), ..act("Filter", "\u{21E7}\u{2318}F", .Filter) }, act("Filter by rules\u{2026}", "", .Panel(.Filter)), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight)), act("Input rules\u{2026}", "", .Panel(.Input))
         ]
         .View => [

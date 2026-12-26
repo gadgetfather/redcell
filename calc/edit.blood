@@ -50,6 +50,8 @@ pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
     let new_here = d.book.is_blank(p)
     let _ = d.apply([.Cells([Saved { pos: p, content: t.content.clone(), look }])], Area.of(p, p))
     if new_here && d.grow_table(p) { d.join(2) }
+    // As in Excel, the first undo only takes back the filling.
+    if new_here && t.content is .Formula(_) { let _ = d.fill_column(p) }
     if d.book.spill_at(p) is .Some(a) && a.cols() > 1 && t.content is .Formula(src) {
         let beside: Vec<Saved> = []
         for item in d.spill_styles(p, src, a) { if d.book.look(item.0) == 0 { beside.push(Saved { pos: item.0, content: .Empty, look: d.book.look_of(item.1) }) } }

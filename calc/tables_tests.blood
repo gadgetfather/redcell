@@ -98,3 +98,17 @@ test "structured references read and write the way files do" {
     assert parts_as("SUM(T[[#This Row],[Qty]],T[[#This Row],[Unit price]],T[[#This Row],[a]:[b]])", false) == "SUM(T[@Qty],T[@[Unit price]],T[@[a]:[b]])"
     for s in ["T[#All]", "T[[#Headers],[a]]", "T[[#Headers],[#Data],[a]:[b]]", "T[a]", "T[[a]:[b]]", "\"T[a]\"&T[it''s]", "T[#Totals]"] { assert parts_as(s, true) == s && parts_as(s, false) == s }
 }
+
+test "the first formula in a table's column fills it" {
+    let d = sales()
+    let _ = d.type_in(tcell("D1"), "Total")
+    let _ = d.type_in(tcell("D3"), "=B3*C3")
+    assert d.shown(tcell("D2")) == "6" && d.shown(tcell("D3")) == "20" && d.book.content(tcell("D2")) == .Formula("=B2*C2")
+    let _ = d.undo()
+    assert d.shown(tcell("D2")) == "" && d.shown(tcell("D3")) == "20"
+    // Not over something that is there.
+    let _ = d.type_in(tcell("D2"), "note")
+    let _ = d.type_in(tcell("D3"), "")
+    let _ = d.type_in(tcell("D3"), "=B3")
+    assert d.shown(tcell("D2")) == "note"
+}

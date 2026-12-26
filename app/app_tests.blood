@@ -382,3 +382,72 @@ test "a field that the menu bar opens is reached once" {
     update(mut h.s, .Reach, mut cmds)
     assert h.s.reach.is_none()
 }
+
+fn Hand.chord(mut h: Hand, key: ui.KeyIn, mods: ui.Mods) { h.send(.Key { key, mods }) }
+
+test "Return moves on, and goes back below where Tab began" {
+    let h = Hand.new([("A1", "old")])
+    h.click("A1")
+    h.key(.Enter)
+    assert h.s.cursor == at("A2") && !h.s.is_editing()
+    h.text("a"); h.key(.Tab); h.text("b"); h.key(.Tab); h.text("c"); h.key(.Enter)
+    assert h.s.cursor == at("A3") && h.shown("C2") == "c"
+    // An arrow key in between starts afresh.
+    h.text("d"); h.key(.Tab); h.key(.Right); h.key(.Enter)
+    assert h.s.cursor == at("C4")
+    h.click("B1"); h.key(.Left)
+    h.chord(.Enter, ui.Mods { opt: true })
+    assert h.s.is_editing()
+    assert h.s.field.value == "old"
+    h.chord(.Enter, ui.Mods { opt: true })
+    h.text("more"); h.key(.Enter)
+    assert h.shown("A1") == "old\nmore" && h.s.sheet().rows.size(0) > calc.ROW_HEIGHT
+    h.cmd('z')
+    assert h.shown("A1") == "old"
+}
+
+test "Excel's keys: fill, sum, dates, whole lines, and the same in every cell" {
+    let h = Hand.new([("A1", "2"), ("A2", "3"), ("B1", "=A1*2"), ("D1", "x")])
+    let ctrl = ui.Mods { ctrl: true }
+    h.click("B2")
+    h.cmd('d')
+    assert h.shown("B2") == "6"
+    h.click("A3")
+    h.chord(.Char { ch: 't' }, ui.Mods { cmd: true, shift: true })
+    assert h.s.field.value == "=SUM(A1:A2)"
+    h.key(.Enter)
+    assert h.shown("A3") == "5" && h.s.cursor == at("A4")
+    h.drag(h.place("A1"), h.place("B2"))
+    h.chord(.Char { ch: 't' }, ui.Mods { cmd: true, shift: true })
+    assert h.shown("B3") == "10" && h.shown("A3") == "5"
+    h.drag(h.place("D1"), h.place("E1"))
+    h.cmd('r')
+    assert h.shown("E1") == "x"
+    h.drag(h.place("D3"), h.place("E4"))
+    h.text("=A1"); h.chord(.Enter, ctrl)
+    assert h.shown("D3") == "2" && h.shown("E4") == "6"
+    h.cmd('z')
+    assert h.shown("D3") == "" && h.shown("E4") == ""
+    h.s.doc.tick(calc.date_serial(2026, 12, 26).to_f64() + 0.605)
+    h.click("F1")
+    h.chord(.Char { ch: ';' }, ctrl)
+    assert h.shown("F1") == "2026-12-26"
+    h.click("F2")
+    h.cmd(';')
+    assert h.shown("F2") == "14:31"
+    h.chord(.Space, ui.Mods { shift: true })
+    assert h.s.area.is_rows() && h.s.cursor == at("F2")
+    h.chord(.Backspace, ui.Mods { cmd: true, opt: true })
+    assert h.shown("F2") == "" && h.shown("A2") == "2"
+}
+
+test "each sheet stays where it was left, and keys go through them" {
+    let h = Hand.new([("A1", "1")])
+    h.click("C5")
+    h.cmd('t')
+    assert h.s.tab == 1 && h.s.cursor == calc.Pos.on(1, 0, 0)
+    h.chord(.PageUp, ui.Mods { ctrl: true })
+    assert h.s.tab == 0 && h.s.cursor == at("C5")
+    h.chord(.Char { ch: ']' }, ui.Mods { cmd: true, shift: true })
+    assert h.s.tab == 1
+}

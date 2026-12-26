@@ -510,6 +510,10 @@ fn editor_keys(s: State, mut v: ui.View<Msg>, arrows: bool, points: bool) {
     v.on_key(.Enter, ui.Mods { shift: true }, .Commit(.Up))
     v.on_key(.Tab, ui.Mods {}, if s.offer_row is .Some(i) { .Take(i, .Right) } else if s.offers_functions() { .Take(0, .Stay) } else { .Commit(.Right) })
     v.on_key(.Tab, ui.Mods { shift: true }, .Commit(.Left))
+    v.on_key(.Enter, ui.Mods { cmd: true }, .Commit(.Stay))
+    v.on_key(.Enter, ui.Mods { ctrl: true }, .CommitAll)
+    v.on_key(.Enter, ui.Mods { opt: true }, .NewLine)
+    v.on_key(.Enter, ui.Mods { opt: true, ctrl: true }, .NewLine)
     v.on_key(.Escape, ui.Mods {}, if s.offers_functions() { .CloseOffers } else { .CancelEdit })
     v.on_key(.F { n: 4 }, ui.Mods {}, .Do(.Pin))
     if !s.offers.is_empty() {

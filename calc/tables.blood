@@ -274,6 +274,25 @@ priv fn renamed_table(src: str, old: str, new: str) -> str {
     rewrite_parts(src) { word, part => if std.text.lower(word) != std.text.lower(old) { .None } else if part is .Some(p) { .Some("$new${p.text(false)}") } else { .Some(new.clone()) } }
 }
 
+/// The first formula in an empty column of a table goes to the whole column, as in Excel. Answers whether it did.
+fn Doc.fill_column(mut d: Doc, p: Pos) -> bool {
+    let t = d.table_at(p) ?? return false
+    let body = t.body()
+    let lane = Area { c0: p.col, c1: p.col, ..body }
+    let .Formula(src) = d.book.content(p) else { return false }
+    if !lane.contains(p) || lane.rows() < 2 || d.sheet(p.tab()).merges.any({ m => m.overlaps(lane) }) { return false }
+    let alone = true
+    d.book.each_used(lane) { q => if q != p && !d.book.is_blank(q) { alone = false } }
+    if !alone || d.book.spill_at(p).is_some() { return false }
+    let look = d.book.look(p)
+    let cells: Vec<Saved> = []
+    for r in lane.r0..=lane.r1 {
+        let q = Pos.new(r, p.col)
+        if q != p { cells.push(Saved { pos: q, content: .Formula(copied(src, p, q)), look: if d.book.look(q) == 0 { look } else { d.book.look(q) } }) }
+    }
+    d.apply([.Cells(cells)], Area.of(p, p))
+}
+
 /// After something was typed right below or beside a table, the table takes the new row or column in, as in Excel.
 /// A new row gets the formulas and looks of the one above. Answers whether it grew.
 fn Doc.grow_table(mut d: Doc, p: Pos) -> bool {

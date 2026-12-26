@@ -13,7 +13,9 @@ pub enum Cmd {
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
     SortUp, SortDown, SortTable { col: u32, down: bool }, Filter, RuleFor(u32)
-    Table, NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight, TabColor(Option<u32>), Gridlines
+    /// Copies the top row or first column of the selection over the rest of it, sums up what is above or beside, and types today or now.
+    FillDown, FillRight, AutoSum, PutDate, PutTime, PickRows, PickCols, Recalc
+    Table, NewTab, NextTab(bool), CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight, TabColor(Option<u32>), Gridlines
     Zoom(u32), ZoomIn, ZoomOut, Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
     Panel(Panel), OpenLink, Pin, Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
@@ -92,6 +94,8 @@ pub enum Msg {
     Field(ui.FieldChange, bool)
     Commit(Way)
     CancelEdit
+    /// Control-Return, and Option-Return, which breaks the line in a cell and starts an edit elsewhere.
+    CommitAll, NewLine
     /// Moves along the list under the text, puts a line of it in, or closes it.
     OfferStep(bool)
     Take(u64, Way)
@@ -173,6 +177,10 @@ pub struct State {
     /// While resizing: the line's new size.
     pub sizing: f32 = 0.0
     pub clip: Option<calc.Clip> = .None
+    /// Where Tab began to move along a row, and where it is now. Return goes back below the beginning.
+    pub tabbed: Option<(u32, calc.Pos)> = .None
+    /// What was selected on each sheet, and how far it was scrolled.
+    pub places: Map<u32, (calc.Area, calc.Pos, f64, f64)> = Map.new()
     pub asks: Vec<Ask> = []
     pub menu: Option<MenuAt> = .None
     /// The line of the menu that the arrow keys are on.
@@ -266,12 +274,21 @@ fn State.select_area(mut s: State, a: calc.Area) {
     s.sync_field()
 }
 
+/// Stands for a line break while a cell is edited, because a field has one line and would make it a space.
+const BREAK: str = "\u{21B5}"
+
+/// The active cell's text for the fields that edit it.
+priv fn State.edit_line(s: State) -> str {
+    let text = s.doc.edit_text(s.cursor)
+    if text.contains(BREAK) { text } else { text.replace("\n", BREAK) }
+}
+
 /// Shows the active cell's content in the formula bar.
 fn State.sync_field(mut s: State) {
     if s.is_editing() { return }
     if s.panel is .Comment | .Link && s.form.at != .Some(s.cursor) { open_form(mut s) }
     if s.panel is .Page && (s.form.seen != s.doc.rev || s.form.at != .Some(calc.Pos.on(s.tab, 0, 0))) { fill_page_form(mut s) }
-    let text = s.doc.edit_text(s.cursor)
+    let text = s.edit_line()
     if s.field.value != text { s.field.set(text) }
 }
 
@@ -347,7 +364,7 @@ fn State.leap(s: State, p: calc.Pos, way: Way) -> calc.Pos {
 
 /// Starts editing the active cell.
 fn State.edit(mut s: State, text: Option<str>, mode: Editing) {
-    if text is .Some(t) { s.field.set(t) } else { s.field.set(s.doc.edit_text(s.cursor)) }
+    if text is .Some(t) { s.field.set(t) } else { s.field.set(s.edit_line()) }
     s.editing = mode
     s.refer = .None
     s.offers = []
@@ -359,12 +376,16 @@ fn State.edit(mut s: State, text: Option<str>, mode: Editing) {
 fn State.finish(mut s: State) -> bool {
     if !s.is_editing() { return true }
     let text = balance(s.field.value)
+    if !s.doc.edit_text(s.cursor).contains(BREAK) { text = text.replace(BREAK, "\n") }
     let before = s.doc.edits()
     if s.doc.type_in(s.cursor, text) is .Some(why) {
         s.note = why
         return false
     }
-    if s.doc.edits() > before && s.cursor.tab() == s.tab { widen_cols(mut s, calc.Area.of(s.cursor, s.cursor), false) }
+    if s.doc.edits() > before && s.cursor.tab() == s.tab {
+        widen_cols(mut s, calc.Area.of(s.cursor, s.cursor), false)
+        if text.contains("\n") && !text.starts_with("=") { grow_rows(mut s, calc.Area.of(s.cursor, s.cursor), true) }
+    }
     s.editing = .No
     s.refer = .None
     s.offers = []
@@ -472,6 +493,8 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Start => cmds.focus(grid_id())
         .Grid(e) => on_grid(mut s, e, mut cmds)
         .Field(change, bar) => {
+            // Option-Return is `NewLine`; the field would make it a space.
+            if change.text == "\n" { return }
             if !s.is_editing() {
                 // A click into the bar only moves the caret; the first change starts the edit.
                 s.editing = .Full { bar: true }
@@ -500,11 +523,29 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Commit(way) => {
             if s.finish() {
                 let next = s.step(s.cursor, way)
+                let from = if s.tabbed is .Some(t) && t.1 == s.cursor { t.0 } else { s.cursor.col }
+                if way is .Down && s.tabbed.is_some() { next = calc.Pos.new(next.row, from) }
+                s.tabbed = if way is .Right { .Some((from, next)) } else { .None }
                 if s.area.rows() * s.area.cols() > 1 && s.area != s.doc.merged(s.cursor) { next = next_inside(s, way); s.cursor = next; s.sync_field() }
                 else { s.select(next, next) }
                 s.reveal(s.cursor)
                 cmds.focus(grid_id())
             }
+        }
+        // The same in every selected cell.
+        .CommitAll => {
+            let before = s.doc.edits()
+            if s.finish() {
+                let clip = s.doc.clip(calc.Area.of(s.cursor, s.cursor), false)
+                for a in s.areas() { let all = s.doc.used(a) ?? a; if a.rows() * a.cols() <= 1_000_000 { all = a }; let _ = s.doc.paste(all, clip, .All) }
+                s.doc.join(s.doc.edits() - before)
+                s.sync_field()
+                cmds.focus(grid_id())
+            }
+        }
+        .NewLine => {
+            if !s.is_editing() { s.edit(.None, .Full { bar: false }); cmds.focus(cell_field_id()); return }
+            let _ = s.field.paste(BREAK)
         }
         .CancelEdit => {
             s.editing = .No
@@ -633,6 +674,7 @@ priv fn next_inside(s: State, way: Way) -> calc.Pos {
 
 fn go_to_tab(mut s: State, t: u32) {
     if s.tab == t { return }
+    s.places.insert(s.tab, (s.area, s.cursor, s.scroll_x, s.scroll_y))
     s.scroll_x = 0.0
     s.scroll_y = 0.0
     pick_chart(mut s, .None)
@@ -641,6 +683,13 @@ fn go_to_tab(mut s: State, t: u32) {
     s.select(first, first)
     // A pivot table shows its source as it is now.
     if s.doc.refresh_pivot(t) { s.sync_field() }
+    // Each sheet is as it was left.
+    let was = s.places.get(t) ?? return
+    s.select_area(was.0)
+    if was.0.contains(was.1) { s.cursor = was.1; s.anchor = was.1; s.sync_field() }
+    s.scroll_x = was.2
+    s.scroll_y = was.3
+    s.limit_scroll()
 }
 
 /// Reads `B7` or `A1:C9`, on the open tab.

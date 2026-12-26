@@ -363,14 +363,18 @@ pub fn Doc.edit_text(d: Doc, p: Pos) -> str {
         return c.input()
     }
     if !d.book.is_dated(style) || x < 0.0 { return c.input() }
-    if d.way.first != 0 && d.way != (DateWay { first: 'y', mark: '-' }) && x >= 1.0 && x < LAST_DATE + 1.0 {
-        // The order this person writes dates in.
-        let m: str = ""
-        m.push_byte(d.way.mark & 127)
-        s = show_code(.Num(x), "${match d.way.first { 'd' => "dd${m}mm${m}yyyy", 'm' => "m${m}d${m}yyyy", _ => "yyyy${m}mm${m}dd" }}${if x == x.trunc() { "" } else { " hh:mm:ss" }}")
-    } else { push_date(mut s, x, if x < 1.0 { .Time } else if x == x.trunc() { .Date } else { .DateTime }) }
+    if x >= 1.0 && x < LAST_DATE + 1.0 { s = d.date_text(x) } else { push_date(mut s, x, if x < 1.0 { .Time } else if x == x.trunc() { .Date } else { .DateTime }) }
     // Shares of a second would be lost.
     if parse_input_as(s, d.way).content is .Num(y) && (y - x).abs() < 0.000001 { s } else { c.input() }
+}
+
+/// A date as this person writes it, with its time if it has one.
+pub fn Doc.date_text(d: Doc, x: f64) -> str {
+    let s: str = ""
+    if d.way.first == 0 || d.way == (DateWay { first: 'y', mark: '-' }) { push_date(mut s, x, if x == x.trunc() { .Date } else { .DateTime }); return s }
+    let m: str = ""
+    m.push_byte(d.way.mark & 127)
+    show_code(.Num(x), "${match d.way.first { 'd' => "dd${m}mm${m}yyyy", 'm' => "m${m}d${m}yyyy", _ => "yyyy${m}mm${m}dd" }}${if x == x.trunc() { "" } else { " hh:mm:ss" }}")
 }
 
 /// Appends a number the short way: 15 significant digits, so 0.1+0.2 reads 0.3.
