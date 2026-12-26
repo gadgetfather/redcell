@@ -63,6 +63,11 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             let changed = s.doc.style_area(a, calc.Patch { size: .Some(if n == 10 { 0 } else { n }) })
             grow_rows(mut s, a, changed)
         }
+        .Font(n) => {
+            let list = font_choices(s)
+            let slot: u32 = if n == 0 || n.to_u64() > list.len() { 0 } else { s.doc.book.font_of(list[n.to_u64() - 1]) }
+            let _ = s.doc.style_area(a, calc.Patch { font: .Some(slot) })
+        }
         .Fill(x) => { let _ = s.doc.style_area(a, calc.Patch { fill: .Some(x) }) }
         .Ink(x) => { let _ = s.doc.style_area(a, calc.Patch { ink: .Some(x) }) }
         .Border(e) => { let _ = s.doc.border(a, e, 0x444444) }

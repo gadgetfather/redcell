@@ -16,6 +16,11 @@ int32_t redcell_menu_install(const uint8_t *spec, uint64_t len);
 // One byte for each number: 1 puts a tick beside the line, 2 makes it grey.
 void redcell_menu_marks(const uint8_t *marks, uint64_t len);
 
+// Writes the name of one face of a font family to `out`: `look` is 1 for bold, 2 for italic, 3 for both.
+// An empty family means the app's own font, which has a name only when it slants. Answers the name's
+// length, or 0 when the font isn't on this computer or `out` is too small.
+uint64_t redcell_face_name(const uint8_t *family, uint64_t len, uint32_t look, uint8_t *out, uint64_t room);
+
 // The number of a chosen line, or -1 when there are no more.
 int32_t redcell_menu_next(void);
 

@@ -11,6 +11,20 @@ pub extern service Bar {
     fn next() -> i32 = "redcell_menu_next"
 }
 
+/// The fonts on this computer.
+pub extern service Faces {
+    @target(os = "macos", os = "linux")
+    fn name(family: [u8], look: u32, mut out: [u8]) -> u64 = "redcell_face_name"
+}
+
+/// The name of one face of a font family, or None if it isn't here. An empty family is the app's own font.
+pub fn face_name(family: str, bold: bool, italic: bool) -> Option<str> needs { Faces } {
+    let out: Vec<u8> = Vec.filled(128, 0u8)
+    let n = Faces.name(std.bytes.of_str(family), (if bold { 1u32 } else { 0 }) + (if italic { 2u32 } else { 0 }), mut out[..])
+    if n == 0 || n > out.len() { return .None }
+    .Some(std.text.from_utf8_lossy(out[0..n]))
+}
+
 /// What the app prints with. Tests put their own in its place, so none waits for a person.
 pub service Desk {
     fn print(pdf: [u8], title: [u8]) -> i32

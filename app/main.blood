@@ -2,7 +2,7 @@
 namespace redcell
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.Printer, mac.Desk.Live } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.Printer, mac.Faces, mac.Desk.Live } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.
@@ -17,6 +17,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
         // The menu bar tells this file when someone chose a line, and holds a tick or grey for each.
         let bar_fd: i32 = -1
         let marks: Vec<u8> = []
+        for name in FONTS { if mac.face_name(name, false, false).is_some() { s.fonts.push(name.clone()) } }
+        let known: Vec<str> = [""]
+        let shown: Vec<str> = []
+        add_faces(mut r, 0, "")
+        fit_faces(mut r, mut s, mut known, mut shown)
         while r.next(mut s, { s, mut shell =>
             let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
             shell.window_with(ui.app.MAIN, "$name${if s.doc.is_changed() { " (edited)" } else { "" }}", ui.app.WindowSpec {
@@ -45,6 +50,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             let now = clock_now()
             // Once a minute is as often as a spreadsheet shows the time change.
             if (now * 1440.0).floor() != (ticked * 1440.0).floor() { ticked = now; s.doc.tick(now); r.invalidate_all() }
+            fit_faces(mut r, mut s, mut known, mut shown)
             if s.asks.is_empty() { continue }
             let asks = std.mem.replace(mut s.asks, [])
             for a in asks {
@@ -60,6 +66,32 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             r.invalidate_all()
         }
         0
+    }
+}
+
+/// Gives the window library the faces of each font the document names.
+fn fit_faces(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut known: Vec<str>, mut shown: Vec<str>) needs { ui.WindowHost, mac.Faces } {
+    let names = s.doc.book.font_names()
+    if names == shown { return }
+    let faces: Vec<u8> = []
+    for name in names.clone() {
+        let at: Option<u64> = .None
+        for i in 0..known.len() { if known[i] == name { at = .Some(i) } }
+        if at.is_none() && known.len() < MOST_FONTS && mac.face_name(name, false, false).is_some() {
+            at = .Some(known.len())
+            add_faces(mut r, known.len(), name)
+            known.push(name.clone())
+        }
+        faces.push((at ?? 0).to_u8())
+    }
+    s.faces = faces
+    shown = names
+}
+
+fn add_faces(mut r: ui.app.Runner<ui.app.Main, Msg>, at: u64, name: str) needs { ui.WindowHost, mac.Faces } {
+    for look in 0..4 {
+        let bold = look % 2 == 1
+        if mac.face_name(name, bold, look > 1) is .Some(face) { r.font(face_slot(at.to_u8(), bold, look > 1), face, if bold { 2 } else { 0 }) }
     }
 }
 
@@ -92,9 +124,9 @@ fn window_size(args: Vec<str>) -> ui.app.Size {
 
 /// Opens a menu or panel by name, so a picture can show it: `--show File` or `--show Chart`.
 fn pose(mut s: State, name: str) {
-    let menus: [(str, MenuKind); 8] = [
+    let menus: [(str, MenuKind); 9] = [
         ("Format", .Format)
-        ("Size", .Size), ("Ink", .Ink), ("Fill", .Fill), ("Border", .Border), ("Align", .Align), ("Cell", .Cell), ("Tab", .Tab)
+        ("Size", .Size), ("Font", .Font), ("Ink", .Ink), ("Fill", .Fill), ("Border", .Border), ("Align", .Align), ("Cell", .Cell), ("Tab", .Tab)
     ]
     for m in menus { if m.0 == name { s.menu = .Some(MenuAt { kind: m.1, x: 120.0, y: 100.0 }) } }
     let panels: [(str, Panel); 4] = [("Find", .Find), ("Highlight", .Highlight), ("Input", .Input), ("Pivot", .Pivot)]

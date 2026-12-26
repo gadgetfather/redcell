@@ -234,6 +234,9 @@ pub fn Book.font_of(mut s: Book, name: str) -> u32 {
     (s.fonts.len() - 1).to_u32()
 }
 
+/// The fonts in this book, by slot.
+pub fn Book.font_names(s: Book) -> Vec<str> { s.fonts.clone() }
+
 /// The name of the font in a slot, empty for the app's own.
 pub fn Book.font_at(s: Book, slot: u32) -> str { s.fonts[slot.to_u64()].clone() }
 

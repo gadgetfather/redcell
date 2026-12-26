@@ -8,7 +8,7 @@ pub enum Cmd {
     New, Open, Save, SaveAs, Export(u32), Print, Shortcuts, Support
     Undo, Redo, Cut, Copy, Paste, PasteValues, PasteStyles, Clear, ClearAll, SelectAll, Find
     Bold, Italic, Underline, Strike, Wrap
-    Align(calc.Align), Stand(calc.VAlign), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32)
+    Align(calc.Align), Stand(calc.VAlign), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32), Font(u32)
     Fill(Option<u32>), Ink(Option<u32>), Border(calc.Edges)
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
@@ -21,7 +21,7 @@ pub enum Cmd {
 pub enum Panel { None, Find, Highlight, Input, Pivot, Chart }
 
 @derive(Copy, Eq)
-pub enum MenuKind { File, Edit, FormatMenu, Format, Size, Fill, Ink, Border, Align, Insert, Data, View, Help, Cell, Tab, Choice, Filter }
+pub enum MenuKind { File, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Cell, Tab, Choice, Filter }
 
 /// Where an open menu hangs.
 @derive(Copy, Eq)
@@ -125,6 +125,9 @@ pub struct State {
     pub area: calc.Area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0))
     pub scroll_x: f64 = 0.0
     pub scroll_y: f64 = 0.0
+    /// Fonts to offer, and for each font in the book which four faces it draws with. 0 is the app's own.
+    pub fonts: Vec<str> = []
+    pub faces: Vec<u8> = [0]
     /// The size the grid was last seen at.
     pub grid_w: f32 = 900.0
     pub grid_h: f32 = 600.0

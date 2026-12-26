@@ -147,8 +147,11 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         }
         split(mut v, c, mut x, "s3")
         tool(mut v, c, mut x, "bold", "B", 28.0, look.bold, ui.FACE_BOLD, .Do(.Bold))
-        tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ui.FACE_USER, .Do(.Italic))
+        tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ITALIC, .Do(.Italic))
         tool(mut v, c, mut x, "underline", "U", 28.0, look.underline, 0, .Do(.Underline))
+        if w >= 940.0 {
+            tool(mut v, c, mut x, "font", "${if look.font == 0 { "Font" } else { shorten(s.doc.book.font_at(look.font), 14) }} \u{25BE}", if look.font == 0 { 54.0 } else { 118.0 }, is_open(s, .Font), 0, .Menu(MenuAt { kind: .Font, x, y }))
+        }
         tool(mut v, c, mut x, "size", "${if look.size == 0 { 10u32 } else { look.size }} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y }))
         tool(mut v, c, mut x, "ink", "Text \u{25BE}", 52.0, is_open(s, .Ink), 0, .Menu(MenuAt { kind: .Ink, x, y }))
         tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y }))
@@ -173,9 +176,10 @@ priv fn draw_bar(s: State, mut v: ui.View<Msg>, c: Colors) {
         v.on_key(.Enter, ui.Mods {}, .JumpGo)
         let rule = v.style(ui.Style { bg: .Some(c.edge) })
         v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: rule })
-        let fx = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.aligned(13.0, ui.FACE_USER, .Center) })
+        let fx = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.aligned(13.0, ITALIC, .Center) })
         v.text_box("fx", "fx", .Fixed(24.0), .Hug, fx)
-        let st = v.style(ui.Style { bg: .Some(c.page), color: .Some(c.text), font: ui.Font.sized(13.0, 0), pad: ui.Insets.xy(4.0, 0.0) })
+        // An empty field shows its name, which must not look like something typed.
+        let st = v.style(ui.Style { bg: .Some(c.page), color: .Some(if s.field.value.is_empty() { c.muted } else { c.text }), font: ui.Font.sized(13.0, 0), pad: ui.Insets.xy(4.0, 0.0) })
         v.text_field("formula", "Formula", s.field, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: st }, { move ch => .Field(ch, true) })
         editor_keys(mut v, false)
     }
@@ -301,7 +305,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
             Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
             act("More decimals", "\u{2318}]", .MoreDecimals), act("Fewer decimals", "\u{2318}[", .FewerDecimals), gap()
-            under("Number", .Format), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
+            under("Number", .Format), under("Font", .Font), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight))
         ]
         .Format => [
@@ -313,6 +317,13 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Size => {
             let out: Vec<Item> = []
             for n in [8u32, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48] { out.push(Item { on: (if look.size == 0 { 10u32 } else { look.size }) == n, ..act("$n", "", .Size(n)) }) }
+            out
+        }
+        .Font => {
+            let out: Vec<Item> = [Item { on: look.font == 0, ..act("Automatic", "", .Font(0)) }]
+            let now = s.doc.book.font_at(look.font)
+            let names = font_choices(s)
+            for i in 0..names.len() { out.push(Item { on: names[i] == now, ..act(names[i].clone(), "", .Font(i.to_u32() + 1)) }) }
             out
         }
         .Fill | .Ink => {
