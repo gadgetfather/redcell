@@ -1,0 +1,161 @@
+/// Opening and saving: the one part of the app that touches files.
+namespace redcell
+
+/// What waits for an answer about unsaved changes.
+@derive(Copy, Eq)
+pub enum Next { New, Open, Quit }
+
+/// A question over the window. The first button is the one Return presses.
+pub struct Dialog { pub title: str, pub lines: Vec<str> = [], pub buttons: Vec<(str, Msg)> = [] }
+
+fn tell(mut s: State, title: str, lines: Vec<str>) {
+    s.dialog = .Some(Dialog { title: title.clone(), lines: lines.clone(), buttons: [("OK", .Answer)] })
+}
+
+/// Asks what to do with changes that are not saved, or goes on at once if there are none.
+fn leave(mut s: State, next: Next) {
+    if !s.finish() { return }
+    if !s.doc.is_changed() { s.asks.push(.Go(next)); return }
+    let name = if s.path is .Some(p) { file_name(p) } else { "this spreadsheet" }
+    s.dialog = .Some(Dialog {
+        title: "Save the changes to $name?", lines: ["If you don't save, the changes are lost."]
+        buttons: [("Save", .SaveThen(next)), ("Don't save", .Leave(next)), ("Cancel", .Answer)]
+    })
+}
+
+/// Puts another document in the window.
+fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
+    let now = s.doc.book.now
+    s = State { doc: move d, path: path.clone(), dark: s.dark, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
+    s.doc.tick(now)
+    s.tab = s.doc.book.tabs()[0]
+    let first = calc.Pos.on(s.tab, 0, 0)
+    s.select(first, first)
+    let _ = s.doc.refresh_pivot(s.tab)
+    s.doc.mark_saved()
+}
+
+/// Opens a file, or says why not and leaves the window as it was.
+fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", ["$e"]); return } }
+    let d = files.open(data, path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", [e.text()]); return } }
+    let losses = d.losses.clone()
+    s.show_doc(move d, .Some(path.clone()))
+    if !losses.is_empty() {
+        losses.push("If you save over the file, those parts are gone. Save as another file to keep the original.")
+        tell(mut s, "Redcell could not read all of ${file_name(path)}.", losses)
+    }
+}
+
+/// Whether plain Save can write back to where the document came from.
+fn State.can_save(s: State) -> bool { s.path is .Some(p) && files.kind_of(p).is_some() }
+
+/// Writes the document. An export leaves the document's own file and its unsaved mark alone.
+fn store(mut s: State, path: str, export: bool) -> bool needs { std.sys.Fs } {
+    let name = file_name(path)
+    let Some(kind) = files.kind_of(path) else {
+        tell(mut s, "Redcell can't save as $name.", ["End the name in .redcell, .xlsx, .csv, .tsv, .json or .md."])
+        return false
+    }
+    let data = files.save(s.doc, kind, s.tab) catch { e => { tell(mut s, "Redcell can't save $name.", [e.text()]); return false } }
+    std.sys.Fs.write_atomic(path, data) catch { e => { tell(mut s, "Redcell can't save $name.", ["$e"]); return false } }
+    if export { s.note = "Exported $name."; return true }
+    s.path = .Some(path.clone())
+    s.doc.mark_saved()
+    true
+}
+
+/// What a save to this file would leave out, unless the person has already agreed to it.
+fn State.would_lose(s: State, path: str) -> Vec<str> {
+    if s.agreed == path { return [] }
+    if files.kind_of(path) is .Some(kind) { files.save_losses(s.doc, kind) } else { [] }
+}
+
+/// Asks before a save that leaves something out.
+fn warn_losses(mut s: State, path: str, lost: Vec<str>, then: Option<Next>) {
+    s.dialog = .Some(Dialog {
+        title: "${file_name(path)} can't hold everything in this spreadsheet.", lines: lost.clone()
+        buttons: [("Save as Redcell\u{2026}", .SaveElsewhere(then)), ("Save anyway", .SaveAnyway(path.clone(), then)), ("Cancel", .Answer)]
+    })
+}
+
+/// A name for a new file, from the one the document has.
+fn State.suggest(s: State, ending: str) -> str {
+    let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
+    let parts = name.split(".")
+    if parts.len() > 1 { name = name[0..name.len() - parts[parts.len() - 1].len() - 1].clone() }
+    "$name.$ending"
+}
+
+fn folder_of(path: Option<str>) -> Option<str> {
+    let Some(p) = path else { return .None }
+    let name = file_name(p)
+    if p.len() <= name.len() + 1 { return .None }
+    .Some(p[0..p.len() - name.len() - 1].clone())
+}
+
+/// Shows the save panel.
+fn ask_where(mut s: State, endings: Vec<str>) -> Option<str> needs { ui.desktop.Host } {
+    ui.desktop.save_file(ui.desktop.SaveFileOptions {
+        directory: folder_of(s.path), default_name: .Some(s.suggest(endings[0])), allowed_extensions: endings.clone()
+    }) catch { e => { tell(mut s, "The save window didn't open.", [desk_text(e)]); return .None } }
+}
+
+fn desk_text(e: ui.desktop.Error) -> str {
+    match e {
+        .Unsupported => "This system has no file window."
+        .InvalidUrl { message } | .InvalidInput { message } | .Failed { message } => message.clone()
+    }
+}
+
+/// Saves, asking where if need be, then goes on to what was waiting.
+fn save(mut s: State, elsewhere: bool, then: Option<Next>) needs { std.sys.Fs, ui.desktop.Host } {
+    let path: str = s.path.clone() ?? ""
+    if elsewhere || !s.can_save() {
+        let Some(p) = ask_where(mut s, ["redcell", "xlsx", "csv", "tsv", "json", "md"]) else { return }
+        path = p
+    }
+    let lost = s.would_lose(path)
+    if !lost.is_empty() { warn_losses(mut s, path, lost, then); return }
+    finish_save(mut s, path, then)
+}
+
+fn finish_save(mut s: State, path: str, then: Option<Next>) needs { std.sys.Fs } {
+    if store(mut s, path, false) && then is .Some(n) { s.asks.push(.Go(n)) }
+}
+
+priv const EXPORTS: [str; 4] = ["xlsx", "csv", "json", "md"]
+
+/// Carries out a request that needs files or a file window. Answers false when the app should quit.
+fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host } {
+    match a {
+        .Command(.Save) => save(mut s, false, .None)
+        .Command(.SaveAs) => save(mut s, true, .None)
+        .Command(.Export(k)) if k < 4 => {
+            if ask_where(mut s, [EXPORTS[k.to_u64()].clone()]) is .Some(p) {
+                let lost = if files.kind_of(p) is .Some(kind) { files.save_losses(s.doc, kind) } else { [] }
+                if store(mut s, p, true) && !lost.is_empty() { for t in lost { s.note.push(" "); s.note.push(t) } }
+            }
+        }
+        .Save { path, then } => { s.agreed = path.clone(); finish_save(mut s, path, then) }
+        .SaveThen { then, elsewhere } => save(mut s, elsewhere, then)
+        .Go(.New) => s.show_doc(calc.Doc.new(), .None)
+        .Go(.Open) => {
+            let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                directory: folder_of(s.path), allowed_extensions: ["redcell", "xlsx", "csv", "tsv", "txt", "json"]
+            }) catch { e => { tell(mut s, "The open window didn't open.", [desk_text(e)]); return true } }
+            if picked is .Some(list) && !list.is_empty() { open_path(mut s, list[0]) }
+        }
+        .Go(.Quit) => return false
+        _ => {}
+    }
+    true
+}
+
+/// The local date and time as a spreadsheet counts them.
+fn clock_now() -> f64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    // Without a time zone to go by, UTC is the nearest thing.
+    let offset = std.sys.Clock.zone_offset(t) catch { std.sys.IoError { .. } => 0 }
+    (t.ns.to_f64() / 1e9 + offset.to_f64()) / 86400.0 + 25569.0
+}

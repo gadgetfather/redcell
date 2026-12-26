@@ -60,6 +60,11 @@ pub enum Ask {
     ReadClipboard
     PasteClipboard { styles: calc.Paste }
     Command(Cmd)
+    /// Go on with what waited for unsaved changes.
+    Go(Next)
+    /// Save there, whatever the format leaves out.
+    Save { path: str, then: Option<Next> }
+    SaveThen { then: Option<Next>, elsewhere: bool }
 }
 
 @derive(Copy, Eq)
@@ -92,6 +97,14 @@ pub enum Msg {
     Tick(Option<u64>)
     FilterGo
     Start
+    Wake
+    CloseWindow
+    /// Closes the dialog and does nothing else.
+    Answer
+    SaveThen(Next)
+    Leave(Next)
+    SaveAnyway(str, Option<Next>)
+    SaveElsewhere(Option<Next>)
 }
 
 pub struct State {
@@ -126,7 +139,12 @@ pub struct State {
     pub with: str = ""
     pub note: str = ""
     pub path: Option<str> = .None
+    /// The file whose format the person agreed to save in, though it leaves something out.
+    pub agreed: str = ""
+    pub dialog: Option<Dialog> = .None
     pub dark: bool = false
+    /// Nothing changes: the window is only being drawn to a picture.
+    pub still: bool = false
     /// Sum, average and count of the selection, for the status line.
     pub stats: str = ""
     priv stats_for: Option<(u64, calc.Area)> = .None
@@ -324,6 +342,26 @@ fn State.update_stats(mut s: State) {
 
 /// Applies a message.
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if s.still { return }
+    if s.dialog is .Some(d) {
+        // The sheet waits for an answer. Its own keys still arrive here, so Return and Escape are read too.
+        let answer: Option<Msg> = match move msg {
+            .Answer => .Some(.Answer), .SaveThen(n) => .Some(.SaveThen(n)), .Leave(n) => .Some(.Leave(n))
+            .SaveAnyway(p, n) => .Some(.SaveAnyway(p, n)), .SaveElsewhere(n) => .Some(.SaveElsewhere(n))
+            .Grid(e) => match e.kind {
+                .Key { key: .Enter, .. } => .Some(d.buttons[0].1.clone())
+                .Key { key: .Escape, .. } => .Some(.Answer)
+                _ => .None
+            }
+            _ => .None
+        }
+        if move answer is .Some(m) { apply(mut s, move m, mut cmds) }
+        return
+    }
+    apply(mut s, move msg, mut cmds)
+}
+
+priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Start => cmds.focus(grid_id())
         .Grid(e) => on_grid(mut s, e, mut cmds)
@@ -388,6 +426,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.sync_field()
         }
         .HideNote => s.note = ""
+        .Wake => {}
+        .CloseWindow => leave(mut s, .Quit)
+        .Answer => { s.dialog = .None; cmds.focus(grid_id()) }
+        .SaveThen(n) => { s.dialog = .None; s.asks.push(.SaveThen { then: .Some(n), elsewhere: false }) }
+        .Leave(n) => { s.dialog = .None; s.asks.push(.Go(n)) }
+        .SaveAnyway(path, then) => { s.dialog = .None; s.asks.push(.Save { path, then }) }
+        .SaveElsewhere(then) => { s.dialog = .None; s.asks.push(.SaveThen { then, elsewhere: true }) }
         .Choose(t) => {
             s.menu = .None
             if s.doc.type_in(s.cursor, t) is .Some(why) { s.note = why }

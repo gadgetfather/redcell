@@ -1,23 +1,32 @@
 /// The window's main loop, which carries out what `update` asks for.
 namespace redcell
 
-pub fn main() -> u8 {
-    provide { ui.WindowHost } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
-        let s = State {}
+        // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.
+        let s = State { still: std.os.args().contains("--headless-render") }
+        s.doc.tick(clock_now())
+        if file_argument(std.os.args()) is .Some(path) { open_path(mut s, path) }
         let started = false
+        let ticked = clock_now()
         while r.next(mut s, { s, mut shell =>
             let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
             shell.window_with(ui.app.MAIN, "$name${if s.doc.is_changed() { " (edited)" } else { "" }}", ui.app.WindowSpec {
-                kind: .Standard { initial_size: ui.app.Size.new(1180.0, 760.0), min: .Some(ui.app.Size.new(640.0, 400.0)) }
+                kind: .Standard { initial_size: ui.app.Size.new(1180.0, 760.0), min: .Some(ui.app.Size.new(640.0, 400.0)), close: if s.still { .Close } else { .Ask } }
                 theme: if s.dark { .Dark } else { .Light }
             })
+            if !s.still { shell.on_close(.CloseWindow) }
+            shell.every("clock", std.time.seconds(20), .Wake)
         }, { _w, s, mut v => draw(s, mut v) }, update) {
             if !started {
                 started = true
                 let _ = r.send(mut s, ui.app.MAIN, .Start, update)
             }
+            let now = clock_now()
+            // Once a minute is as often as a spreadsheet shows the time change.
+            if (now * 1440.0).floor() != (ticked * 1440.0).floor() { ticked = now; s.doc.tick(now); r.invalidate_all() }
             if s.asks.is_empty() { continue }
             let asks = std.mem.replace(mut s.asks, [])
             for a in asks {
@@ -27,11 +36,21 @@ pub fn main() -> u8 {
                         let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
                         let _ = r.send(mut s, ui.app.MAIN, .Pasted(text, styles), update)
                     }
-                    _ => {}
+                    _ => if !carry_out(mut s, a) { r.request_quit() }
                 }
             }
             r.invalidate_all()
         }
         0
     }
+}
+
+/// The file to open, among the arguments. The rest belong to the window library, such as `--frames 3`.
+fn file_argument(args: Vec<str>) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i].starts_with("-") { i += 2; continue }
+        return .Some(args[i].clone())
+    }
+    .None
 }

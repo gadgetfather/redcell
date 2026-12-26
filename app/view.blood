@@ -28,6 +28,31 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if !s.note.is_empty() { draw_note(s, mut v, c) }
         if s.menu is .Some(m) { draw_menu(s, mut v, c, m, w, h) }
+        if s.dialog is .Some(d) { draw_dialog(s, mut v, c, d) }
+    }
+}
+
+/// A question that has to be answered before anything else.
+priv fn draw_dialog(s: State, mut v: ui.View<Msg>, c: Colors, d: Dialog) {
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.28)) })
+    let card = v.style(ui.Style { bg: .Some(c.page), radius: 12.0, border_w: 1.0, border: .Some(c.edge), pad: ui.Insets.all(20.0), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.28 })
+    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+    let body = v.style(ui.Style { color: .Some(c.muted) })
+    v.col("ask", ui.Box { w: .Fill, h: .Fill, style: veil, justify: .Center, align: .Center }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Answer)
+        if !d.buttons.is_empty() { v.key(.Enter, ui.Mods {}, d.buttons[0].1.clone()) }
+        v.col("card", ui.Box { w: .Fixed(430.0), h: .Hug, style: card, gap: 10.0 }) { mut v =>
+            v.text_box("title", d.title, .Fill, .Hug, title)
+            for i in 0..d.lines.len() { v.col_at("line", i, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("text", d.lines[i], .Fill, .Hug, body) } }
+            v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.space()
+                for k in 0..d.buttons.len() {
+                    // The main button comes last, at the right.
+                    let i = d.buttons.len() - 1 - k
+                    ui.kit.button(mut v, "b$i", d.buttons[i].0, ui.kit.ButtonStyle { kind: if i == 0 { .Primary } else { .Secondary } }, theme_of(s.dark), d.buttons[i].1.clone())
+                }
+            }
+        }
     }
 }
 
