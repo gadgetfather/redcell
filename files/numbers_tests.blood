@@ -126,7 +126,7 @@ test "Apple Numbers files open with a tab for each table" {
         id: 1, kind: .Column, title: "Trip", labels: d.area_from("A2:A4", 0), stacked: true, x: 0.0, y: s.charts[0].y, w: 400.0, h: 200.0
         series: [calc.Series { name: "To \"tal", values: calc.Area { r0: 1, c0: 2, r1: 3, c1: 2 } }]
     }
-    assert d.losses == ["Pictures.", "Sheets with several tables, which became one tab for each table."]
+    assert d.losses == ["Pictures.", "Sheets with several tables, which became one tab for each table.", "The colors, legends and axis names of charts."]
 }
 
 test "damaged Numbers files never stop the app" {

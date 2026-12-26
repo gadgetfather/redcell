@@ -1274,6 +1274,8 @@ priv fn Apple.read_chart(a: Apple, mut d: calc.Doc, mut p: Pack, drawn: Part) {
         for other in s.charts { if other.x + other.w > shown.x { shown.y = shown.y.max(other.y + other.h + 24.0) } }
     }
     shown.id = s.charts.len().to_u32() + 1
+    // Redcell draws it with its own colors, and names no axes.
+    p.lose("The colors, legends and axis names of charts")
     s.charts.push(shown)
     d.load_sheet(tab, s)
 }
