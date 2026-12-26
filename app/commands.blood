@@ -27,7 +27,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Clear => { let _ = s.doc.clear(a) }
         .ClearAll => { let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, 0) }
         .SelectAll => s.select_area(calc.Area.all(tab))
-        .Find => s.panel = if s.panel is .Find { .None } else { .Find }
+        .Find => if s.panel is .Find { s.panel = .None } else { s.panel = .Find; cmds.focus(find_field_id()); return }
         .Bold => { let on = !s.doc.style(s.cursor).bold; let _ = s.doc.style_area(a, calc.Patch { bold: .Some(on) }) }
         .Italic => { let on = !s.doc.style(s.cursor).italic; let _ = s.doc.style_area(a, calc.Patch { italic: .Some(on) }) }
         .Underline => { let on = !s.doc.style(s.cursor).underline; let _ = s.doc.style_area(a, calc.Patch { underline: .Some(on) }) }
@@ -38,6 +38,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             if on { grow_rows(mut s, a, changed) }
         }
         .Align(x) => { let _ = s.doc.style_area(a, calc.Patch { align: .Some(x) }) }
+        .Stand(x) => { let on = s.doc.style(s.cursor).valign == x; let _ = s.doc.style_area(a, calc.Patch { valign: .Some(if on { .Auto } else { x }) }) }
         .Format(f) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) }
         .Currency(x) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) }
         .MoreDecimals | .FewerDecimals => {

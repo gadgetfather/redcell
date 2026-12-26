@@ -106,6 +106,16 @@ test "menus hang from the toolbar and run commands" {
     h.send(.Down { x: r.x + 5.0, y: r.y + 5.0 })
     h.send(.Up { x: r.x + 5.0, y: r.y + 5.0 })
     assert h.s.menu.is_some()
+    h.key(.Escape)
+    assert h.s.menu.is_none()
+    h.send(.Down { x: r.x + 5.0, y: r.y + 5.0 })
+    h.send(.Up { x: r.x + 5.0, y: r.y + 5.0 })
+    // The arrow keys and Return do the same as the pointer. The last line is above the first.
+    for k in [ui.KeyIn.Up, .Up, .Up, .Up] { h.key(k) }
+    h.key(.Enter)
+    assert h.s.menu.is_none() && h.s.doc.style(at("A1")).valign is .Bottom
+    h.send(.Down { x: r.x + 5.0, y: r.y + 5.0 })
+    h.send(.Up { x: r.x + 5.0, y: r.y + 5.0 })
     // The third line, Center.
     h.send(.Down { x: r.x + 60.0, y: r.bottom() + 70.0 })
     h.send(.Up { x: r.x + 60.0, y: r.bottom() + 70.0 })

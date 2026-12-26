@@ -129,7 +129,7 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
                 _ => {}
             }
         }
-        s.menu = .Some(MenuAt { kind: .Cell, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        s.menu_row = .None; s.menu = .Some(MenuAt { kind: .Cell, x: e.rect.x + e.x, y: e.rect.y + e.y })
         return
     }
     if !(button is .Left) { return }
@@ -180,7 +180,7 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
                 let box = s.rect_of(s.doc.merged(p))
                 if (r.accept is .OneOf(_) | .OneIn(_)) && e.x > box.right() - 20.0 {
                     s.select(p, p)
-                    s.menu = .Some(MenuAt { kind: .Choice, x: e.rect.x + box.x, y: e.rect.y + box.bottom() })
+                    s.menu_row = .None; s.menu = .Some(MenuAt { kind: .Choice, x: e.rect.x + box.x, y: e.rect.y + box.bottom() })
                     return
                 }
             }

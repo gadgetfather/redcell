@@ -73,7 +73,6 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
     for k in plain { v.key(.Char { ch: k.0 }, cmd, .Do(k.1)) }
     let more: [(u32, Cmd); 4] = [('z', .Redo), ('s', .SaveAs), ('v', .PasteValues), ('x', .Strike)]
     for k in more { v.key(.Char { ch: k.0 }, shift, .Do(k.1)) }
-    v.key(.Escape, ui.Mods {}, .CloseMenu)
 }
 
 /// A flat button that lights up under the pointer.
@@ -337,6 +336,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Align => [
             Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
             Item { on: look.align is .Center, ..act("Center", "", .Align(.Center)) }, Item { on: look.align is .Right, ..act("Right", "", .Align(.Right)) }, gap()
+            Item { on: look.valign is .Top, ..act("Top", "", .Stand(.Top)) }, Item { on: look.valign is .Middle, ..act("Middle", "", .Stand(.Middle)) }, Item { on: look.valign is .Bottom, ..act("Bottom", "", .Stand(.Bottom)) }, gap()
             Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
             act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge)
         ]
@@ -356,7 +356,8 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), gap(), act("Delete", "", .DeleteTab)]
         .Choice => {
             let out: Vec<Item> = []
-            for t in s.doc.choices(s.cursor) { out.push(Item { label: t.clone(), msg: .Choose(t.clone()) }) }
+            let now = s.doc.shown(s.cursor)
+            for t in s.doc.choices(s.cursor) { out.push(Item { label: if t.trim().is_empty() { "(Blank)" } else { t.clone() }, on: t == now, msg: .Choose(t.clone()) }) }
             if out.is_empty() { out.push(Item { label: "The list is empty" }) }
             out
         }
@@ -384,9 +385,16 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
     let y = std.num.clamp(m.y, 4.0, std.num.max(h - height - foot - 8.0, 4.0))
     // A sheet of nothing over the window: a press outside the menu closes it.
     let veil = v.style(ui.Style { overlay: true })
-    v.stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v => v.on_click(.CloseMenu) }
+    v.stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v =>
+        v.on_click(.CloseMenu)
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.key(.Down, ui.Mods {}, .MenuStep(true))
+        v.key(.Up, ui.Mods {}, .MenuStep(false))
+        v.key(.Enter, ui.Mods {}, .MenuPick)
+    }
     let card = v.style(ui.Style { overlay: true, bg: .Some(c.page), radius: 9.0, border_w: 1.0, border: .Some(c.edge), clip_children: true, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.22 })
     let row = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(8.0, 4.0), hover_bg: .Some(c.accent.with_alpha(0.12)), bg: .Some(c.page), font: ui.Font.sized(13.0, 0) })
+    let lit = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(8.0, 4.0), bg: .Some(c.accent.with_alpha(0.12)), font: ui.Font.sized(13.0, 0) })
     let hint = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, 0) })
     let tick = v.style(ui.Style { color: .Some(c.accent), font: ui.Font.sized(12.0, ui.FACE_BOLD) })
     let rule = v.style(ui.Style { bg: .Some(c.line) })
@@ -400,7 +408,7 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
                         v.col_at("gap", i, ui.Box { h: .Fixed(9.0), pad: ui.Insets.xy(8.0, 4.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: rule }) }
                         continue
                     }
-                    v.row_at("item", i, ui.Box { h: .Fixed(26.0), align: .Center, gap: 6.0, style: row }) { mut v =>
+                    v.row_at("item", i, ui.Box { h: .Fixed(26.0), align: .Center, gap: 6.0, style: if s.menu_row == .Some(i) { lit } else { row } }) { mut v =>
                         v.on_click(item.msg.clone())
                         v.text_box("on", if item.on { "\u{2713}" } else { "" }, .Fixed(12.0), .Hug, tick)
                         if item.swatch is .Some(rgb) {
