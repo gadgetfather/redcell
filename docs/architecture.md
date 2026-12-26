@@ -67,7 +67,7 @@ Three rules hold for all of them:
   after opening. A formula it can't translate keeps the value the other app calculated.
 - **A damaged file is an error, not a crash.** Readers check every length and position they are given.
   Tests change bytes all over a file and open it again.
-- **Apps never publish everything.** Apple doesn't describe `.numbers`, so that reader follows what the
+- **Not every format is described.** Apple doesn't describe `.numbers`, so that reader follows what the
   files themselves show, and Redcell doesn't write them.
 
 ## How it is tested
