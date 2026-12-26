@@ -18,6 +18,22 @@ test "a hidden sheet leaves the tabs, keeps working, and comes back" {
     assert s.tab == two && s.doc.visible_tabs() == [two]
 }
 
+test "a sheet's color and gridlines are chosen from its menu, and undone" {
+    let s = State {}
+    tap(mut s, .TabMenu(0, 40.0))
+    for _ in 0..6 { tap(mut s, .MenuStep(true)) }
+    tap(mut s, .MenuPick)
+    tap(mut s, .MenuStep(true))
+    tap(mut s, .MenuStep(true))
+    tap(mut s, .MenuPick)
+    assert s.menu.is_none() && s.sheet().color == .Some(0xe5484d)
+    tap(mut s, .Do(.Gridlines))
+    assert s.sheet().bare && s.sheet().color == .Some(0xe5484d)
+    tap(mut s, .Do(.Undo))
+    tap(mut s, .Do(.Undo))
+    assert !s.sheet().bare && s.sheet().color.is_none()
+}
+
 test "the page setup menu changes this sheet, and undo changes it back" {
     let s = State {}
     tap(mut s, .Do(.Paper(.Letter)))

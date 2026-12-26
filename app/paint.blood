@@ -105,8 +105,10 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
     let ys: Vec<(u32, f32, f32)> = []
     for row in p.r0..=p.r1 { let h = s.row_h(row); if h > 0.0 { ys.push((row, s.y_of(row) - p.y, h)) } }
     rect_mark(mut v, 0.0, 0.0, p.w, p.h, c.page)
-    for l in xs { rect_mark(mut v, l.1 + l.2 - 1.0, 0.0, 1.0, p.h, c.line) }
-    for l in ys { rect_mark(mut v, 0.0, l.1 + l.2 - 1.0, p.w, 1.0, c.line) }
+    if !s.sheet().bare {
+        for l in xs { rect_mark(mut v, l.1 + l.2 - 1.0, 0.0, 1.0, p.h, c.line) }
+        for l in ys { rect_mark(mut v, 0.0, l.1 + l.2 - 1.0, p.w, 1.0, c.line) }
+    }
     // Fills, then the selection's tint over them, then borders, then text.
     let merges: Vec<calc.Area> = []
     for m in s.sheet().merges {
@@ -253,7 +255,8 @@ priv fn draw_cell(
     let font = cell_font(s, look, align)
     let line = size * calc.LINE
     let y = r.y + look.text_top(r.h / z, 1) * z - 0.5
-    let at = ui.Rect.new(r.x + 4.0 * z, y, room - extra, line)
+    let inset = look.inset() * z
+    let at = ui.Rect.new(r.x + 4.0 * z + if align is .Left { inset } else { 0.0 }, y, std.num.max(room - extra - if align is .Center { 0.0 } else { inset }, 1.0), line)
     let wide = calc.rough_width(text, size)
     let broken = text.contains("\n")
     let fits = !broken && (wide <= at.w || v.measure_text(text, font) <= at.w)
@@ -292,7 +295,7 @@ priv fn draw_cell(
     let left = r.x
     let right = r.right()
     if value is .Text(_) && extra == 0.0 && s.doc.merged(pos).cols() == 1 {
-        let need = v.measure_text(text, font) + 8.0 * z
+        let need = v.measure_text(text, font) + 8.0 * z + inset
         let col = pos.local_col()
         if !(align is .Right) {
             let k = col + 1

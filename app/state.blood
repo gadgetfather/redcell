@@ -8,12 +8,12 @@ pub enum Cmd {
     New, Open, Recent(u32), ForgetRecent, Save, SaveAs, Export(u32), Print, Shortcuts, Support
     Undo, Redo, Cut, Copy, Paste, PasteValues, PasteStyles, Clear, ClearAll, SelectAll, Find
     Bold, Italic, Underline, Strike, Wrap
-    Align(calc.Align), Stand(calc.VAlign), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32), Font(u32)
+    Align(calc.Align), Stand(calc.VAlign), Indent(bool), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32), Font(u32)
     Fill(Option<u32>), Ink(Option<u32>), Border(calc.Edges)
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
     SortUp, SortDown, SortTable { col: u32, down: bool }, Filter, RuleFor(u32)
-    NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight
+    NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight, TabColor(Option<u32>), Gridlines
     Zoom(u32), ZoomIn, ZoomOut, Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
     Panel(Panel), OpenLink, Pin, Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
@@ -26,7 +26,7 @@ pub enum Look { Auto, Light, Dark }
 pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number, Fill, Ink, Border, Page, Link }
 
 @derive(Copy, Eq)
-pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, Choice, Filter }
+pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, TabColor, Choice, Filter }
 
 /// Where an open menu hangs.
 @derive(Copy, Eq)

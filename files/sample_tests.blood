@@ -27,10 +27,15 @@ fn sample() -> calc.Doc {
     let _ = d.style_area(calc.Area.of(calc.Pos.new(1, 1), calc.Pos.new(3, 1)), calc.Patch { format: .Some(.Code), code: .Some(code) })
     let _ = d.style_area(calc.Area.of(calc.Pos.new(4, 0), calc.Pos.new(4, 0)), calc.Patch { wrap: .Some(true), underline: .Some(true), strike: .Some(true) })
     let _ = d.style_area(calc.Area.of(calc.Pos.new(6, 2), calc.Pos.new(6, 2)), calc.Patch { format: .Some(.Number), decimals: .Some(3), align: .Some(.Right) })
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(8, 0), calc.Pos.new(8, 0)), calc.Patch { align: .Some(.Left), indent: .Some(2), turn: .Some(-45) })
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(8, 1), calc.Pos.new(8, 1)), calc.Patch { turn: .Some(90) })
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(8, 2), calc.Pos.new(8, 2)), calc.Patch { turn: .Some(calc.STACKED) })
     let _ = d.border(calc.Area.of(calc.Pos.new(1, 0), calc.Pos.new(4, 3)), .All, calc.Border { rgb: 0x336699 })
     let _ = d.style_area(calc.Area { r0: 0, c0: 5, r1: calc.MAX_ROWS.to_u32() - 1, c1: 5 }, calc.Patch { fill: .Some(.Some(0xFFF2CC)) })
     let s = d.layout(0)
     s.frozen_rows = 1
+    s.color = .Some(0xC0504D)
+    s.bare = true
     s.zoom = 125
     s.page = calc.PageSetup { paper: .Letter, turn: .Upright, fit: true, margins: .Some(calc.Margins { top: 72.0, right: 25.51, bottom: 72.0, left: 25.51 })
         header: calc.Strip { left: "R&D {sheet}", right: "2 of {pages}" }, footer: .Some(calc.Strip { middle: "{page}/{pages}", left: "{date} {time} {file}" }), area: .Some(calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(30, 5))) }
@@ -121,6 +126,7 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
         if s.rows != t.rows { return "tab $i: ${s.rows} became ${t.rows}" }
         if s.cols != t.cols { return "tab $i: ${s.cols} became ${t.cols}" }
         if (s.frozen_rows, s.frozen_cols) != (t.frozen_rows, t.frozen_cols) { return "tab $i: its frozen panes changed" }
+        if (s.color, s.bare) != (t.color, t.bare) { return "tab $i: its color or gridlines changed" }
         if s.zoom != t.zoom { return "tab $i: its zoom changed" }
         if s.comments != t.comments { return "tab $i: ${s.comments} became ${t.comments}" }
         if s.hidden != t.hidden { return "tab $i: it was hidden or shown" }

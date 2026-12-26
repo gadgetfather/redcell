@@ -13,6 +13,8 @@ pub struct Patch {
     pub font: Option<u32> = .None
     pub align: Option<Align> = .None
     pub valign: Option<VAlign> = .None
+    pub indent: Option<u8> = .None
+    pub turn: Option<i16> = .None
     pub format: Option<Format> = .None
     pub code: Option<u32> = .None
     pub decimals: Option<u32> = .None
@@ -26,7 +28,7 @@ pub fn Patch.on(p: Patch, s: Style) -> Style {
     Style {
         bold: p.bold ?? s.bold, italic: p.italic ?? s.italic, underline: p.underline ?? s.underline
         strike: p.strike ?? s.strike, wrap: p.wrap ?? s.wrap, size: p.size ?? s.size
-        font: p.font ?? s.font, align: p.align ?? s.align, valign: p.valign ?? s.valign, format: p.format ?? s.format, code: p.code ?? s.code
+        font: p.font ?? s.font, align: p.align ?? s.align, valign: p.valign ?? s.valign, indent: std.num.min(p.indent ?? s.indent, 15), turn: p.turn ?? s.turn, format: p.format ?? s.format, code: p.code ?? s.code
         decimals: std.num.min(p.decimals ?? s.decimals, 9), currency: p.currency ?? s.currency
         fill: p.fill ?? s.fill, ink: p.ink ?? s.ink
         ..s
@@ -918,6 +920,15 @@ pub fn Doc.hide_tab(mut d: Doc, tab: u32, hidden: bool) -> bool {
     let s = d.layout(tab)
     s.hidden = hidden
     d.set_sheet(tab, s, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
+/// Changes one thing about a tab as a whole, such as its color, as one step to undo.
+pub fn Doc.dress_tab(mut d: Doc, tab: u32, color: Option<u32>, bare: bool) {
+    let s = d.layout(tab)
+    if s.color == color && s.bare == bare { return }
+    s.color = color
+    s.bare = bare
+    let _ = d.set_sheet(tab, s, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
 }
 
 pub fn Doc.rename_tab(mut d: Doc, tab: u32, name: str) -> bool {

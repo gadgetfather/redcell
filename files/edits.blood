@@ -181,7 +181,7 @@ priv fn keys_of(op: str) -> str {
     match op {
         "set" => "cell range value values cells raw"
         "clear" | "merge" | "unmerge" | "clearHighlights" | "clearInputRules" => "range!"
-        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign format currency border borderColor borderLine"
+        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign indent format currency border borderColor borderLine"
         "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => "at! count"
         "addSheet" => "name"
         "renameSheet" => "name!"
@@ -192,6 +192,8 @@ priv fn keys_of(op: str) -> str {
         "filter" => "range! show hide rules match"
         "replace" => "find! with! range matchCase wholeCell formulas everySheet"
         "freeze" => "rows columns"
+        "tabColor" => "color"
+        "gridlines" => "show"
         "size" => "row column to size hidden"
         "comment" => "cell! text! author"
         "link" => "cell! to! text"
@@ -341,6 +343,15 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
             let places = if yes(e, "everySheet") { d.find_everywhere(q) } else { d.find(find_area(d, text(e, "range"), sheet)?, q) }
             let _ = d.replace(places, q, text(e, "with"))
         }
+        "tabColor" | "gridlines" => {
+            let tab = find_area(d, "", sheet)?.tab()
+            let s = d.layout(tab)
+            if op == "gridlines" { d.dress_tab(tab, s.color, e.get("show").is_some() && !yes(e, "show")) } else {
+                let color = from_hex(text(e, "color"))
+                done(color.is_some() || text(e, "color").is_empty(), "\"color\" must look like \"#C0504D\", or be left out for none.")?
+                d.dress_tab(tab, color, s.bare)
+            }
+        }
         "freeze" => {
             let tab = find_area(d, "", sheet)?.tab()
             let s = d.layout(tab)
@@ -459,6 +470,7 @@ priv fn patch_of(mut d: calc.Doc, e: std.json.DocNode) -> calc.Patch fails { Err
     if e.get("valign").is_some() {
         p.valign = .Some(match text(e, "valign") { "top" => .Top, "middle" => .Middle, "bottom" => .Bottom, _ => .Auto })
     }
+    if e.get("indent").is_some() { p.indent = .Some(count(e, "indent", 15).to_u8()) }
     let format = text(e, "format")
     if !format.is_empty() {
         for f in [calc.Format.General, .Number, .Currency, .Percent, .Date, .Time, .DateTime] { if format_name(f) == format { p.format = .Some(f) } }

@@ -113,6 +113,15 @@ pub enum Align { Auto, Left, Center, Right }
 @derive(Copy, Eq, Show, Hash)
 pub enum VAlign { Auto, Top, Middle, Bottom }
 
+/// The `turn` of letters that stand below each other.
+pub const STACKED: i16 = 255
+
+/// How far one step of `Style.indent` moves the text, at the normal size.
+priv const INDENT: f32 = 9.0
+
+/// How far the text stands in from the side it is on.
+pub fn Style.inset(s: Style) -> f32 { s.indent.to_f32() * INDENT }
+
 /// A cell's look. A book keeps each distinct style once, and its cells point at it.
 @derive(Copy, Eq, Show, Hash)
 pub struct Style {
@@ -127,6 +136,10 @@ pub struct Style {
     pub font: u32 = 0
     pub align: Align = .Auto
     pub valign: VAlign = .Auto
+    /// Steps the text stands in from its side, 0 to 15. Centered text has none.
+    pub indent: u8 = 0
+    /// Degrees the text turns, up from level: -90 to 90, or `STACKED`. It is kept for other apps; Redcell shows the text level.
+    pub turn: i16 = 0
     pub format: Format = .General
     /// Digits after the point, 0 to 9. `General` ignores it.
     pub decimals: u32 = 2

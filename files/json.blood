@@ -109,6 +109,8 @@ fn write_style(mut o: Out, d: calc.Doc, s: calc.Style) {
     if s.font != 0 { o.str("font", d.book.font_at(s.font)) }
     match s.align { .Auto => {}, .Left => o.str("align", "left"), .Center => o.str("align", "center"), .Right => o.str("align", "right") }
     match s.valign { .Auto => {}, .Top => o.str("valign", "top"), .Middle => o.str("valign", "middle"), .Bottom => o.str("valign", "bottom") }
+    if s.indent != 0 { o.num("indent", s.indent.to_f64()) }
+    if s.turn == calc.STACKED { o.yes("stacked", true) } else if s.turn != 0 { o.num("rotate", s.turn.to_f64()) }
     if s.format is .Code { o.str("format", d.book.code_at(s.code)); o.yes("custom", true) } else if !(s.format is .General) { o.str("format", format_name(s.format)) }
     if s.decimals != 2 { o.num("decimals", s.decimals.to_f64()) }
     if s.currency != '$' { let c: str = ""; c.push_scalar(s.currency); o.str("currency", c) }
@@ -254,6 +256,8 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
     if s.frozen_rows > 0 { o.key("frozenRows"); o.b.push_u64(s.frozen_rows.to_u64()) }
     if s.frozen_cols > 0 { o.key("frozenColumns"); o.b.push_u64(s.frozen_cols.to_u64()) }
     o.yes("hidden", s.hidden)
+    if s.color is .Some(rgb) { o.str("color", hex(rgb)) }
+    if s.bare { o.key("gridlines"); o.b.push_str("false") }
     if s.zoom != 100 { o.key("zoom"); o.b.push_u64(s.zoom.to_u64()) }
     if s.page != (calc.PageSetup {}) {
         o.key("page")
@@ -614,6 +618,7 @@ pub fn read_json(data: [u8]) -> calc.Doc fails { Error } {
 priv fn read_style(mut d: calc.Doc, n: std.json.DocNode) -> calc.Style {
     let s = calc.Style {
         bold: yes(n, "bold"), italic: yes(n, "italic"), underline: yes(n, "underline"), strike: yes(n, "strike"), wrap: yes(n, "wrap")
+        indent: count(n, "indent", 15).to_u8(), turn: if yes(n, "stacked") { calc.STACKED } else { std.num.clamp(number(n, "rotate") ?? 0.0, -90.0, 90.0).to_i16() }
         size: count(n, "size", 400), decimals: if n.get("decimals").is_some() { count(n, "decimals", 9) } else { 2 }
         fill: color(n, "fill"), ink: color(n, "color")
         top: edge(n, "borderTop"), right: edge(n, "borderRight"), bottom: edge(n, "borderBottom"), left: edge(n, "borderLeft")
@@ -640,7 +645,7 @@ priv fn look(n: std.json.DocNode, styles: Vec<u32>) -> u32 {
 }
 
 priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u32>) fails { Error } {
-    let s = calc.Sheet { hidden: yes(n, "hidden"), zoom: percent(number(n, "zoom") ?? 100.0), frozen_rows: count(n, "frozenRows", 1000), frozen_cols: count(n, "frozenColumns", 1000) }
+    let s = calc.Sheet { hidden: yes(n, "hidden"), color: color(n, "color"), bare: n.get("gridlines") is .Some(g) && g.as_bool() == .Some(false), zoom: percent(number(n, "zoom") ?? 100.0), frozen_rows: count(n, "frozenRows", 1000), frozen_cols: count(n, "frozenColumns", 1000) }
     if n.get("page") is .Some(p) { s.page = page_of(d, p, calc.PageSetup {}, tab) }
     if number(n, "rowHeight") is .Some(h) && h >= 1.0 && h < 5000.0 { s.rows.normal = h.to_f32() }
     if number(n, "columnWidth") is .Some(w) && w >= 1.0 && w < 5000.0 { s.cols.normal = w.to_f32() }

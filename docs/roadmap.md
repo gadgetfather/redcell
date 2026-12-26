@@ -1,6 +1,6 @@
 # Roadmap
 
-## Building now
+## Built
 
 - [x] Engine: tabs, formulas, recalculation, row and column changes
 - [x] App window: grid, tabs, formula bar, editing, undo, copy and paste, autofill, find and replace
@@ -11,7 +11,7 @@
 - [x] Files: open and save `.xlsx`, CSV and JSON, and save PDF and Markdown
 - [x] Open `.xls`, `.ods` and Apple `.numbers`
 - [x] Agents: a command line tool with JSON output, and an MCP server
-- [ ] A signed and notarized download
+- [x] A signed and notarized download
 - [x] A [published benchmark](benchmarks.md) against Apple Numbers, with its method
 - [x] Formulas that fill several cells, such as `FILTER`, `SORT` and `UNIQUE`, and `LET`
 
@@ -21,12 +21,12 @@ Found by checking Redcell against what people dislike about other spreadsheets.
 
 - [x] Quick sorting, filters and pivot tables in long tables that have something beside them
 - [x] Arrow keys that pick cells while typing a formula
-- [x] Saying so when an Excel file has something Redcell drops: page breaks, tab colors, hidden gridlines, tables, raised text, double underlines and shrunk text
+- [x] Saying so when an Excel file has something Redcell drops: page breaks, tables, raised text, double underlines and shrunk text
 - [x] `.xlsm` files that Excel still opens after a save
 - [x] Errors that explain themselves, and every reference in a formula shown in its own color
 - [x] Sorting from the filter menu, and charts, pivot tables and highlights within reach of the toolbar
 
-## Up next
+## Everyday features
 
 Everyday things that people coming from Apple Numbers would miss first, in build order.
 
@@ -55,7 +55,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - **Formulas:** header names such as `SUM(Revenue)`, named ranges and Excel table names, `LAMBDA` and its helpers, durations, `REGEX` and other text functions, bond functions, `LINEST`, `TREND` and forecasts with seasons
 - **Pivot tables:** several values, dates grouped by month or year, sorted groups, optional totals, shares of a total, filters, the rows behind a number
 - **Grouped rows** with subtotals
-- **Excel looks:** three-color scales, data bars, icon sets, highlights by formula, indents and rotated text
+- **Excel looks:** three-color scales, data bars, icon sets, highlights by formula, and drawing rotated text at its angle (files keep the angle already)
 - **Charts:** donut, radar, bubble and mixed charts, a second axis, trendlines, error bars, reference lines, cells that aren't side by side
 - **Pictures, text boxes, shapes and lines**
 - **Cells:** several looks in one cell's text, star ratings, sliders and steppers

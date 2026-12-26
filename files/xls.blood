@@ -346,8 +346,8 @@ priv fn read_globals(mut d: calc.Doc, mut p: Pack, mut old: Old, all: [u8]) fail
         }
         s.wrap = place & 8 != 0
         match (place >> 4) & 7 { 0 => { s.valign = .Top }, 1 => { s.valign = .Middle }, _ => {} }
-        if place >> 8 != 0 { p.lose("Rotated text, which shows upright") }
-        if x.u16(8) & 15 != 0 { p.lose("Indents") }
+        s.turn = turn_of((place >> 8).to_f64())
+        s.indent = (x.u16(8) & 15).to_u8()
         let (sides, more) = (le(x.data[..], 10, 4), le(x.data[..], 14, 4))
         let lines = [(sides & 15, (sides >> 16) & 127), ((sides >> 4) & 15, (sides >> 23) & 127), ((sides >> 8) & 15, more & 127), ((sides >> 12) & 15, (more >> 7) & 127)]
         for i in 0..4u64 {
@@ -705,7 +705,9 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
                 let (r0, r1, c0, c1) = (r.take(2), r.take(2), r.take(2), r.take(2))
                 if r1 >= r0 && c1 >= c0 && (r1 > r0 || c1 > c0) { s.merges.push(old_area(tab, r0, r1, c0, c1)) }
             }
-            0x23E => frozen = r.u16(0) & 8 != 0
+            0x23E => { frozen = r.u16(0) & 8 != 0; s.bare = r.u16(0) & 2 == 0 }
+            // The color of the tab, after the header that newer records share.
+            0x862 => s.color = old.color(r.u16(16) & 0x7F)
             0xA0 => { let (up, down) = (r.u16(0), r.u16(2)); if up > 0 && down > 0 { s.zoom = percent(up.to_f64() * 100.0 / down.to_f64()) } }
             0x41 => pane = (r.u16(0), r.u16(2))
             0x12 => if r.u16(0) != 0 { p.lose("Sheet protection") }

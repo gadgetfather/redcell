@@ -33,14 +33,14 @@ priv const CONTENT: str = r##"<?xml version="1.0"?><office:document-content SPAC
 
 priv const STYLES: str = r##"<office:document-styles SPACES><office:styles><style:style style:name="Default" style:family="table-cell"/><style:style style:name="Good" style:family="table-cell"><style:table-cell-properties fo:background-color="#ccffcc"/></style:style></office:styles></office:document-styles>"##
 
-priv const SETTINGS: str = r#"<office:document-settings SPACES><office:settings><config:config-item-set><config:config-item-map-indexed config:name="Views"><config:config-item-map-entry><config:config-item-map-named config:name="Tables"><config:config-item-map-entry config:name="My costs"><config:config-item config:name="HorizontalSplitMode">2</config:config-item><config:config-item config:name="VerticalSplitMode">2</config:config-item><config:config-item config:name="HorizontalSplitPosition">1</config:config-item><config:config-item config:name="VerticalSplitPosition">2</config:config-item></config:config-item-map-entry></config:config-item-map-named></config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set></office:settings></office:document-settings>"#
+priv const SETTINGS: str = r#"<office:document-settings SPACES><office:settings><config:config-item-set><config:config-item-map-indexed config:name="Views"><config:config-item-map-entry><config:config-item-map-named config:name="Tables"><config:config-item-map-entry config:name="My costs"><config:config-item config:name="ShowGrid">false</config:config-item><config:config-item config:name="HorizontalSplitMode">2</config:config-item><config:config-item config:name="VerticalSplitMode">2</config:config-item><config:config-item config:name="HorizontalSplitPosition">1</config:config-item><config:config-item config:name="VerticalSplitPosition">2</config:config-item></config:config-item-map-entry></config:config-item-map-named></config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set></office:settings></office:document-settings>"#
 
 test "LibreOffice files open with their formulas and looks" {
     let d = open(ods_of([("content.xml", CONTENT), ("styles.xml", STYLES), ("settings.xml", SETTINGS)])?, "a.ods")?
     assert d.book.tabs().len() == 2
     let text = std.text.from_utf8_lossy(write_json(d))
     let missing: Vec<str> = []
-    for part in ["Two  words\\nbelow", "\"=SUM(B1:D1,2)\"", "\"='It''s'!$$A1*2\"", "\"name\": \"My costs\"", "\"frozenRows\": 2", "\"frozenColumns\": 1", "\"bold\": true", "#ffcc00", "#102030", "#ccffcc", "\"greater\"", "\"Yes\"", "\"A5:B5\"", "46382"] {
+    for part in ["Two  words\\nbelow", "\"=SUM(B1:D1,2)\"", "\"='It''s'!$$A1*2\"", "\"name\": \"My costs\"", "\"gridlines\": false", "\"frozenRows\": 2", "\"frozenColumns\": 1", "\"bold\": true", "#ffcc00", "#102030", "#ccffcc", "\"greater\"", "\"Yes\"", "\"A5:B5\"", "46382"] {
         if !text.contains(part) { missing.push(part.clone()) }
     }
     assert missing == []

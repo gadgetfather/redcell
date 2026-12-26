@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>Redcell spreadsheet</title>
-<meta name="claude:search" content="Website for Redcell, a free, open source spreadsheet app for Mac written in the Blood language, currently in development. Shows the app's window, a small sheet visitors can edit, and a real agent call with its answer, and nine features laid out like the logo. Near-black, warm red and cream. Also: landing page, Apple Numbers alternative.">
+<meta name="claude:search" content="Website for Redcell, a free, open source spreadsheet app for Mac written in the Blood language. Shows the app's window, a small sheet visitors can edit, and a real agent call with its answer, and nine features laid out like the logo. Near-black, warm red and cream. Also: landing page, Apple Numbers alternative.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Redcell is a free, open source spreadsheet for the Mac that AI agents can use too. It is in development.">
+<meta name="description" content="Redcell is a free, open source spreadsheet for the Mac that AI agents can use too. Download it for Apple silicon Macs.">
 <meta property="og:title" content="Redcell, an open source spreadsheet for the Mac">
-<meta property="og:description" content="Fast for you, native to your agent. In development.">
+<meta property="og:description" content="Fast for you, native to your agent.">
 <meta property="og:url" content="https://redcell.gadgetfather.in/">
 <link rel="canonical" href="https://redcell.gadgetfather.in/">
 <meta name="theme-color" content="#170608">
@@ -30,13 +30,13 @@
     <div>
       <h1>Fast for you.<br>Native to your agent.</h1>
       <p>A free, open source spreadsheet for the Mac.</p>
-      <p class="acts"><a class="btn" href="#download">Download for Mac <small>Coming soon</small></a><a href="#agents">See an agent use it</a></p>
+      <p class="acts"><a class="btn" href="https://github.com/gadgetfather/redcell/releases/latest/download/Redcell.zip">Download for Mac <small>Free</small></a><a href="https://github.com/gadgetfather/redcell">See the code</a></p>
     </div>
     <img src="cells.webp" alt="" width="1004" height="1004">
   </div>
   <figure>
     <div class="shot" tabindex="0" role="group" aria-label="Picture of the app"><img src="app.webp" width="1920" height="1080" alt="The Redcell window in dark mode: a blood drive sheet with goals, units, shares and a column chart."></div>
-    <figcaption>This is Redcell. It's still in development.<span class="swipe"> Swipe to see the chart.</span></figcaption>
+    <figcaption>This is Redcell 0.1.0, the first version.<span class="swipe"> Swipe to see the chart.</span></figcaption>
   </figure>
 </header>
 
@@ -97,7 +97,7 @@
         <tr><th scope="row">Excel, 200,001 formulas</th><td style="--n:0.40">0.40 s</td><td style="--n:9.65">9.65 s</td></tr>
         </tbody>
       </table>
-      <p class="note">Median of five runs on an M4 MacBook Air in December 2026, with Numbers 14.4. Numbers is faster with its own files. It converts Excel and CSV first.</p>
+      <p class="note">Median of five runs on an M4 MacBook Air in December 2026, with Numbers 14.4. Numbers is faster with its own files. It converts Excel and CSV first. <a href="https://github.com/gadgetfather/redcell/blob/main/docs/benchmarks.md">See how it was measured.</a></p>
     </div>
   </section>
 
@@ -132,15 +132,19 @@
     <h2>Questions</h2>
     <div>
       <details open><summary>Which agents can use it?</summary><p>Any agent that can run a command or use a local MCP server. It can change any file you can, so only set it up for agents you trust.</p></details>
+      <details><summary>How do I connect my agent?</summary><p>Move Redcell to Applications, then add this to your agent's MCP settings.</p><pre>{"mcpServers": {"redcell": {
+  "command": "/Applications/Redcell.app/Contents/Helpers/redcell",
+  "args": ["mcp"]
+}}}</pre></details>
       <details><summary>Will it open my Numbers files?</summary><p>Yes, with charts. It tells you if anything is left out. It can't save as .numbers, so you save as Excel, CSV or Redcell's own format.</p></details>
       <details><summary>Will it run on Windows, Linux or an Intel Mac?</summary><p>No, only Macs with Apple silicon on macOS 15 or later.</p></details>
-      <details><summary>Where is the source code?</summary><p>It's not public yet. It'll be on GitHub under the MIT license.</p></details>
+      <details><summary>Where is the source code?</summary><p>It's <a href="https://github.com/gadgetfather/redcell">on GitHub</a> under the MIT license.</p></details>
     </div>
   </section>
 </main>
 
 <footer class="wrap">
-  <div class="ask" id="download"><h2>Redcell for Mac is coming</h2><p>It'll be free, for Macs with Apple silicon on macOS 15 or later.</p><a class="btn line" href="https://buymeacoffee.com/gadgetfather">Buy me a coffee</a></div>
+  <div class="ask" id="download"><h2>Download Redcell</h2><p>Version 0.1.0 is 4.7 MB. It needs Apple silicon and macOS 15 or later.</p><p class="both"><a class="btn" href="https://github.com/gadgetfather/redcell/releases/latest/download/Redcell.zip">Download for Mac</a><a class="btn line" href="https://buymeacoffee.com/gadgetfather">Buy me a coffee</a></p></div>
   <p>Redcell is an independent project and isn't affiliated with Apple. Numbers, Mac and macOS are trademarks of Apple Inc.</p>
 </footer>
 <script src="sheet.js"></script>

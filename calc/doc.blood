@@ -18,6 +18,10 @@ pub struct Sheet {
     pub hidden: bool = false
     /// How large the window shows it, in percent. A matter of looking, so undo leaves it alone.
     pub zoom: u32 = 100
+    /// The color of its tab, `0xRRGGBB`.
+    pub color: Option<u32> = .None
+    /// Whether the window leaves out the lines between cells.
+    pub bare: bool = false
     /// Cells shown as one. The top left cell holds the content.
     pub merges: Vec<Area> = []
     /// Styles of whole columns, by local column: a cell without a style of its own shows this.

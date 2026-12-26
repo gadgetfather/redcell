@@ -226,7 +226,10 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>, c: Colors) {
                 radius: 6.0, font: ui.Font.aligned(12.5, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center), pad: ui.Insets.xy(12.0, 4.0)
                 color: .Some(if on { c.accent } else { c.text }), bg: .Some(if on { c.page } else { c.panel }), hover_bg: .Some(if on { c.page } else { c.hover })
             })
-            v.col_at("tab", t.to_u64(), ui.Box { w: .Hug, h: .Fixed(25.0), max_w: 180.0, style: st }) { mut v => v.text("name", name, ui.StyleId.none()) }
+            v.col_at("tab", t.to_u64(), ui.Box { w: .Hug, h: .Fixed(25.0), max_w: 180.0, style: st }) { mut v =>
+                v.text("name", name, ui.StyleId.none())
+                if s.doc.sheet(t).color is .Some(rgb) { v.rect("color", ui.Box { w: .Fill, h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: 1.5 }) }) }
+            }
             // So that VoiceOver and the keyboard can press it too.
             v.on_click(.Tab(t))
             v.on_input({ move e =>
@@ -320,6 +323,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .View => [
             act("Freeze above and left of this cell", "", .Freeze), act("Unfreeze", "", .Unfreeze), gap()
             act("Show hidden rows and columns", "", .ShowHidden), under("Hidden sheets", .HiddenTabs), gap()
+            Item { on: !s.sheet().bare, ..act("Gridlines", "", .Gridlines) }, under("Tab color", .TabColor), gap()
             under("Zoom", .Zoom), under("Appearance", .Look)
         ]
         .HiddenTabs => {
@@ -403,7 +407,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
             Item { on: look.align is .Center, ..act("Center", "", .Align(.Center)) }, Item { on: look.align is .Right, ..act("Right", "", .Align(.Right)) }, gap()
             Item { on: look.valign is .Top, ..act("Top", "", .Stand(.Top)) }, Item { on: look.valign is .Middle, ..act("Middle", "", .Stand(.Middle)) }, Item { on: look.valign is .Bottom, ..act("Bottom", "", .Stand(.Bottom)) }, gap()
-            Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
+            act("Indent more", "", .Indent(true)), act("Indent less", "", .Indent(false)), Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
             act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge)
         ]
         .Cell => {
@@ -426,7 +430,17 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             out.push(act("Sort Z to A", "", .SortDown))
             out
         }
-        .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Hide", "", .HideTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), gap(), act("Delete", "", .DeleteTab)]
+        .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Hide", "", .HideTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), Item { label: "Color\u{2026}", msg: .Menu(MenuAt { kind: .TabColor, x: if s.menu is .Some(m) { m.x } else { 0.0 }, y: 100000.0 }) }, gap(), act("Delete", "", .DeleteTab)]
+        .TabColor => {
+            let now = s.sheet().color
+            let out = [Item { on: now.is_none(), ..act("No color", "", .TabColor(.None)) }]
+            for p in PALETTE {
+                if p.0.starts_with("Light") { continue }
+                let rgb: Option<u32> = .Some(p.1)
+                out.push(Item { on: now == rgb, swatch: rgb, ..act(p.0, "", .TabColor(rgb)) })
+            }
+            out
+        }
         .Choice => {
             let out: Vec<Item> = []
             let now = s.doc.shown(s.cursor)

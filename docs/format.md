@@ -26,7 +26,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 
 ## Styles
 
-`bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font` (a family such as `Georgia`), `align` (`left` `center` `right`), `valign`
+`bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font` (a family such as `Georgia`), `align` (`left` `center` `right`), `indent` (steps in from the side, up to 15), `rotate` (degrees, up to 90 either way) or `stacked`, `valign`
 (`top` `middle` `bottom`), `format` (`number` `currency` `percent` `date` `time` `datetime`, or a code with
 `"custom": true`), `decimals` (2 unless given), `currency` (`$` unless given), `fill`, `color`, `borderTop`, `borderRight`,
 `borderBottom` and `borderLeft`. A border is a color, or `{"color": "#000000", "line": "thick"}` with one of `thin` `medium` `thick`
@@ -42,6 +42,8 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `hidden`: `true` when the sheet has no tab
 - `links`: each with `cell` and `to`, a web or mail address, or `#` and cells such as `#Sheet 2!A1`
 - `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page. Also `scale` (percent, 10 to 400), `margins` (`top`, `right`, `bottom`, `left` in points, 72 to an inch), `header` and `footer` (`left`, `middle`, `right`, or one text for the middle, where `{page}`, `{pages}`, `{sheet}`, `{file}`, `{date}` and `{time}` are filled in), and `area`, the only cells to print. Without `footer`, pages show the sheet name and page number
+- `color`: the color of its tab, such as `#c0504d`
+- `gridlines`: `false` when the window leaves out the lines between cells
 - `zoom`: how large the window shows the sheet, in percent. 100 if left out
 - `comments`: `{"cell": "B2", "author": "Ann", "text": "Is this right?\nBob: yes"}`, with replies on lines of their own
 - `merged`: a list of ranges
