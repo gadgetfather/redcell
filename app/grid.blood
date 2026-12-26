@@ -72,7 +72,7 @@ fn State.rect_of(s: State, a: calc.Area) -> ui.Rect {
 }
 
 @derive(Copy, Eq)
-pub enum Hit { Corner, Col(u32), Row(u32), ColEdge(u32), RowEdge(u32), Handle, Cell(calc.Pos) }
+pub enum Hit { Corner, Col(u32), Row(u32), ColEdge(u32), RowEdge(u32), Handle, Edge(calc.Pos), Cell(calc.Pos) }
 
 fn State.hit(s: State, x: f32, y: f32) -> Hit {
     if x < HEAD_W && y < HEAD_H { return .Corner }
@@ -92,7 +92,12 @@ fn State.hit(s: State, x: f32, y: f32) -> Hit {
     }
     let r = s.rect_of(s.area)
     if s.more.is_empty() && (x - r.right()).abs() < 5.0 && (y - r.bottom()).abs() < 5.0 { return .Handle }
-    .Cell(calc.Pos.on(s.tab, s.row_at(y), s.col_at(x)))
+    let p = calc.Pos.on(s.tab, s.row_at(y), s.col_at(x))
+    // The outline of the selection is what carries it.
+    let near = x > r.x - 3.0 && x < r.right() + 2.0 && y > r.y - 3.0 && y < r.bottom() + 2.0
+    let deep = x > r.x + 2.0 && x < r.right() - 3.0 && y > r.y + 2.0 && y < r.bottom() - 3.0
+    if near && !deep && s.more.is_empty() && s.area.tab() == s.tab && !s.area.is_cols() && !s.area.is_rows() { return .Edge(p) }
+    .Cell(p)
 }
 
 /// Whether the caret is right behind the reference just written.
@@ -110,7 +115,7 @@ fn on_grid(mut s: State, e: ui.InputEvent, mut cmds: ui.Cmds<Msg>) {
     match e.kind {
         .Down { button, clicks } => { s.menu = .None; press(mut s, e, button, clicks, mut cmds) }
         .Move => drag_to(mut s, e.x, e.y)
-        .Up { .. } => release(mut s, e.x, e.y)
+        .Up { .. } => release(mut s, e)
         .Cancel => { s.drag = .None; s.fill_to = .None }
         .Wheel { dx, dy, .. } => {
             if e.mods.cmd {
@@ -134,6 +139,8 @@ fn on_grid(mut s: State, e: ui.InputEvent, mut cmds: ui.Cmds<Msg>) {
 
 priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mut cmds: ui.Cmds<Msg>) {
     let hit = s.hit(e.x, e.y)
+    // Only a plain press takes hold of the outline.
+    if hit is .Edge(p) && (!(button is .Left) || clicks > 1 || s.is_editing() || e.mods.shift || e.mods.cmd) { hit = .Cell(p) }
     if s.can_refer() && button is .Left {
         if hit is .Cell(p) {
             if e.mods.cmd && s.refer is .Some(r) && s.refer_ends(r.1) { let _ = s.field.paste(","); s.refer = .None }
@@ -184,6 +191,9 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
     }
     match hit {
         .Corner => s.select(calc.Pos.on(s.tab, 0, 0), calc.Pos.on(s.tab, last_row, last_col))
+        .Edge(p) => s.drag = .MoveCells(s.inside(p))
+        .Col(c) if !e.mods.shift && s.more.is_empty() && s.area.is_cols() && !s.area.is_rows() && s.area.contains(calc.Pos.on(s.tab, 0, c)) => s.drag = .MoveCols { by: c, to: .None }
+        .Row(r) if !e.mods.shift && s.more.is_empty() && s.area.is_rows() && !s.area.is_cols() && s.area.contains(calc.Pos.on(s.tab, r, 0)) => s.drag = .MoveRows { by: r, to: .None }
         .Col(c) => {
             let from = if e.mods.shift { s.anchor.local_col() } else { c }
             s.select(calc.Pos.on(s.tab, 0, from), calc.Pos.on(s.tab, last_row, c))
@@ -236,6 +246,18 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
             s.drag = .Select
         }
     }
+}
+
+/// The selected cell nearest to a place.
+priv fn State.inside(s: State, p: calc.Pos) -> calc.Pos { calc.Pos.new(std.num.clamp(p.row, s.area.r0, s.area.r1), std.num.clamp(p.col, s.area.c0, s.area.c1)) }
+
+/// Where the selection's top left corner goes when the cell taken hold of is dropped on `p`.
+priv fn State.carried(s: State, by: calc.Pos, p: calc.Pos) -> calc.Area {
+    let rows = s.area.r1 - s.area.r0
+    let cols = s.area.c1 - s.area.c0
+    let row = std.num.min(p.row.saturating_sub(by.row - s.area.r0), (calc.MAX_ROWS - 1).to_u32() - rows)
+    let col = std.num.min(p.local_col().saturating_sub(by.col - s.area.c0), (calc.MAX_COLS - 1).to_u32() - cols)
+    calc.Area.of(calc.Pos.on(s.tab, row, col), calc.Pos.on(s.tab, row + rows, col + cols))
 }
 
 /// Adds cells to the selection, or takes them out if they are in it.
@@ -294,6 +316,15 @@ priv fn drag_to(mut s: State, x: f32, y: f32) {
         .Cols => { let from = s.anchor; s.aim(from, calc.Pos.on(s.tab, (calc.MAX_ROWS - 1).to_u32(), col)) }
         .Rows => { let from = s.anchor; s.aim(from, calc.Pos.on(s.tab, row, (calc.MAX_COLS - 1).to_u32())) }
         .Refer => { if s.refer is .Some(r) { s.put_reference(r.2, p) } }
+        .MoveCells(by) => s.fill_to = .Some(s.carried(by, p))
+        .MoveCols { by, .. } => {
+            let to = if x > s.x_of(col) + s.col_w(col) / 2.0 { col + 1 } else { col }
+            s.drag = .MoveCols { by, to: if s.stays(to, s.area.first().local_col(), s.area.cols().to_u32()) { .None } else { .Some(to) } }
+        }
+        .MoveRows { by, .. } => {
+            let to = if y > s.y_of(row) + s.row_h(row) / 2.0 { row + 1 } else { row }
+            s.drag = .MoveRows { by, to: if s.stays(to, s.area.r0, s.area.rows().to_u32()) { .None } else { .Some(to) } }
+        }
         .Fill => {
             let a = s.area
             let down = if p.row > a.r1 { p.row - a.r1 } else if p.row < a.r0 { a.r0 - p.row } else { 0 }
@@ -306,7 +337,29 @@ priv fn drag_to(mut s: State, x: f32, y: f32) {
     }
 }
 
-priv fn release(mut s: State, x: f32, y: f32) {
+/// Moves the selected cells onto `to`, or copies them there.
+priv fn carry(mut s: State, to: calc.Area, copy: bool) {
+    let covered: u64 = 0
+    s.doc.book.each_used(to) { p => if !s.doc.book.is_blank(p) && (copy || !s.area.contains(p)) { covered += 1 } }
+    if s.doc.move_cells(s.area, to.first(), copy) is .Some(now) {
+        s.select_area(now)
+        s.clip = .None
+        if covered > 0 { s.note = "$covered ${if covered == 1 { "cell was" } else { "cells were" }} replaced. Undo brings them back." }
+    }
+}
+
+/// Whether lines put down before line `to` are where they were.
+priv fn State.stays(s: State, to: u32, at: u32, n: u32) -> bool { let _ = s; to >= at && to <= at + n }
+
+/// Puts carried rows or columns before line `to`. Without a place to go, the press was a click on `one`.
+priv fn drop_lines(mut s: State, to: Option<u32>, one: calc.Area) {
+    let Some(at) = to else { s.select_area(one); return }
+    if s.doc.move_lines(s.area, at) is .Some(now) { s.select_area(now); s.clip = .None }
+    else { s.note = "They can't go there: it would tear merged cells, or push cells off the sheet." }
+}
+
+priv fn release(mut s: State, e: ui.InputEvent) {
+    let (x, y) = (e.x, e.y)
     let drag = s.drag
     if drag is .MoveChart { by, .. } | .SizeChart { by, .. } && s.picked_chart() is .Some(c) {
         // What is on screen now is what the chart becomes.
@@ -321,6 +374,14 @@ priv fn release(mut s: State, x: f32, y: f32) {
     }
     s.drag = .None
     match drag {
+        .MoveCells(by) => {
+            let to = std.mem.replace(mut s.fill_to, .None)
+            if to is .Some(a) && a != s.area { carry(mut s, a, e.mods.opt); return }
+            // It never left, so this was a click on the cell.
+            if s.hit(x, y) is .Edge(p) | .Cell(p) { s.select(p, p) } else { s.select(by, by) }
+        }
+        .MoveCols { by, to } => drop_lines(mut s, to, calc.Area.of(calc.Pos.on(s.tab, 0, by), calc.Pos.on(s.tab, (calc.MAX_ROWS - 1).to_u32(), by)))
+        .MoveRows { by, to } => drop_lines(mut s, to, calc.Area.of(calc.Pos.on(s.tab, by, 0), calc.Pos.on(s.tab, by, (calc.MAX_COLS - 1).to_u32())))
         .Fill => {
             if s.fill_to is .Some(to) && to != s.area && s.doc.fill(s.area, to) { s.select_area(to) }
             s.fill_to = .None

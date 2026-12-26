@@ -924,12 +924,17 @@ priv fn moved_pos(p: Pos, m: Move) -> Option<Pos> {
         .InsertCols { at, count } => .Some(Pos.on(tab, p.row, after_insert(col, at, count, MAX_COLS)?))
         .DeleteRows { at, count } => .Some(Pos.on(tab, after_delete(p.row, p.row, at, count)?.0, col))
         .DeleteCols { at, count } => .Some(Pos.on(tab, p.row, after_delete(col, col, at, count)?.0))
+        .Relocate { area, to } => if area.contains(p) { landed(p, area, to) } else { .Some(p) }
     }
 }
 
 /// Where an area lies after its tab changes shape, or nothing if none of it is left.
 pub fn Area.after(a: Area, m: Move) -> Option<Area> {
     let tab = Pos.new(a.r0, a.c0).tab()
+    if m is .Relocate { area, to } {
+        if !a.within(area) { return .Some(a) }
+        return .Some(Area.of(landed(a.first(), area, to)?, landed(Pos.new(a.r1, a.c1), area, to)?))
+    }
     let first = Pos.on(tab, 0, 0).col
     let (c0, c1) = (a.c0 - first, a.c1 - first)
     let out = match m {
@@ -938,6 +943,7 @@ pub fn Area.after(a: Area, m: Move) -> Option<Area> {
         .InsertCols { at, count } => (a.r0, after_insert(c0, at, count, MAX_COLS)?, a.r1, after_insert(c1, at, count, MAX_COLS) ?? (MAX_COLS - 1).to_u32())
         .DeleteRows { at, count } => { let (lo, hi) = after_delete(a.r0, a.r1, at, count)?; (lo, c0, hi, c1) }
         .DeleteCols { at, count } => { let (lo, hi) = after_delete(c0, c1, at, count)?; (a.r0, lo, a.r1, hi) }
+        .Relocate { .. } => return .None
     }
     .Some(Area { r0: out.0, c0: first + out.1, r1: out.2, c1: first + out.3 })
 }

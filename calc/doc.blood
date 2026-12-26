@@ -135,6 +135,7 @@ priv fn opposite(m: Move) -> Move {
         .InsertCols { at, count } => .DeleteCols { at, count }
         .DeleteCols { at, count } => .InsertCols { at, count }
         .Copied { rows, cols } => .Copied { rows: -rows, cols: -cols }
+        .Relocate { area, to } => .Relocate { area: Area { r0: to.row, c0: to.col, r1: to.row + (area.r1 - area.r0), c1: to.col + (area.c1 - area.c0) }, to: area.first() }
     }
 }
 
@@ -177,7 +178,7 @@ priv fn push_charts(mut s: Sheet, m: Move) {
                 let from = s.cols.start(at)
                 if c.x > from { s.charts[i].x = (c.x - (s.cols.start(at + count) - from)).max(from) }
             }
-            .Copied { .. } => return
+            .Copied { .. } | .Relocate { .. } => return
         }
     }
 }
@@ -196,7 +197,7 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
             s.cols.shift(at, count, false)
             if at < s.frozen_cols { s.frozen_cols -= std.num.min(count, s.frozen_cols - at) }
         }
-        .Copied { .. } => return
+        .Copied { .. } | .Relocate { .. } => return
     }
     s.merges = moved_areas(s.merges, m)
     s.merges.retain { a => a.rows() > 1 || a.cols() > 1 }
@@ -228,7 +229,7 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
 }
 
 /// Moves what a layout reads from `tab`, which can be another tab. Answers whether any of it moved.
-priv fn follow_sheet(mut s: Sheet, m: Move, tab: u32) -> bool {
+fn follow_sheet(mut s: Sheet, m: Move, tab: u32) -> bool {
     let changed = false
     let charts: Vec<Chart> = []
     for c in s.charts {
@@ -412,6 +413,9 @@ pub fn Doc.whole(d: Doc, a: Area) -> Area {
 }
 
 pub fn Area.overlaps(a: Area, b: Area) -> bool { a.r0 <= b.r1 && b.r0 <= a.r1 && a.c0 <= b.c1 && b.c0 <= a.c1 }
+
+/// Whether all of `a` lies in `b`.
+pub fn Area.within(a: Area, b: Area) -> bool { a.r0 >= b.r0 && a.r1 <= b.r1 && a.c0 >= b.c0 && a.c1 <= b.c1 }
 
 /// What is left of an area without a part of it, in up to four pieces.
 pub fn Area.without(a: Area, b: Area) -> Vec<Area> {

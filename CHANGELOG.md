@@ -17,6 +17,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Unsaved work comes back after a crash.
 - The window shows what another program, such as an AI agent, writes to the open file, and saving asks before it replaces that.
 - The `redcell` command comes inside the Mac app.
+- Arrow keys pick cells while a formula is being typed.
+- Sorting, filters and pivot tables start at once in long tables that have something beside them.
+- Moving cells, rows and columns by dragging. Formulas elsewhere follow cells that move, also after cut and paste.
 - Selecting separate cells, rows and columns with ⌘-click.
 - Zoom.
 - Comments on cells, also from and to other apps' files.

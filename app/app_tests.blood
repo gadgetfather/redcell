@@ -257,3 +257,48 @@ test "separate rows go together, and references join with commas" {
     h.key(.Enter)
     assert h.shown("C1") == "2"
 }
+
+test "the outline carries cells, and headers carry columns" {
+    let h = Hand.new([("A1", "1"), ("A2", "2"), ("C1", "=A1+A2"), ("D5", "gone")])
+    h.drag(h.place("A2"), h.place("A1"))
+    let r = h.s.rect_of(h.s.area)
+    let g = h.w.rect_of(grid_id()) ?? ui.Rect.zero()
+    // Taken by the right edge of A1 and dropped on D5.
+    h.drag((g.x + r.right() - 1.0, g.y + r.y + 10.0), h.place("D5"))
+    assert h.shown("D5") == "1" && h.shown("D6") == "2" && h.shown("A1").is_empty()
+    assert h.shown("C1") == "3" && h.s.area == calc.Area.of(at("D5"), at("D6"))
+    assert h.s.note.starts_with("1 cell was replaced")
+    h.cmd('z')
+    assert h.shown("D5") == "gone" && h.shown("A2") == "2"
+    // Column A goes behind column C. The first press selects it, and the second carries it.
+    let (xa, _y) = h.place("A1")
+    let (xc, _z) = h.place("C1")
+    h.drag((xa, g.y + 8.0), (xa, g.y + 8.0))
+    h.drag((xa, g.y + 8.0), (xc + 30.0, g.y + 8.0))
+    assert h.shown("C1") == "1" && h.shown("B1") == "3" && h.s.doc.book.content(at("B1")) == .Formula("=C1+C2")
+    // A press that goes nowhere picks the one column.
+    h.drag((xc, g.y + 8.0), (xc, g.y + 8.0))
+    assert h.s.area.first() == at("C1")
+    h.cmd('z')
+    assert h.shown("A1") == "1" && h.shown("C1") == "3"
+}
+
+test "arrow keys point at cells while a formula waits for one" {
+    let h = Hand.new([("A1", "2"), ("A2", "3"), ("A3", "5"), ("B1", "7")])
+    h.click("C1")
+    h.text("=")
+    h.key(.Left)
+    assert h.s.field.value == "=B1"
+    h.key(.Left)
+    h.text("+SUM(")
+    h.send(.Key { key: .Left })
+    h.send(.Key { key: .Left })
+    h.send(.Key { key: .Down, mods: ui.Mods { cmd: true, shift: true } })
+    assert h.s.field.value == "=A1+SUM(A1:A3"
+    h.key(.Enter)
+    assert h.shown("C1") == "12"
+    // Where no reference fits, the arrows still finish the cell.
+    h.text("9")
+    h.key(.Down)
+    assert h.shown("C2") == "9" && h.s.cursor == at("C3")
+}

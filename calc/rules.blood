@@ -13,7 +13,7 @@ fn Filter.moved_to(f: Filter, area: Area, m: Move) -> Filter {
     let hidden: Vec<(u32, Vec<str>)> = []
     for item in f.hidden {
         let cell = Area { r0: area.r0, c0: item.0, r1: area.r0, c1: item.0 }
-        let col: Option<Area> = match m { .InsertCols { .. } | .DeleteCols { .. } => cell.after(m), _ => .Some(cell) }
+        let col: Option<Area> = match m { .InsertCols { .. } | .DeleteCols { .. } | .Relocate { .. } => cell.after(m), _ => .Some(cell) }
         if col is .Some(c) { hidden.push((c.c0, item.1.clone())) }
     }
     Filter { area, hidden }
@@ -316,8 +316,13 @@ fn Pivot.after(p: Pivot, m: Move) -> Option<Pivot> {
 
 /// Which column of the new source a column of the old one is.
 priv fn Pivot.place(p: Pivot, c: u32, m: Move, source: Area) -> Option<u32> {
-    if !(m is .InsertCols { .. } | .DeleteCols { .. }) { return .Some(c) }
     let was = Area { c0: p.source.c0 + c, c1: p.source.c0 + c, ..p.source }
+    if m is .Relocate { .. } {
+        // A column taken out of the source leaves its place to whatever is there now.
+        let now = was.after(m)?
+        return .Some(if now.c0 >= source.c0 && now.c1 <= source.c1 { now.c0 - source.c0 } else { c })
+    }
+    if !(m is .InsertCols { .. } | .DeleteCols { .. }) { return .Some(c) }
     .Some(was.after(m)?.c0 - source.c0)
 }
 
