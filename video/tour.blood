@@ -3,8 +3,8 @@
 namespace bloodshot.redcell
 
 /// "Your files don't have to change." The sheet closes into a file.
-const FOLD: f32 = 33.0
-const EXCEL: f32 = 35.0
+const FOLD: f32 = 34.00
+const EXCEL: f32 = 36.00
 const CSV: f32 = 36.85
 const NUMBERS_FILE: f32 = 37.70
 /// "The functions are the ones you know."
@@ -15,7 +15,7 @@ const LOOSE: f32 = 41.85
 const KNOCK: f32 = 42.42
 const FIT: f32 = 43.05
 /// "Charts. Pivot tables. Filters. Highlights."
-const RISE: f32 = 43.0
+const RISE: f32 = 44.00
 const SHOWS: [f32; 4] = [44.55, 45.50, 46.45, 47.40]
 /// "All in four megabytes."
 const OVER: f32 = 48.05

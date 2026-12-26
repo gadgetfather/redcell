@@ -1,25 +1,26 @@
 # The launch film
 
 A film about Redcell, written in Blood with [Bloodshot](https://github.com/anomalyco/bloodshot).
-The picture and the sound both come from `redcell.blood`; nothing is edited by hand afterwards.
-
-**Being remade.** `redcell.blood` now holds the first 17 seconds of the third cut. The whole second cut is in the history
-(commit "End the film on the new logo"), and its later scenes come back in the new style once this part is approved.
+The picture and the sound both come from the `.blood` files here; nothing is edited by hand afterwards. It runs 74 seconds:
+a race with Apple Numbers, why Redcell is fast, your files, the features, your agent, what comes next, and the download.
 
 ```sh
 git clone https://github.com/anomalyco/bloodshot && (cd bloodshot && ./scripts/bloodshot setup)
 export BLOODSHOT=$PWD/bloodshot
 video/run.sh verify          # layout and motion checks, seconds
-video/render.sh redcell.mp4  # the whole film, 1920x1080 at 60 frames a second
+video/render.sh redcell.mp4  # the whole film, 1920x1080 at 60 frames a second, about an hour
 ```
 
 | File | What it holds |
 |---|---|
-| `redcell.blood` | The scenes and the sound, on one clock |
+| `redcell.blood` | The camera, the falling cell, the part about one cell and a million, and the order of the scenes |
+| `race.blood` | The opening: one Excel file in both apps, in real time |
+| `tour.blood` | Files, features, the agent, the roadmap and the ending |
+| `sound.blood` | The narration's times, the score, and the sounds of everything that moves or lands |
 | `cell/` | A small program that draws the tumbling cell: `blood run --release cell.main -- 384 ../assets/cell` |
 | `ink.blood` | The smoke behind them, drawn once and reused |
-| `app_shots.blood` | A stand-in for `app/main.blood` that draws the real window in the five states the film shows |
-| `assets/` | Those five pictures, the logo, the fonts with their licences, and the narration, a WAV file for each line |
+| `shots.py` | Takes the pictures of the real window again |
+| `assets/` | Those pictures, the logo in eight pieces, the fonts with their licences, and the narration, a WAV file for each line |
 
 ## How the sound follows the picture
 
@@ -30,25 +31,27 @@ with Bloodshot's own strings, choir, horns and drums.
 
 ## What the film claims
 
-- **0.05 seconds, about a millisecond:** `bench.main` on an M4 MacBook Air. Calculating 1,000,000 formulas took 46.5, 61.7 and 36.9 ms in three runs. Changing one input below a million-cell `SUM` took 1.04, 1.16 and 1.05 ms and ran 2 of 1,000,001 formulas. The cells fill in over 46.5 ms of film.
-- **The numbers around row 500,001:** the ones in that benchmark's own sheet.
-- **The terminal:** what `redcell set` and `redcell read` print, with the line breaks of the second answer closed up.
+- **The race:** the medians in [benchmarks.md](../docs/benchmarks.md), from a closed app to ready: an Excel file of 100,000 rows, 0.47 s and 9.46 s; the same rows in a Numbers file, 0.47 s and 1.13 s. Both clocks run in real time. The rows that pass are rows of that file. "Converts it first" is from the same page.
+- **0.05 seconds:** `bench.main` on an M4 MacBook Air. Calculating 1,000,000 formulas took 46.5, 61.7 and 36.9 ms in three runs. The cells fill in over 46.5 ms of film.
+- **2 formulas ran, 999,999 didn't:** the same benchmark changes one input below a million-cell `SUM`. The numbers around row 500,001 are the ones in its sheet.
+- **374 functions:** `docs/functions.md`.
+- **"Formulas are saved as their values.":** what Redcell says when it saves a CSV (`save_losses` in `files/files.blood`).
+- **4.3 MB and 442 MB:** benchmarks.md.
+- **The agent's line:** an edit as in [agents.md](../docs/agents.md). The two pictures of the window are before and after that very edit. A window shows an agent's change about a second after it is saved.
+- **Next and later:** [roadmap.md](../docs/roadmap.md).
 - **The window:** drawn by the app itself, not by the film.
 
-Measure again and change the film before publishing it if the engine, the command line or the window has changed.
-
-- **175 functions:** `calc.FUNCTIONS`, listed in `docs/functions.md`.
+Check all of these again before publishing, and that the download, the address and the public source at the end are there.
 
 ## The narrator
 
 `voice.py` speaks each line with [Supertonic 3](https://github.com/supertone-inc/supertonic), a free voice model (OpenRAIL-M)
 that runs on this computer. The voice is synthetic. To change a line, edit it there and run it again; `LINES` in
-`redcell.blood` says when each one starts.
+`sound.blood` says when each one starts.
 
 ## Taking the window pictures again
 
-In a scratch copy of the repository, replace `app/main.blood` with `app_shots.blood` and build it. Then, for each `N` from 0 to 4,
-make an empty file `/tmp/stateN` (only one at a time) and run `redcell --headless-render video/assets/appN.png --frames 4`.
+Build the app and the command line tool, then run `python3 video/shots.py path/to/the/app path/to/redcell`.
 
 ## Known verifier notes
 

@@ -13,6 +13,13 @@ import sherpa_onnx
 import soundfile
 
 LINES = [
+    "This is an Excel file.",
+    "A hundred thousand rows.",
+    "Let's open it.",
+    "That was Redcell.",
+    "Apple Numbers converts it first.",
+    "Its own files take one second. Redcell, half.",
+    "There it is.",
     "This is a cell.",
     "It holds a number,",
     "or a formula.",
@@ -24,6 +31,26 @@ LINES = [
     "Two formulas needed it.",
     "Only two ran.",
     "The rest never moved.",
+    "Your files don't have to change.",
+    "Excel.",
+    "CSV.",
+    "Even Numbers.",
+    "The functions are the ones you know.",
+    "And if something won't fit, it says so.",
+    "Charts.",
+    "Pivot tables.",
+    "Filters.",
+    "Highlights.",
+    "All in four megabytes.",
+    "And your agent can skip the window.",
+    "It sends the edit, and you see it land.",
+    "Next, smarter filters, and charts you can style.",
+    "Later, collaboration, and macros.",
+    "Redcell.",
+    "Fast for you.",
+    "Native to your agent.",
+    "Free, and open source.",
+    "Download it for your Mac.",
 ]
 # A little weight in the low end, and an even level.
 FINISH = (
