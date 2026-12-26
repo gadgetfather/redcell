@@ -84,20 +84,20 @@
 
   <section class="wrap speed" id="speed">
     <div>
-      <h2>A big Excel file opens in half a second</h2>
-      <p>Apple Numbers takes over nine, on the same Mac.</p>
+      <h2>100,000 Excel rows open in half a second</h2>
+      <p>Apple Numbers takes nine, on the same Mac.</p>
     </div>
     <div>
       <table>
         <thead><tr><th scope="col">Time until ready</th><th scope="col">Redcell</th><th scope="col">Numbers</th></tr></thead>
         <tbody>
-        <tr><th scope="row">Start with a small file</th><td style="--n:0.26">0.26 s</td><td style="--n:2.06">2.06 s</td></tr>
+        <tr><th scope="row">Numbers file, 100,000 rows</th><td style="--n:0.47">0.47 s</td><td style="--n:1.13">1.13 s</td></tr>
         <tr><th scope="row">CSV, 100,000 rows</th><td style="--n:0.31">0.31 s</td><td style="--n:2.98">2.98 s</td></tr>
         <tr><th scope="row">Excel, 100,000 rows</th><td style="--n:0.47">0.47 s</td><td style="--n:9.46">9.46 s</td></tr>
         <tr><th scope="row">Excel, 200,001 formulas</th><td style="--n:0.40">0.40 s</td><td style="--n:9.65">9.65 s</td></tr>
         </tbody>
       </table>
-      <p class="note">Median of five runs on an M4 MacBook Air, December 2026, with Numbers 14.4. Numbers converts these files as it opens them. Its own .numbers files weren’t timed.</p>
+      <p class="note">Median of five runs on an M4 MacBook Air, December 2026, with Numbers 14.4. Numbers is quicker with its own files because it converts Excel and CSV first.</p>
     </div>
   </section>
 
