@@ -45,7 +45,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Fractions, scientific and accounting formats, more currencies, and custom formats in the window
 - [x] Any color, and border colors, thickness and line styles
 - [x] Highlights by date, by another cell's value, and with text styles
-- [ ] Chart axis names, gridlines, value labels, colors and legend
+- [x] Chart axis names, gridlines, value labels, colors and legend
 - [ ] More print settings: margins, scale, headers and footers
 - [ ] Links that open
 - [ ] Find in the whole document

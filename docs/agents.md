@@ -85,7 +85,7 @@ cells, the others have a `filledBy` with the name of that cell.
 | `comment` | `cell`, `text` (empty takes it away) | `author` |
 | `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth`, for PDFs and printing |
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
-| `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `x` `y` `width` `height` |
+| `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `shares` (100%) `labelAxis` `valueAxis` (names) `min` `max` `gridlines` `values` (write each number) `legend`: `none` `top` `right` `bottom` `colors` `x` `y` `width` `height` |
 | `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |
 | `highlight` | `range`, `when` | as in [the format](format.md#highlights) |
 | `inputRule` | `range`, `accept` | as in [the format](format.md#input-rules) |

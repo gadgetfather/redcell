@@ -69,6 +69,12 @@ pub struct Comment { pub at: Pos, pub text: str, pub author: str = "" }
 @derive(Copy, Eq, Show)
 pub enum ChartKind { Column, Bar, Line, Area, Pie, Scatter }
 
+/// Where a chart names its series. `Auto` is below, if there are several.
+@derive(Copy, Eq, Show)
+pub enum Legend { Auto, None, Top, Right, Bottom }
+
+pub fn Chart.ink_at(c: Chart, i: u32) -> Option<u32> { for k in c.inks { if k.0 == i { return .Some(k.1) } }; .None }
+
 /// One row or column of numbers in a chart.
 @derive(Eq, Show)
 pub struct Series {
@@ -88,6 +94,20 @@ pub struct Chart {
     pub series: Vec<Series> = []
     /// Puts series on top of each other instead of side by side.
     pub stacked: bool = false
+    /// Stacked to shares of the whole, so every stack is as tall.
+    pub shares: bool = false
+    /// What the categories and the values are about.
+    pub label_name: str = ""
+    pub value_name: str = ""
+    /// Where the value axis starts and ends, if not where the numbers say.
+    pub low: Option<f64> = .None
+    pub high: Option<f64> = .None
+    pub grid: bool = true
+    /// Writes each value beside its shape.
+    pub numbers: bool = false
+    pub legend: Legend = .Auto
+    /// Colors chosen for series, or for the slices of a pie, by their place.
+    pub inks: Vec<(u32, u32)> = []
     /// Place on the tab, in points.
     pub x: f64 = 0.0
     pub y: f64 = 0.0
@@ -212,12 +232,15 @@ pub fn Doc.chart_of(d: Doc, area: Area, kind: ChartKind) -> Chart {
 /// The chart after a tab it reads from changes shape, or nothing once it has no numbers left.
 fn Chart.after(c: Chart, m: Move, tab: u32) -> Option<Chart> {
     let series: Vec<Series> = []
-    for s in c.series {
+    let inks: Vec<(u32, u32)> = []
+    for i in 0..c.series.len() {
+        let s = c.series[i].clone()
         let Some(values) = s.values.follow(m, tab) else { continue }
+        if c.ink_at(i.to_u32()) is .Some(rgb) { inks.push((series.len().to_u32(), rgb)) }
         series.push(Series { name: s.name.clone(), name_at: if s.name_at is .Some(n) { n.follow(m, tab) } else { .None }, values })
     }
     if series.is_empty() { return .None }
-    .Some(Chart { series, labels: if c.labels is .Some(l) { l.follow(m, tab) } else { .None }, ..c.clone() })
+    .Some(Chart { series, inks: if c.kind is .Pie { c.inks.clone() } else { inks }, labels: if c.labels is .Some(l) { l.follow(m, tab) } else { .None }, ..c.clone() })
 }
 
 /// `after`, for an area that may be on another tab.

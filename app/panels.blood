@@ -23,6 +23,10 @@ pub struct Form {
     /// Which of `calc.KINDS` is open, and which of `calc.MONEY` is picked.
     pub kind: u64 = 0
     pub money: u64 = 0
+    /// The ends of a chart's value axis, and the series whose color is open.
+    pub low: str = ""
+    pub high: str = ""
+    pub slot: Option<u32> = .None
     /// The column that a filter's next rule is about.
     pub col: u32 = 0
     /// The table to sort, whether its first row has names, and the columns to sort by, each up or down.
@@ -42,6 +46,7 @@ pub enum FormMsg {
     SortBy(u32), SortFlip(u64), SortDrop(u64), SortHead, SortGo
     Kind(u64), Money(u64), Code(str), UseCode
     /// A color from the panel, for what the panel is about, and the line that borders are drawn with.
+    ChartLabels(str), ChartNames(str), ChartLow(str), ChartHigh(str), ChartDone, ChartStack(u64), ChartGrid, ChartNumbers, ChartLegend(calc.Legend), ChartSlot(u32)
     Color(Option<u32>), UseHex, Line(calc.LineKind)
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
@@ -232,8 +237,21 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .Code(code) => use_code(mut s, code)
         .UseCode => use_code(mut s, s.form.a.trim())
+        .ChartLabels(t) => { s.form.a = t.clone(); let new = s.form.a.clone(); type_chart(mut s, { c => calc.Chart { label_name: new.clone(), ..c.clone() } }) }
+        .ChartNames(t) => { s.form.b = t.clone(); let new = s.form.b.clone(); type_chart(mut s, { c => calc.Chart { value_name: new.clone(), ..c.clone() } }) }
+        .ChartLow(t) => { s.form.low = t.clone(); let new = axis_end(s, s.form.low); type_chart(mut s, { c => calc.Chart { low: new, ..c.clone() } }) }
+        .ChartHigh(t) => { s.form.high = t.clone(); let new = axis_end(s, s.form.high); type_chart(mut s, { c => calc.Chart { high: new, ..c.clone() } }) }
+        .ChartDone => { s.typed_at = 0; cmds.focus(grid_id()) }
+        .ChartStack(k) => change_chart(mut s, { c => calc.Chart { stacked: k > 0, shares: k == 2, ..c.clone() } })
+        .ChartGrid => change_chart(mut s, { c => calc.Chart { grid: !c.grid, ..c.clone() } })
+        .ChartNumbers => change_chart(mut s, { c => calc.Chart { numbers: !c.numbers, ..c.clone() } })
+        .ChartLegend(k) => change_chart(mut s, { c => calc.Chart { legend: k, ..c.clone() } })
+        .ChartSlot(i) => {
+            s.form.slot = if s.form.slot == .Some(i) { .None } else { .Some(i) }
+            s.form.message = ""
+        }
         .Color(x) => use_color(mut s, x)
-        .UseHex => if read_color(s.form.a) is .Some(rgb) { use_color(mut s, .Some(rgb)) } else { s.note = "Write a color as six digits and letters, such as #3b82f6, or as three numbers, such as 59, 130, 246." }
+        .UseHex => if read_color(if s.panel is .Chart { s.form.message } else { s.form.a }) is .Some(rgb) { use_color(mut s, .Some(rgb)) } else { s.note = "Write a color as six digits and letters, such as #3b82f6, or as three numbers, such as 59, 130, 246." }
         .Line(kind) => s.pen = calc.Border { kind, ..s.pen }
         .Column(c) => s.form.col = c
         .AddRule => {
@@ -355,6 +373,17 @@ fn read_color(text: str) -> Option<u32> {
 }
 
 priv fn use_color(mut s: State, x: Option<u32>) {
+    if s.panel is .Chart {
+        let Some(slot) = s.form.slot else { return }
+        s.form.message = if x is .Some(rgb) { color_text(rgb) } else { "" }
+        change_chart(mut s, { c =>
+            let new = c.clone()
+            new.inks.retain { k => k.0 != slot }
+            if x is .Some(rgb) { new.inks.push((slot, rgb)); new.inks.sort_by_key({ k => k.0 }) }
+            new
+        })
+        return
+    }
     s.form.a = if x is .Some(rgb) { color_text(rgb) } else { "" }
     if s.panel is .Border { if x is .Some(rgb) { s.pen = calc.Border { rgb, ..s.pen } }; return }
     let before = s.doc.edits()
@@ -525,9 +554,12 @@ priv fn draw_colors(s: State, mut v: ui.View<Msg>, c: Colors, now: Option<u32>) 
         v.row("used", ui.Box { w: .Fill, h: .Fixed(25.0), gap: 5.8 }) { mut v => for i in 0..std.num.min(used.len(), 8) { swatch(mut v, c, "u$i", color_text(used[i]), used[i], now == .Some(used[i])) } }
     }
     section(mut v, c, "Any other")
+    // A chart's panel has other uses for the first field.
+    let chart = s.panel is .Chart
+    let text = if chart { s.form.message.clone() } else { s.form.a.clone() }
     v.row("any", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 6.0, align: .Center }) { mut v =>
-        swatch(mut v, c, "seen", "This color", read_color(s.form.a) ?? 0xffffff, false)
-        input_line(mut v, c, "hex", "#3b82f6", s.form.a, .UseHex, { move t => .Form(.A(t)) })
+        swatch(mut v, c, "seen", "This color", read_color(text) ?? 0xffffff, false)
+        input_line(mut v, c, "hex", "#3b82f6", text, .UseHex, { move t => .Form(if chart { .Message(t) } else { .A(t) }) })
         tool(mut v, c, mut 0.0, "use", "Use", 48.0, false, 0, .Form(.UseHex))
     }
 }

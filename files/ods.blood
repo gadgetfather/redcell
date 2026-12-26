@@ -832,16 +832,42 @@ priv fn read_ods_chart(d: calc.Doc, mut p: Pack, root: Node, tab: u32) -> Option
         _ => return .None
     }
     if look.flag("three-dimensional", false) || class.ends_with("ring") { p.lose("3D and ring charts, which show as flat ones") }
-    let c = calc.Chart { id: 0, kind, title: whole_text(chart.at("title")), stacked: look.flag("stacked", false) || look.flag("percentage", false) }
+    let c = calc.Chart { id: 0, kind, title: whole_text(chart.at("title")), stacked: look.flag("stacked", false) || look.flag("percentage", false), shares: look.flag("percentage", false) }
+    c.legend = if chart.kid("legend") is .Some(k) { match k.attr("legend-position") { "bottom" => .Bottom, "top" => .Top, _ => .Right } } else { .None }
+    c.numbers = look.attr("data-label-number").starts_with("value")
     for k in plot.kids {
         if k.name == "axis" && k.kid("categories") is .Some(cat) { if c.labels.is_none() { c.labels = d.area_from(plain_ref(cat.attr("cell-range-address")), tab) } }
+        if k.name == "axis" {
+            let name = whole_text(k.at("title"))
+            if k.attr("dimension") == "x" { c.label_name = name.clone() }
+            if k.attr("dimension") == "y" {
+                if k.attr("name").starts_with("secondary") { p.lose("Second value axes in charts"); continue }
+                c.value_name = name.clone()
+                c.grid = k.kid("grid").is_some()
+                let own = chart_style(root, k.attr("style-name")).at("chart-properties")
+                c.low = own.num("minimum")
+                c.high = own.num("maximum")
+                if own.flag("logarithmic", false) { p.lose("Logarithmic chart axes, which show evenly spaced") }
+            }
+        }
         if k.name != "series" { continue }
+        let own = chart_style(root, k.attr("style-name"))
+        if own.at("chart-properties").attr("data-label-number").starts_with("value") { c.numbers = true }
+        let ink = own.at("graphic-properties")
+        let slot = c.series.len()
+        if !(kind is .Pie) && hash_color(ink.attr(if kind is .Line && ink.has("stroke-color") { "stroke-color" } else { "fill-color" })) is .Some(rgb) && rgb != calc.series_ink(slot, false) { c.inks.push((slot.to_u32(), rgb)) }
         if k.has("class") && k.attr("class") != class { p.lose("Charts that mix two kinds, which show only the first"); continue }
         let Some(values) = d.area_from(plain_ref(k.attr("values-cell-range-address")), tab) else { p.lose("Chart series that don't come from cells"); continue }
         c.series.push(calc.Series { name: k.attr("label-string").replace("\"", ""), name_at: d.area_from(plain_ref(k.attr("label-cell-address")), tab), values })
         if kind is .Scatter && c.labels.is_none() { c.labels = d.area_from(plain_ref(k.at("domain").attr("cell-range-address")), tab) }
     }
+    if (kind is .Pie && c.legend is .Right) || (!(kind is .Pie) && ((c.legend is .None && c.series.len() == 1) || (c.legend is .Bottom && c.series.len() > 1))) { c.legend = .Auto }
     if c.series.is_empty() { .None } else { .Some(c) }
+}
+
+priv fn chart_style(root: Node, name: str) -> Node {
+    for s in root.at("automatic-styles").kids { if s.attr("name") == name { return s.clone() } }
+    Node {}
 }
 
 priv fn whole_text(n: Node) -> str {

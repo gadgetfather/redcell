@@ -45,7 +45,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `comments`: `{"cell": "B2", "author": "Ann", "text": "Is this right?\nBob: yes"}`, with replies on lines of their own
 - `merged`: a list of ranges
 - `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column. `"rules": [{"column": "C", "when": "greater", "value": 3}]` keeps the rows that match every rule, or any of them with `"match": "any"`. The conditions are the ones highlights have
-- `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`
+- `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`. Also `shares` (true for 100%), `labelAxis` and `valueAxis` (names), `min`, `max`, `gridlines` (true unless said), `values` (true writes each number), `legend` (`none`, `top`, `right` or `bottom`), and `colors` (one `#rrggbb` for each series, or each slice of a pie; `null` keeps the usual one)
 - `pivot`: `source` (a range with a header row), `rows` and `columns` (letters), `value` (letters), `summary`
 
 ### Highlights

@@ -968,12 +968,12 @@ priv fn read_old_chart(d: calc.Doc, mut p: Pack, old: Old, all: [u8], from: u64,
                 let t = r.text(1).0
                 if in_series && !series.is_empty() { let last = series.len() - 1; if series[last].0.name_at.is_none() { series[last].0.name = t } } else { words = t }
             }
-            0x1027 => if r.u16(0) == 1 { c.title = words.clone() }
+            0x1027 => match r.u16(0) { 1 => { c.title = words.clone() }, 2 => { c.value_name = words.clone() }, 3 => { c.label_name = words.clone() }, _ => {} }
             0x1045 => if !series.is_empty() { let last = series.len() - 1; series[last].1 = r.u16(0) }
             // Trend lines and error bars come as series too.
             0x104B | 0x105B => if !series.is_empty() { let last = series.len() - 1; series[last].2 = false; p.lose("Trend lines and error bars in charts") }
-            0x1017 => { let f = r.u16(4); new = if f & 1 != 0 { .Some(.Bar) } else { .Some(.Column) }; if kind.is_none() { c.stacked = f & 6 != 0 } }
-            0x1018 | 0x101A => { new = if r.kind == 0x1018 { .Some(.Line) } else { .Some(.Area) }; if kind.is_none() { c.stacked = r.u16(0) & 3 != 0 } }
+            0x1017 => { let f = r.u16(4); new = if f & 1 != 0 { .Some(.Bar) } else { .Some(.Column) }; if kind.is_none() { c.stacked = f & 6 != 0; c.shares = f & 4 != 0 } }
+            0x1018 | 0x101A => { new = if r.kind == 0x1018 { .Some(.Line) } else { .Some(.Area) }; if kind.is_none() { c.stacked = r.u16(0) & 3 != 0; c.shares = r.u16(0) & 2 != 0 } }
             0x1019 => { new = .Some(.Pie); if r.u16(2) != 0 { odd = true } }
             0x101B => new = .Some(.Scatter)
             0x103E | 0x103F | 0x1040 => if kind.is_none() { p.lose("Charts of other kinds"); return (.None, chart_end(all, at)) }

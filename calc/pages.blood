@@ -516,4 +516,4 @@ priv fn place_chart(d: Doc, c: Chart, x: f32, y: f32, z: f32, mut out: Vec<Mark>
     out.push(.Unclip)
 }
 
-priv fn paper_ink(p: Paint) -> u32 { match p { .Series(i) => series_ink(i.to_u64(), false), .Text => 0x1d1a1b, .Muted => 0x6d6769, .Grid => 0xe3e1e2, .Page => 0xffffff } }
+priv fn paper_ink(p: Paint) -> u32 { match p { .Series(i) => series_ink(i.to_u64(), false), .Text => 0x1d1a1b, .Muted => 0x6d6769, .Grid => 0xe3e1e2, .Page => 0xffffff, .Ink(rgb) => rgb } }

@@ -48,9 +48,26 @@ fn change_chart(mut s: State, f: |calc.Chart| -> calc.Chart) {
     if changed { let _ = s.doc.set_sheet(s.tab, sheet, s.area) }
 }
 
+/// Changes the picked chart while someone types. All of it is one edit, until they do something else.
+fn type_chart(mut s: State, f: |calc.Chart| -> calc.Chart) {
+    let on = s.typed_at == s.doc.edits()
+    let before = s.doc.edits()
+    change_chart(mut s, f)
+    if on && s.doc.edits() > before { s.doc.join(2) }
+    if s.doc.edits() > before { s.typed_at = s.doc.edits() }
+}
+
+/// An end of the value axis as someone types it. Empty leaves it to the numbers.
+fn axis_end(s: State, text: str) -> Option<f64> { if calc.parse_input_as(text.trim(), s.doc.way).content is .Num(x) { .Some(x) } else { .None } }
+
+priv fn end_text(x: Option<f64>) -> str { let t: str = ""; if x is .Some(n) { calc.push_general(mut t, n) }; t }
+
 fn pick_chart(mut s: State, id: Option<u32>) {
     s.chart = id
     s.title = if s.picked_chart() is .Some(c) { c.title.clone() } else { "" }
+    if s.picked_chart() is .Some(c) {
+        s.form = Form { a: c.label_name, b: c.value_name, low: end_text(c.low), high: end_text(c.high) }
+    }
     if id.is_none() && s.panel is .Chart { s.panel = .None }
 }
 
@@ -80,7 +97,7 @@ fn insert_chart(mut s: State, kind: calc.ChartKind) {
 priv fn ink_of(p: calc.Paint, c: Colors, dark: bool) -> ui.Color {
     match p {
         .Series(i) => ui.Color.from_rgb(calc.series_ink(i.to_u64(), dark), 1.0)
-        .Text => c.text, .Muted => c.muted, .Grid => c.line, .Page => c.page
+        .Text => c.text, .Muted => c.muted, .Grid => c.line, .Page => c.page, .Ink(rgb) => ui.Color.from_rgb(rgb, 1.0)
     }
 }
 
@@ -167,8 +184,45 @@ fn draw_chart_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let list: Vec<Pick> = []
     for k in kinds { list.push(Pick { label: k.0, on: chart.kind == k.1, msg: .Do(.ChartKind(k.1)) }) }
     choices(mut v, c, "kind", 3, list)
-    if !(chart.kind is .Pie | .Scatter | .Line) {
-        tick(mut v, c, "stack", "Stack series", chart.stacked, .Do(.ChartStack))
+    if !(chart.kind is .Pie | .Scatter | .Line) && chart.series.len() > 1 {
+        choices(mut v, c, "stack", 3, [
+            Pick { label: "Separate", on: !chart.stacked, msg: .Form(.ChartStack(0)) }, Pick { label: "Stacked", on: chart.stacked && !chart.shares, msg: .Form(.ChartStack(1)) }
+            Pick { label: "100%", on: chart.stacked && chart.shares, msg: .Form(.ChartStack(2)) }
+        ])
+    }
+    let pie = chart.kind is .Pie
+    if !pie {
+        section(mut v, c, "Axis names")
+        input_line(mut v, c, "labels", if chart.kind is .Scatter { "Across" } else { "Categories" }, s.form.a, .ChartDone, { move t => .Form(.ChartLabels(t)) })
+        input_line(mut v, c, "values", if chart.kind is .Scatter { "Up" } else { "Values" }, s.form.b, .ChartDone, { move t => .Form(.ChartNames(t)) })
+        section(mut v, c, "Values from and to")
+        v.row("ends", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 6.0 }) { mut v =>
+            input_line(mut v, c, "low", "Lowest", s.form.low, .ChartDone, { move t => .Form(.ChartLow(t)) })
+            input_line(mut v, c, "high", "Highest", s.form.high, .ChartDone, { move t => .Form(.ChartHigh(t)) })
+        }
+        tick(mut v, c, "grid", "Gridlines", chart.grid, .Form(.ChartGrid))
+    }
+    tick(mut v, c, "numbers", "Show each value", chart.numbers, .Form(.ChartNumbers))
+    section(mut v, c, "Legend")
+    let places: Vec<Pick> = []
+    for k in [("Automatic", calc.Legend.Auto), ("None", .None), ("Top", .Top), ("Right", .Right), ("Bottom", .Bottom)] { places.push(Pick { label: k.0, on: chart.legend == k.1, msg: .Form(.ChartLegend(k.1)) }) }
+    choices(mut v, c, "legend", 3, places)
+    section(mut v, c, if pie { "Slices" } else { "Series" })
+    let names = s.doc.chart_names(chart)
+    for i in 0..names.len() {
+        let slot = i.to_u32()
+        let on = s.form.slot == .Some(slot)
+        let row = v.style(ui.Style { radius: 6.0, hover_bg: .Some(c.hover), bg: .Some(if on { c.hover } else { c.panel }) })
+        v.row_at("slot", i, ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0), style: row }) { mut v =>
+            v.on_click(.Form(.ChartSlot(slot)))
+            let ink = if chart.ink_at(slot) is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else { ui.Color.from_rgb(calc.series_ink(i, s.dark), 1.0) }
+            v.rect("ink", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ink), radius: 4.0 }) })
+            v.text("name", calc.cut(names[i], 13.0, PANEL_W - 80.0), ui.StyleId.none())
+        }
+    }
+    if s.form.slot is .Some(slot) {
+        choices(mut v, c, "own", 1, [Pick { label: "Automatic color", on: chart.ink_at(slot).is_none(), msg: .Form(.Color(.None)) }])
+        draw_colors(s, mut v, c, chart.ink_at(slot))
     }
     section(mut v, c, "Data")
     let names: str = ""

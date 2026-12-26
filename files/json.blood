@@ -308,6 +308,21 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
             if !c.title.is_empty() { o.str("title", c.title) }
             o.num("x", c.x); o.num("y", c.y); o.num("width", c.w); o.num("height", c.h)
             o.yes("stacked", c.stacked)
+            o.yes("shares", c.shares)
+            if !c.label_name.is_empty() { o.str("labelAxis", c.label_name) }
+            if !c.value_name.is_empty() { o.str("valueAxis", c.value_name) }
+            if c.low is .Some(v) { o.num("min", v) }
+            if c.high is .Some(v) { o.num("max", v) }
+            if !c.grid { o.near("gridlines"); o.b.push_str("false") }
+            o.yes("values", c.numbers)
+            if !(c.legend is .Auto) { o.str("legend", legend_name(c.legend)) }
+            if !c.inks.is_empty() {
+                let list: Vec<str> = []
+                for i in 0u32..256 {
+                    if c.ink_at(i) is .Some(rgb) { list.push(hex(rgb)) } else if c.inks.any({ k => k.0 > i }) { list.push("") } else { break }
+                }
+                strings(mut o, "colors", list)
+            }
             if c.labels is .Some(a) { o.str("labels", d.area_text(a, tab)) }
             o.near("series")
             o.b.push_byte('[')
@@ -385,6 +400,29 @@ fn col_name(col: u32) -> str {
     let s: str = ""
     calc.push_col(mut s, col % calc.MAX_COLS.to_u32())
     s
+}
+
+fn legend_name(k: calc.Legend) -> str { match k { .Auto => "auto", .None => "none", .Top => "top", .Right => "right", .Bottom => "bottom" } }
+
+/// What a file or an edit says about a chart's looks. Anything left out stays as it is.
+fn chart_options(mut c: calc.Chart, x: std.json.DocNode) {
+    if x.get("shares").is_some() { c.shares = yes(x, "shares"); if c.shares { c.stacked = true } }
+    if x.get("labelAxis").is_some() { c.label_name = text(x, "labelAxis") }
+    if x.get("valueAxis").is_some() { c.value_name = text(x, "valueAxis") }
+    if x.get("min").is_some() { c.low = number(x, "min") }
+    if x.get("max").is_some() { c.high = number(x, "max") }
+    if x.get("gridlines").is_some() { c.grid = yes(x, "gridlines") }
+    if x.get("values").is_some() { c.numbers = yes(x, "values") }
+    for k in [calc.Legend.Auto, .None, .Top, .Right, .Bottom] { if legend_name(k) == text(x, "legend") { c.legend = k } }
+    if x.get("colors") is .Some(list) && list.is_array() {
+        c.inks = []
+        let i: u32 = 0
+        let it = list.elems()
+        while it.next(list) is .Some(k) {
+            if from_hex(k.as_str() ?? "") is .Some(rgb) { c.inks.push((i, rgb)) }
+            i += 1
+        }
+    }
 }
 
 fn chart_name(k: calc.ChartKind) -> str {
@@ -595,11 +633,13 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
             let name_at: Option<calc.Area> = if r.get("nameFrom").is_some() { .Some(area(d, r, "nameFrom", tab)?) } else { .None }
             series.push(calc.Series { name: text(r, "name"), name_at, values: area(d, r, "values", tab)? })
         })?
+        let new = calc.Chart { id: s.charts.len().to_u32() + 1, kind, title: text(x, "title"), series, stacked: yes(x, "stacked") }
+        chart_options(mut new, x)
         s.charts.push(calc.Chart {
-            id: s.charts.len().to_u32() + 1, kind, title: text(x, "title"), series, stacked: yes(x, "stacked")
             labels: if x.get("labels").is_some() { .Some(area(d, x, "labels", tab)?) } else { .None }
             x: number(x, "x") ?? 0.0, y: number(x, "y") ?? 0.0
             w: std.num.clamp(number(x, "width") ?? 480.0, 80.0, 5000.0), h: std.num.clamp(number(x, "height") ?? 300.0, 60.0, 5000.0)
+            ..new
         })
     })?
     if n.get("pivot") is .Some(p) && p.is_object() { s.pivot = .Some(read_pivot(d, p, tab)?) }

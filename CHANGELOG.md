@@ -24,6 +24,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Columns grow when a formatted number would not fit.
 - Dates can be typed the way your country writes them, such as 26/12/2026, and keep the look you typed. CSV files with such dates are read when the day and month are plain to see, and are saved back the same.
 - Saving as CSV or Markdown says when charts, comments, filters, highlights or input rules are left out.
+- Charts with axis names, gridlines you can turn off, values written on them, colors of your own, a legend where you want it, 100% stacking and set axis ends. Excel and LibreOffice files keep them.
 - Filters with rules, such as cost over 100 or a date in this month, matching all or any, kept in Excel files.
 - Sorting by several columns, from the Data menu.
 - Sorting from the menu on a filtered column, and Insert and Data menus on the toolbar.

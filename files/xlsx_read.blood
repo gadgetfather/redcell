@@ -917,6 +917,15 @@ priv fn deep_text(n: Node) -> str {
     out
 }
 
+/// The color a shape is filled with, or that its line has.
+priv fn Pack.shape_color(p: Pack, look: Node) -> Option<u32> {
+    let fill = if look.kid("solidFill").is_some() { look.at("solidFill") } else { look.at("ln/solidFill") }
+    if fill.kid("srgbClr") is .Some(k) { return hex_value(k.attr("val")) }
+    let name = fill.at("schemeClr").attr("val")
+    for i in 1..7u64 { if name == "accent$i" && i + 3 < p.theme.len() { return .Some(p.theme[i + 3]) } }
+    .None
+}
+
 priv fn read_chart(d: calc.Doc, mut p: Pack, root: Node, tab: u32) -> Option<calc.Chart> {
     let chart = root.at("chart")
     let out: Option<calc.Chart> = .None
@@ -932,19 +941,48 @@ priv fn read_chart(d: calc.Doc, mut p: Pack, root: Node, tab: u32) -> Option<cal
         }
         if plot.name.contains("3D") || plot.name == "doughnutChart" { p.lose("3D and ring charts, which show as flat ones") }
         if out.is_some() { p.lose("Charts that mix two kinds, which show only the first"); break }
-        for axis in chart.at("plotArea").kids { if axis.name.ends_with("Ax") && axis.kid("title").is_some() { p.lose("Names of chart axes") } }
-        if plot.at("grouping").attr("val") == "percentStacked" { p.lose("Charts stacked to 100%, which show stacked amounts") }
         let grouping = plot.at("grouping").attr("val")
-        let c = calc.Chart { id: 0, kind, title: deep_text(chart.at("title")), stacked: grouping == "stacked" || grouping == "percentStacked" }
+        let c = calc.Chart { id: 0, kind, title: deep_text(chart.at("title")), stacked: grouping == "stacked" || grouping == "percentStacked", shares: grouping == "percentStacked" }
+        let seen: u32 = 0
+        c.grid = false
+        for axis in chart.at("plotArea").kids {
+            if !axis.name.ends_with("Ax") || axis.at("delete").flag("val", false) { continue }
+            // A scatter chart has two axes of values, and the one along the bottom is for its labels.
+            let place = axis.at("axPos").attr("val")
+            let values = axis.name == "valAx" && !(kind is .Scatter && (place == "b" || place == "t"))
+            let name = deep_text(axis.at("title"))
+            if values {
+                seen += 1
+                if seen > 1 { p.lose("Second value axes in charts"); continue }
+                c.value_name = name
+                c.low = axis.at("scaling/min").num("val")
+                c.high = axis.at("scaling/max").num("val")
+                c.grid = axis.kid("majorGridlines").is_some()
+                if axis.at("scaling").kid("logBase").is_some() { p.lose("Logarithmic chart axes, which show evenly spaced") }
+            } else { c.label_name = name }
+        }
+        c.legend = match if chart.kid("legend").is_none() { "" } else { chart.at("legend/legendPos").attr("val") } { "" if chart.kid("legend").is_none() => .None, "t" => .Top, "b" => .Bottom, _ => .Right }
+        if plot.kid("dLbls") is .Some(k) && (k.at("showVal").flag("val", false)) { c.numbers = true }
         for s in plot.kids {
             if s.name != "ser" { continue }
             let values = s.at(if kind is .Scatter { "yVal" } else { "val" })
             let Some(area) = d.area_from(deep_ref(values), tab) else { p.lose("Chart series that don't come from cells"); continue }
             let name = s.at("tx")
             let name_at = d.area_from(deep_ref(name), tab)
+            if s.kid("dLbls") is .Some(k) && k.at("showVal").flag("val", false) { c.numbers = true }
+            let slot = c.series.len().to_u32()
+            if kind is .Pie {
+                for k in s.kids { if k.name == "dPt" && p.shape_color(k.at("spPr")) is .Some(rgb) { let n = (k.at("idx").num("val") ?? 0.0).max(0.0).to_u32(); if rgb != calc.series_ink(n.to_u64(), false) { c.inks.push((n, rgb)) } } }
+            } else {
+                let look = if kind is .Scatter && s.at("marker").kid("spPr").is_some() { s.at("marker/spPr") } else { s.at("spPr") }
+                if p.shape_color(look) is .Some(rgb) && rgb != calc.series_ink(slot.to_u64(), false) { c.inks.push((slot, rgb)) }
+            }
             c.series.push(calc.Series { name: if name_at.is_some() { "" } else { deep_text(name) }, name_at, values: area })
             if c.labels.is_none() { c.labels = d.area_from(deep_ref(s.at(if kind is .Scatter { "xVal" } else { "cat" })), tab) }
         }
+        // What Redcell does by itself needs no choice.
+        if (kind is .Pie && c.legend is .Right) || (!(kind is .Pie) && ((c.legend is .None && c.series.len() == 1) || (c.legend is .Bottom && c.series.len() > 1))) { c.legend = .Auto }
+        if kind is .Pie { c.grid = true }
         if !c.series.is_empty() { out = .Some(c) }
     }
     out

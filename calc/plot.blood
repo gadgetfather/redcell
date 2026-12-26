@@ -4,7 +4,7 @@ namespace calc
 
 /// A shape's colour, by its job. The window and the page each choose what they look like.
 @derive(Copy, Eq, Show)
-pub enum Paint { Series(u32), Text, Muted, Grid, Page }
+pub enum Paint { Series(u32), Text, Muted, Grid, Page, Ink(u32) }
 
 @derive(Copy, Eq, Show)
 pub enum Side { Left, Center, Right }
@@ -100,6 +100,15 @@ fn Scale.marks(k: Scale) -> Vec<f64> {
     out
 }
 
+/// The names of a chart's series, or of the slices of a pie that have a color of their own.
+pub fn Doc.chart_names(d: Doc, c: Chart) -> Vec<str> {
+    let t = read_table(d, c)
+    if !(c.kind is .Pie) { return t.names }
+    let out: Vec<str> = []
+    if !t.values.is_empty() { for i in 0..t.values[0].len() { if t.values[0][i] is .Some(x) && x > 0.0 && out.len() < 8 { out.push(t.labels[i].clone()) } } }
+    out
+}
+
 /// A chart's numbers, read from the document.
 struct Table { names: Vec<str>, labels: Vec<str>, values: Vec<Vec<Option<f64>>>, along: Vec<Option<f64>>, style: Style }
 
@@ -177,8 +186,39 @@ priv fn write_at(mut out: Vec<Shape>, text: str, x: f32, y: f32, w: f32, side: S
 
 /// Draws a chart in a box of this size.
 pub fn Doc.plot(d: Doc, c: Chart, w: f32, h: f32) -> Vec<Shape> {
+    let out = d.outline(c, w, h)
+    if c.inks.is_empty() { return out }
+    for i in 0..out.len() {
+        out[i] = match out[i].clone() {
+            .Rect { x, y, w, h, radius, paint } => .Rect { x, y, w, h, radius, paint: c.own(paint) }
+            .Patch { a, b, c: z, paint, fade } => .Patch { a, b, c: z, paint: c.own(paint), fade }
+            .Line { a, b, width, paint } => .Line { a, b, width, paint: c.own(paint) }
+            other => other
+        }
+    }
+    out
+}
+
+/// The color someone chose for a series.
+priv fn Chart.own(c: Chart, p: Paint) -> Paint { if p is .Series(i) && c.ink_at(i) is .Some(rgb) { .Ink(rgb) } else { p } }
+
+/// Text that reads well on a series' color.
+priv fn Chart.on_series(c: Chart, i: u32) -> Paint { .Ink(ink_on(c.ink_at(i) ?? series_ink(i.to_u64(), false))) }
+
+/// Values become shares of their stack.
+priv fn Table.share_out(mut t: Table) {
+    for i in 0..t.labels.len() {
+        let whole: f64 = 0.0
+        for s in t.values { if i < s.len() && s[i] is .Some(x) { whole += x.abs() } }
+        for j in 0..t.values.len() { if i < t.values[j].len() && t.values[j][i] is .Some(x) { t.values[j][i] = if whole > 0.0 { .Some(x / whole) } else { .None } } }
+    }
+    t.style = Style { format: .Percent, decimals: 0 }
+}
+
+priv fn Doc.outline(d: Doc, c: Chart, w: f32, h: f32) -> Vec<Shape> {
     let out: Vec<Shape> = []
     let t = read_table(d, c)
+    let c = c.clone()
     let (left, right, top, bottom) = (14.0f32, w - 14.0, 12.0f32, h - 10.0)
     if !c.title.is_empty() {
         out.push(.Label { x: left, y: top, w: right - left, side: .Center, size: 14.0, strong: true, text: cut(c.title, 14.0, right - left), paint: .Text })
@@ -188,8 +228,29 @@ pub fn Doc.plot(d: Doc, c: Chart, w: f32, h: f32) -> Vec<Shape> {
         write_at(mut out, "No numbers to show", left, top + (bottom - top) / 2.0 - 8.0, right - left, .Center, .Muted)
         return out
     }
-    if c.kind is .Pie { draw_pie(mut out, t, left, right, top, bottom); return out }
-    if t.names.len() > 1 { bottom = draw_legend(mut out, t.names, left, right, bottom, 3) }
+    if c.kind is .Pie { draw_pie(mut out, d, c, t, left, right, top, bottom); return out }
+    if c.legend is .Top {
+        let rows = std.num.min(legend_rows(t.names, right - left), 3).to_f32()
+        let _ = draw_legend(mut out, t.names, left, right, top + rows * 17.0, 3)
+        top += rows * 17.0 + 8.0
+    } else if c.legend is .Right {
+        let wide: f32 = 0.0
+        for n in t.names { wide = std.num.max(wide, rough_width(n, LABEL) + 16.0) }
+        wide = std.num.min(wide, (right - left) * 0.35)
+        right -= wide + 12.0
+        let y = top + 4.0
+        for i in 0..t.names.len() {
+            if y + 17.0 > bottom { break }
+            out.push(.Rect { x: right + 12.0, y: y + 3.0, w: 9.0, h: 9.0, radius: 2.0, paint: .Series(i.to_u32()) })
+            write_at(mut out, cut(t.names[i], LABEL, wide - 14.0), right + 26.0, y, wide - 14.0, .Left, .Text)
+            y += 19.0
+        }
+    } else if c.legend is .Bottom || (c.legend is .Auto && t.names.len() > 1) { bottom = draw_legend(mut out, t.names, left, right, bottom, 3) }
+    // The name of the axis that goes up stands on top of it, where it reads without turning your head.
+    let (above, below) = if c.kind is .Bar { (c.label_name.clone(), c.value_name.clone()) } else { (c.value_name.clone(), c.label_name.clone()) }
+    if !above.is_empty() { write_at(mut out, cut(above, LABEL, right - left), left, top, right - left, .Left, .Text); top += 20.0 }
+    if !below.is_empty() { bottom -= 18.0; write_at(mut out, cut(below, LABEL, right - left), left, bottom + 2.0, right - left, .Center, .Text) }
+    if c.shares && !(c.kind is .Scatter | .Line) { t.share_out(); c = Chart { stacked: true, ..c.clone() } }
     if right - left < 60.0 || bottom - top < 50.0 { return out }
     if c.kind is .Bar { draw_bars_across(mut out, d, c, t, left, right, top, bottom) } else { draw_upright(mut out, d, c, t, left, right, top, bottom) }
     out
@@ -252,11 +313,26 @@ priv fn reach(c: Chart, t: Table) -> (f64, f64) {
     (lo, hi)
 }
 
+/// The scale of the values, with the ends that someone chose.
+priv fn Chart.scale(c: Chart, t: Table, want: u64) -> Scale {
+    let (lo, hi) = reach(c, t)
+    if c.shares && c.stacked { return Scale { lo: if lo < 0.0 { -1.0 } else { 0.0 }, hi: if hi > 0.0 { 1.0 } else { 0.0 }, step: 0.25 } }
+    let (a, b) = (c.low ?? lo, c.high ?? hi)
+    if !(a < b) { return Scale.of(lo, hi, want) }
+    let k = Scale.of(a, b, want)
+    if c.low is .Some(x) { k.lo = x }
+    if c.high is .Some(x) { k.hi = x }
+    k
+}
+
+/// How a value reads beside its shape.
+priv fn value_text(d: Doc, x: f64, style: Style) -> str { d.book.show(.Num(x), style) }
+
 /// Columns, lines, areas and scatter charts: values go up.
 priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
-    let (lo, hi) = reach(c, t)
+    let top = if c.numbers { top + 13.0 } else { top }
     let floor = bottom - LINE_H - 5.0
-    let k = Scale.of(lo, hi, std.num.clamp(((floor - top) / 40.0).to_u64(), 2, 8))
+    let k = c.scale(t, std.num.clamp(((floor - top) / 40.0).to_u64(), 2, 8))
     let wide: f32 = 0.0
     let marks = k.marks()
     for x in marks { wide = std.num.max(wide, rough_width(mark_text(d, x, k.step, t.style), LABEL)) }
@@ -266,7 +342,7 @@ priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32,
     let zero = floor
     for x in marks {
         let y = floor - (k.at(x) * rise).to_f32()
-        out.push(.Line { a: (x0, y), b: (right, y), width: 1.0, paint: if x == 0.0 { .Muted } else { .Grid } })
+        if c.grid || x == 0.0 || x == k.lo { out.push(.Line { a: (x0, y), b: (right, y), width: 1.0, paint: if x == 0.0 { .Muted } else { .Grid } }) }
         write_at(mut out, cut(mark_text(d, x, k.step, t.style), LABEL, wide), left, y - LINE_H / 2.0, wide, .Right, .Muted)
         if x == 0.0 { zero = y }
     }
@@ -291,6 +367,7 @@ priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32,
         let lanes = if c.stacked { 1u64 } else { count }
         let thick = std.num.min(slot * 0.72 / lanes.to_f32(), 46.0)
         let gap: f32 = if thick > 5.0 { 2.0 } else { 0.0 }
+        let written: Vec<(f32, f32, f32)> = []
         for i in 0..n {
             let (up, down) = (0.0f64, 0.0f64)
             for j in 0..count {
@@ -303,6 +380,18 @@ priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32,
                 let at = x0 + slot * (i.to_f32() + 0.5) + (lane - lanes.to_f32() / 2.0) * thick
                 let tall = (a - b).abs() - (if c.stacked && from != 0.0 { 1.0f32 } else { 0.0 })
                 if tall > 0.0 { out.push(.Rect { x: at + gap / 2.0, y: std.num.min(a, b), w: std.num.max(thick - gap, 0.5), h: std.num.max(tall, 0.5), radius: if thick > 8.0 && !c.stacked { 2.0 } else { 0.0 }, paint: .Series(j.to_u32()) }) }
+                if !c.numbers { continue }
+                let text = value_text(d, x, t.style)
+                let w = rough_width(text, LABEL)
+                if c.stacked { if tall >= LINE_H && w <= thick { write_at(mut out, text, at, std.num.min(a, b) + (tall - LINE_H) / 2.0, thick, .Center, c.on_series(j.to_u32())) } }
+                else if w <= slot {
+                    // A value may reach over the next column, but not over another value.
+                    let (px, py) = (at + thick / 2.0 - w / 2.0, if x >= 0.0 { b - LINE_H - 1.0 } else { b + 1.0 })
+                    if !written.any({ o => px < o.1 && px + w > o.0 && (py - o.2).abs() < LINE_H - 2.0 }) {
+                        written.push((px, px + w, py))
+                        write_at(mut out, text, px - 2.0, py, w + 4.0, .Center, .Text)
+                    }
+                }
             }
         }
         return
@@ -333,6 +422,11 @@ priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32,
                 out.push(.Rect { x: at - 3.0, y: y - 3.0, w: 6.0, h: 6.0, radius: 3.0, paint })
             }
             last = .Some((at, y, under))
+            if c.numbers && v.is_some() {
+                let text = value_text(d, x, t.style)
+                let w = rough_width(text, LABEL)
+                if w <= slot + 2.0 { write_at(mut out, text, at - w / 2.0 - 2.0, y - LINE_H - 4.0, w + 4.0, .Center, .Text) }
+            }
         }
     }
 }
@@ -347,7 +441,7 @@ priv fn draw_dots(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, k: Scale, x0:
     let run = (right - x0 - 6.0).to_f64()
     for x in across.marks() {
         let at = x0 + (across.at(x) * run).to_f32()
-        out.push(.Line { a: (at, floor - rise.to_f32()), b: (at, floor), width: 1.0, paint: if x == across.lo { .Muted } else { .Grid } })
+        if c.grid || x == across.lo { out.push(.Line { a: (at, floor - rise.to_f32()), b: (at, floor), width: 1.0, paint: if x == across.lo { .Muted } else { .Grid } }) }
         write_at(mut out, cut(mark_text(d, x, across.step, style), LABEL, 70.0), at - 35.0, floor + 5.0, 70.0, .Center, .Muted)
     }
     for j in 0..t.values.len() {
@@ -358,23 +452,33 @@ priv fn draw_dots(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, k: Scale, x0:
             // A ring in the page's colour keeps dots apart where they overlap.
             out.push(.Rect { x: px - 5.0, y: py - 5.0, w: 10.0, h: 10.0, radius: 5.0, paint: .Page })
             out.push(.Rect { x: px - 4.0, y: py - 4.0, w: 8.0, h: 8.0, radius: 4.0, paint: .Series(j.to_u32()) })
+            if c.numbers && t.along.len() <= 60 {
+                let text = value_text(d, y, t.style)
+                let w = rough_width(text, LABEL) + 4.0
+                write_at(mut out, text, px - w / 2.0, py - LINE_H - 5.0, w, .Center, .Text)
+            }
         }
     }
 }
 
 /// A bar chart: values go to the right, and names stand at the left.
 priv fn draw_bars_across(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
-    let (lo, hi) = reach(c, t)
+    let right = right
+    if c.numbers && !c.stacked {
+        let widest: f32 = 0.0
+        for s in t.values { for v in s { if v is .Some(x) { widest = std.num.max(widest, rough_width(value_text(d, x, t.style), LABEL)) } } }
+        right -= std.num.min(widest, (right - left) * 0.25)
+    }
     let widest: f32 = 0.0
     for l in t.labels { widest = std.num.max(widest, rough_width(l, LABEL)) }
     widest = std.num.min(widest, (right - left) * 0.35)
     let x0 = left + widest + 8.0
     let floor = bottom - LINE_H - 5.0
-    let k = Scale.of(lo, hi, std.num.clamp(((right - x0) / 80.0).to_u64(), 2, 8))
+    let k = c.scale(t, std.num.clamp(((right - x0) / 80.0).to_u64(), 2, 8))
     let run = (right - x0 - 10.0).to_f64()
     for x in k.marks() {
         let at = x0 + (k.at(x) * run).to_f32()
-        out.push(.Line { a: (at, top), b: (at, floor), width: 1.0, paint: if x == 0.0 { .Muted } else { .Grid } })
+        if c.grid || x == 0.0 || x == k.lo { out.push(.Line { a: (at, top), b: (at, floor), width: 1.0, paint: if x == 0.0 { .Muted } else { .Grid } }) }
         write_at(mut out, cut(mark_text(d, x, k.step, t.style), LABEL, 76.0), at - 38.0, floor + 5.0, 76.0, .Center, .Muted)
     }
     let n = t.labels.len()
@@ -398,12 +502,18 @@ priv fn draw_bars_across(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: 
             let y = mid + (lane - lanes.to_f32() / 2.0) * thick
             let long = (a - b).abs() - (if c.stacked && from != 0.0 { 1.0f32 } else { 0.0 })
             if long > 0.0 { out.push(.Rect { x: std.num.max(std.num.min(a, b), std.num.max(a, b) - long), y: y + gap / 2.0, w: std.num.max(long, 0.5), h: std.num.max(thick - gap, 0.5), radius: if thick > 8.0 && !c.stacked { 2.0 } else { 0.0 }, paint: .Series(j.to_u32()) }) }
+            if !c.numbers || thick < 11.0 { continue }
+            let text = value_text(d, x, t.style)
+            let w = rough_width(text, LABEL) + 4.0
+            let line = y + (thick - LINE_H) / 2.0
+            if c.stacked { if w <= long { write_at(mut out, text, std.num.min(a, b), line, long, .Center, c.on_series(j.to_u32())) } }
+            else { write_at(mut out, text, if x >= 0.0 { b + 4.0 } else { b - w - 4.0 }, line, w, if x >= 0.0 { .Left } else { .Right }, .Text) }
         }
     }
 }
 
 /// Slices from the top, clockwise, with each share written beside its name.
-priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
+priv fn draw_pie(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
     let whole: f64 = 0.0
     let slices: Vec<(str, f64)> = []
     for i in 0..t.values[0].len() { if t.values[0][i] is .Some(x) && x > 0.0 { slices.push((t.labels[i].clone(), x)); whole += x } }
@@ -417,11 +527,17 @@ priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32,
         slices.push(("$more more", rest))
     }
     let shares: Vec<str> = []
-    for s in slices { shares.push("${std.text.fmt_f64_fixed(s.1 / whole * 100.0, 0)}%") }
+    let room: f32 = 38.0
+    for s in slices {
+        let share: str = "${std.text.fmt_f64_fixed(s.1 / whole * 100.0, 0)}%"
+        if c.numbers { share = "${value_text(d, s.1, t.style)} \u{B7} $share"; room = std.num.max(room, rough_width(share, LABEL) + 4.0) }
+        shares.push(share)
+    }
     // Names beside a small pie would be cut to a letter or two, so they go below it.
-    let narrow = right - left < 260.0
+    let hidden = c.legend is .None
+    let narrow = right - left < 260.0 || c.legend is .Top | .Bottom || hidden
     let floor = bottom
-    if narrow {
+    if narrow && !hidden {
         let names: Vec<str> = []
         for i in 0..slices.len() { names.push("${cut(slices[i].0, LABEL, 90.0)} ${shares[i]}") }
         // Without room for all of them, the largest slices keep their names.
@@ -434,7 +550,7 @@ priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32,
         }
         floor = draw_legend(mut out, names, left, right, bottom, most)
     }
-    let key = if narrow { -16.0f32 } else { std.num.min((right - left) * 0.42, 190.0) }
+    let key = if narrow { -16.0f32 } else { std.num.min((right - left) * 0.42, 152.0 + room) }
     let radius = std.num.min((right - left - key - 16.0) / 2.0, (floor - top) / 2.0 - 4.0)
     if radius < 12.0 { return }
     let (cx, cy) = (left + (right - left - key - 16.0) / 2.0, top + (floor - top) / 2.0)
@@ -459,8 +575,8 @@ priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32,
     let x = right - key
     for i in 0..slices.len() {
         out.push(.Rect { x, y: y + 3.0, w: 9.0, h: 9.0, radius: 2.0, paint: .Series(i.to_u32()) })
-        write_at(mut out, cut(slices[i].0, LABEL, key - 54.0), x + 14.0, y, key - 52.0, .Left, .Text)
-        write_at(mut out, shares[i], right - 38.0, y, 38.0, .Right, .Muted)
+        write_at(mut out, cut(slices[i].0, LABEL, key - room - 16.0), x + 14.0, y, key - room - 14.0, .Left, .Text)
+        write_at(mut out, shares[i], right - room, y, room, .Right, .Muted)
         y += 20.0
     }
 }

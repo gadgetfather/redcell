@@ -306,9 +306,10 @@ test "every kind of chart draws inside its box" {
     let list = [("A1", "Month"), ("B1", "East"), ("C1", "West"), ("A2", "Jan"), ("B2", "4"), ("C2", "-7"), ("A3", "Feb"), ("B3", "x"), ("C3", "2e9"), ("A4", "A very long name for a month"), ("B4", "12"), ("C4", "")]
     for c in list { let _ = d.type_in(parse_pos(c.0) ?? Pos.new(0, 0), c.1) }
     for kind in [ChartKind.Column, .Bar, .Line, .Area, .Pie, .Scatter] {
-        for stacked in [false, true] {
+        for look in 0u64..5 {
+            let stacked = look % 2 == 1
             for size in [(480.0f32, 300.0f32), (120.0, 90.0), (2000.0, 100.0)] {
-                let c = Chart { stacked, title: "A chart with quite a long title", ..d.new_chart(Area.of(Pos.new(0, 0), Pos.new(3, 2)), kind) }
+                let c = Chart { stacked, shares: look == 3, numbers: look > 1, label_name: if look > 1 { "A name for the months" } else { "" }, value_name: if look > 1 { "Money" } else { "" }, legend: [Legend.Auto, .Top, .Right, .Bottom, .None][look], inks: [(0, 0x123456)], title: "A chart with quite a long title", ..d.new_chart(Area.of(Pos.new(0, 0), Pos.new(3, 2)), kind) }
                 for s in d.plot(c, size.0, size.1) {
                     let (x, y, r, b) = match s {
                         .Rect { x, y, w, h, .. } => (x, y, x + w, y + h)

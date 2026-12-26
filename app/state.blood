@@ -176,6 +176,8 @@ pub struct State {
     /// The line of the menu that the arrow keys are on.
     pub menu_row: Option<u64> = .None
     pub panel: Panel = .None
+    /// How many edits there were when someone last typed in a chart's panel.
+    pub typed_at: u64 = 0
     /// The line that borders are drawn with.
     pub pen: calc.Border = calc.Border { rgb: 0x444444 }
     pub filter: Option<FilterMenu> = .None
@@ -545,8 +547,8 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.sync_field()
         }
         .HideNote => s.note = ""
-        .ChartTitle(t) => s.title = t
-        .ChartTitled => { let t = s.title.clone(); change_chart(mut s, { c => calc.Chart { title: t.clone(), ..c.clone() } }); cmds.focus(grid_id()) }
+        .ChartTitle(t) => { s.title = t; let new = s.title.clone(); type_chart(mut s, { c => calc.Chart { title: new.clone(), ..c.clone() } }) }
+        .ChartTitled => { s.typed_at = 0; cmds.focus(grid_id()) }
         .Form(m) => on_form(mut s, move m, mut cmds)
         .Wake => {}
         .CloseWindow => leave(mut s, .Quit)

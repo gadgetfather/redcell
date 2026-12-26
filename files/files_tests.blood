@@ -176,3 +176,29 @@ test "border lines come back from files" {
         }
     }
 }
+
+test "a chart's looks come back from files" {
+    let d = calc.Doc.new()
+    let _ = d.paste_text(calc.Pos.new(0, 0), "Month\tRent\tFood\nJan\t100\t40\nFeb\t120\t-30\nMar\t90\t50")
+    let area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(3, 2))
+    let sheet = d.layout(0)
+    let plain = calc.Chart { inks: [(1, 0x112233)], legend: .Top, numbers: true, grid: false, title: "Costs", ..d.new_chart(area, .Column) }
+    let axes = calc.Chart { label_name: "Month", value_name: "Money", low: .Some(-50.0), high: .Some(200.5), ..plain.clone() }
+    let list = [
+        axes.clone(), calc.Chart { stacked: true, shares: true, ..plain.clone() }, calc.Chart { kind: .Bar, legend: .Right, grid: true, ..axes.clone() }
+        calc.Chart { kind: .Line, legend: .None, ..axes.clone() }, calc.Chart { kind: .Area, legend: .Auto, stacked: true, ..plain.clone() }
+        calc.Chart { kind: .Scatter, legend: .Bottom, ..axes.clone() }, calc.Chart { inks: [(0, 0x445566), (2, 0x778899)], numbers: true, legend: .Bottom, ..d.new_chart(area, .Pie) }
+        d.new_chart(area, .Column), d.new_chart(area, .Pie), d.new_chart(calc.Area { c1: 1, ..area }, .Line)
+    ]
+    for i in 0..list.len() { sheet.charts.push(calc.Chart { id: i.to_u32() + 1, x: 300.0, y: 0.0, w: 480.0, h: 300.0, ..list[i].clone() }) }
+    let _ = d.set_sheet(0, sheet, area)
+    let same = open(save(d, .Redcell, 0)?, "a.redcell")?
+    assert same.sheet(0).charts == d.sheet(0).charts
+    let excel = open(save(d, .Xlsx, 0)?, "a.xlsx")?
+    assert excel.losses.is_empty()
+    for i in 0..list.len() {
+        let (a, b) = (excel.sheet(0).charts[i].clone(), d.sheet(0).charts[i].clone())
+        std.test.assert_eq("$i", "${calc.Chart { x: b.x, y: b.y, w: b.w, h: b.h, legend: b.legend, ..a.clone() }}", "$b")
+        assert a.legend == b.legend || i == 5
+    }
+}

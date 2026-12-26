@@ -3,7 +3,7 @@
 namespace files
 
 /// The edits, in a few lines, for an agent that has not read `docs/agents.md`.
-pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
+pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
 
 /// What a document holds, in one JSON object: its sheets, how far each is used, and what it lost.
 pub fn describe(d: calc.Doc) -> str {
@@ -194,7 +194,7 @@ priv fn keys_of(op: str) -> str {
         "size" => "row column to size hidden"
         "comment" => "cell! text! author"
         "page" => "paper orientation fitWidth"
-        "chart" => "range! kind! labels title stacked x y width height"
+        "chart" => "range! kind! labels title stacked x y width height shares labelAxis valueAxis min max gridlines values legend colors"
         "pivot" => "range! rows! columns value! summary name"
         "highlight" => "range! when! value to text count percent period formula low high fill color bold italic underline strike"
         "inputRule" => "range! accept! items from min max message"
@@ -378,9 +378,10 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
             let Some(k) = kind else { fail Error.Refused("\"kind\" is one of column, bar, line, area, pie and scatter.") }
             let new = d.new_chart(a, k)
             if e.get("labels").is_some() { new.labels = .Some(find_area(d, text(e, "labels"), sheet)?) }
+            chart_options(mut new, e)
             let s = d.layout(a.tab())
             s.charts.push(calc.Chart {
-                title: text(e, "title"), stacked: yes(e, "stacked"), x: number(e, "x") ?? new.x, y: number(e, "y") ?? new.y
+                title: text(e, "title"), stacked: yes(e, "stacked") || new.shares, x: number(e, "x") ?? new.x, y: number(e, "y") ?? new.y
                 w: std.num.clamp(number(e, "width") ?? new.w, 80.0, 5000.0), h: std.num.clamp(number(e, "height") ?? new.h, 60.0, 5000.0)
                 ..new.clone()
             })

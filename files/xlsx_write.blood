@@ -673,6 +673,8 @@ priv fn put_title(mut o: std.bytes.Bytes, t: str) {
 
 priv fn rgb_hex(rgb: u32) -> str { hex(rgb)[1..].clone() }
 
+priv const GRID: str = "<c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"E1E1E1\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"
+
 priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
     let o = std.bytes.Bytes.new()
     o.push_str("$HEAD<c:chartSpace xmlns:c=\"$DRAW/chart\" xmlns:a=\"$DRAW/main\" xmlns:r=\"$REL\"><c:chart>")
@@ -682,7 +684,7 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
     let scatter = c.kind is .Scatter
     o.push_str("<c:$tag>")
     let flat = c.kind is .Column | .Bar
-    let group = if c.stacked { "stacked" } else if flat { "clustered" } else { "standard" }
+    let group = if c.shares && c.stacked { "percentStacked" } else if c.stacked { "stacked" } else if flat { "clustered" } else { "standard" }
     if flat { o.push_str("<c:barDir val=\"${if c.kind is .Bar { "bar" } else { "col" }}\"/>") }
     if scatter { o.push_str("<c:scatterStyle val=\"lineMarker\"/>") } else if !(c.kind is .Pie) { o.push_str("<c:grouping val=\"$group\"/>") }
     o.push_str("<c:varyColors val=\"${if c.kind is .Pie { 1u32 } else { 0 }}\"/>")
@@ -691,15 +693,16 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
         o.push_str("<c:ser><c:idx val=\"$i\"/><c:order val=\"$i\"/>")
         if s.name_at is .Some(a) { o.push_str("<c:tx>"); put_ref(mut o, d, a, false); o.push_str("</c:tx>") }
         else if !s.name.is_empty() { o.push_str("<c:tx><c:v>"); put_text(mut o, s.name); o.push_str("</c:v></c:tx>") }
-        let fill = "<a:solidFill><a:srgbClr val=\"${rgb_hex(calc.series_ink(i, false))}\"/></a:solidFill>"
+        let fill = "<a:solidFill><a:srgbClr val=\"${rgb_hex(c.ink_at(i.to_u32()) ?? calc.series_ink(i, false))}\"/></a:solidFill>"
         // A scatter chart is points alone, as Redcell draws it.
         if scatter { o.push_str("<c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"7\"/><c:spPr>$fill</c:spPr></c:marker>") }
         else if c.kind is .Line { o.push_str("<c:spPr><a:ln w=\"25400\" cap=\"rnd\">$fill<a:round/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>") }
         else if c.kind is .Pie {
             for k in 0..std.num.min(s.values.rows() * s.values.cols(), 256) {
-                o.push_str("<c:dPt><c:idx val=\"$k\"/><c:spPr><a:solidFill><a:srgbClr val=\"${rgb_hex(calc.series_ink(k, false))}\"/></a:solidFill></c:spPr></c:dPt>")
+                o.push_str("<c:dPt><c:idx val=\"$k\"/><c:spPr><a:solidFill><a:srgbClr val=\"${rgb_hex(c.ink_at(k.to_u32()) ?? calc.series_ink(k, false))}\"/></a:solidFill></c:spPr></c:dPt>")
             }
         } else { o.push_str("<c:spPr>$fill</c:spPr>") }
+        if c.numbers { o.push_str("<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/><c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/></c:dLbls>") }
         if c.labels is .Some(a) {
             o.push_str(if scatter { "<c:xVal>" } else { "<c:cat>" })
             put_ref(mut o, d, a, scatter)
@@ -720,11 +723,22 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
     if !(c.kind is .Pie) {
         let (low, side) = if c.kind is .Bar { ("l", "b") } else { ("b", "l") }
         let axis = if scatter { "valAx" } else { "catAx" }
-        o.push_str("<c:$axis><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$low\"/><c:crossAx val=\"2\"/></c:$axis>")
-        o.push_str("<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/><c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"E1E1E1\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:crossAx val=\"1\"/></c:valAx>")
+        o.push_str("<c:$axis><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$low\"/>")
+        if scatter && c.grid { o.push_str(GRID) }
+        if !c.label_name.is_empty() { put_title(mut o, c.label_name) }
+        o.push_str("<c:crossAx val=\"2\"/></c:$axis>")
+        o.push_str("<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/>")
+        if c.high is .Some(x) { o.push_str("<c:max val=\"${decimal(x)}\"/>") }
+        if c.low is .Some(x) { o.push_str("<c:min val=\"${decimal(x)}\"/>") }
+        o.push_str("</c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/>")
+        if c.grid { o.push_str(GRID) }
+        if !c.value_name.is_empty() { put_title(mut o, c.value_name) }
+        o.push_str("<c:crossAx val=\"1\"/></c:valAx>")
     }
     o.push_str("</c:plotArea>")
-    if c.series.len() > 1 || c.kind is .Pie { o.push_str("<c:legend><c:legendPos val=\"r\"/><c:overlay val=\"0\"/></c:legend>") }
+    let pie = c.kind is .Pie
+    let place = match c.legend { .None => "", .Top => "t", .Right => "r", .Bottom => "b", .Auto => if pie { "r" } else if c.series.len() > 1 { "b" } else { "" } }
+    if !place.is_empty() { o.push_str("<c:legend><c:legendPos val=\"$place\"/><c:overlay val=\"0\"/></c:legend>") }
     o.push_str("<c:plotVisOnly val=\"1\"/></c:chart><c:spPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"D0D0D0\"/></a:solidFill></a:ln></c:spPr></c:chartSpace>")
     o
 }
