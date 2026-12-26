@@ -1,0 +1,285 @@
+/// Cell references: `B7`, `$B$7`, `B:B`, and how they move when the sheet around them does.
+namespace calc
+
+/// One corner of a reference as written. `row` is absent in a whole-column reference.
+@derive(Copy, Eq)
+pub struct RefToken {
+    pub end: u64
+    pub col: u32
+    pub row: Option<u32>
+    pub col_fixed: bool = false
+    pub row_fixed: bool = false
+}
+
+/// Appends a column's letters: 0 is `A`, 26 is `AA`.
+pub fn push_col(mut s: str, col: u32) {
+    if col >= 26 { push_col(mut s, col / 26 - 1) }
+    s.push_byte((col % 26).to_u8() + 'A')
+}
+
+pub fn Pos.name(p: Pos) -> str {
+    let s: str = ""
+    push_col(mut s, p.local_col())
+    s.push_u64(p.row.to_u64() + 1)
+    s
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn is_word(b: u8) -> bool { is_letter(b) || is_digit(b) || b == '_' || b == '.' }
+
+/// Reads a cell reference at `at`, or the letters of a whole column if `columns` allows it.
+pub fn scan_ref(s: [u8], at: u64, columns: bool) -> Option<RefToken> {
+    let i = at
+    let col_fixed = i < s.len && s[i] == '$'
+    if col_fixed { i += 1 }
+    let letters = i
+    let col: u64 = 0
+    while i < s.len && is_letter(s[i]) {
+        if i - letters == 3 { return .None }
+        col = col * 26 + (std.text.ascii_upper(s[i]) - 'A').to_u64() + 1
+        i += 1
+    }
+    if i == letters || col > MAX_COLS { return .None }
+    let after_letters = i
+    let row_fixed = i < s.len && s[i] == '$'
+    if row_fixed { i += 1 }
+    let digits = i
+    let row: u64 = 0
+    while i < s.len && is_digit(s[i]) {
+        row = row * 10 + (s[i] - '0').to_u64()
+        if row > MAX_ROWS { return .None }
+        i += 1
+    }
+    if i == digits {
+        if !columns || row_fixed || (after_letters < s.len && (is_word(s[after_letters]) || s[after_letters] == '(')) { return .None }
+        return .Some(RefToken { end: after_letters, col: (col - 1).to_u32(), row: .None, col_fixed })
+    }
+    if row == 0 || (i < s.len && (is_word(s[i]) || s[i] == '(' || s[i] == '$')) { return .None }
+    .Some(RefToken { end: i, col: (col - 1).to_u32(), row: .Some((row - 1).to_u32()), col_fixed, row_fixed })
+}
+
+/// A tab's name as a formula writes it: quoted unless it is a plain word that reads as nothing else.
+pub fn quote_tab(name: str) -> str {
+    let plain = !name.is_empty() && is_letter(name.byte(0)) && scan_ref(std.bytes.of_str(name), 0, false).is_none()
+    for i in 0..name.len() { if !(is_letter(name.byte(i)) || is_digit(name.byte(i)) || name.byte(i) == '_') { plain = false } }
+    if plain { return name.clone() }
+    "'${name.replace("'", "''")}'"
+}
+
+/// Reads a tab prefix such as `Costs!` or `'Q1 costs'!`: the name, and where the reference starts.
+pub fn scan_tab(s: [u8], at: u64) -> Option<(str, u64)> {
+    let i = at
+    let name = std.bytes.Bytes.new()
+    if i < s.len && s[i] == '\'' {
+        i += 1
+        loop {
+            if i >= s.len { return .None }
+            if s[i] == '\'' {
+                if i + 1 < s.len && s[i + 1] == '\'' { i += 1 } else { break }
+            }
+            name.push_byte(s[i])
+            i += 1
+        }
+        i += 1
+    } else {
+        while i < s.len && (is_word(s[i]) || s[i] >= 128) { name.push_byte(s[i]); i += 1 }
+    }
+    if i >= s.len || s[i] != '!' || name.is_empty() { return .None }
+    .Some((name.to_str() ?? "", i + 1))
+}
+
+/// The tabs a formula can name, by slot. A deleted tab's slot has an empty name.
+pub fn find_tab(tabs: [str], name: str) -> Option<u32> {
+    let want = std.text.lower(name)
+    for i in 0..tabs.len { if !tabs[i].is_empty() && std.text.lower(tabs[i]) == want { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// Reads a whole string such as `C12`.
+pub fn parse_pos(s: str) -> Option<Pos> {
+    let bytes = std.bytes.of_str(s.trim())
+    if scan_ref(bytes, 0, false) is .Some(t) {
+        if t.end == bytes.len() && t.row is .Some(row) { return .Some(Pos { row, col: t.col }) }
+    }
+    .None
+}
+
+/// A change to a sheet's shape or a formula's place that references must follow.
+@derive(Copy, Eq, Show)
+pub enum Move {
+    /// The formula was copied this far away: unfixed references travel with it.
+    Copied { rows: i64, cols: i64 }
+    InsertRows { at: u32, count: u32 }
+    InsertCols { at: u32, count: u32 }
+    DeleteRows { at: u32, count: u32 }
+    DeleteCols { at: u32, count: u32 }
+}
+
+priv fn moved(x: u32, by: i64, limit: u64) -> Option<u32> {
+    let n = x.to_i64() + by
+    if n < 0 || n >= limit.to_i64() { .None } else { .Some(n.to_u32()) }
+}
+
+/// One coordinate after `count` lines are inserted at `at`.
+priv fn after_insert(x: u32, at: u32, count: u32, limit: u64) -> Option<u32> {
+    if x < at { .Some(x) } else { moved(x, count.to_i64(), limit) }
+}
+
+/// An inclusive span after a deletion, or nothing if all of it went.
+priv fn after_delete(lo: u32, hi: u32, at: u32, count: u32) -> Option<(u32, u32)> {
+    let end = at + count
+    let new_lo = if lo < at { lo } else if lo >= end { lo - count } else { at }
+    let new_hi = if hi < at { hi } else if hi >= end { hi - count } else if at == 0 { return .None } else { at - 1 }
+    if new_lo > new_hi { .None } else { .Some((new_lo, new_hi)) }
+}
+
+priv fn push_ref(mut out: str, t: RefToken) {
+    if t.col_fixed { out.push_byte('$') }
+    push_col(mut out, t.col)
+    if t.row is .Some(row) {
+        if t.row_fixed { out.push_byte('$') }
+        out.push_u64(row.to_u64() + 1)
+    }
+}
+
+/// Where a reference (`a` alone, or `a:b`) points after `m`; nothing if it points nowhere now.
+priv fn move_ref(a: RefToken, b: RefToken, m: Move) -> Option<(RefToken, RefToken)> {
+    let (x, y) = (a, b)
+    match m {
+        .Copied { rows, cols } => {
+            if !x.col_fixed { x.col = moved(x.col, cols, MAX_COLS)? }
+            if !y.col_fixed { y.col = moved(y.col, cols, MAX_COLS)? }
+            if x.row is .Some(r) && !x.row_fixed { x.row = .Some(moved(r, rows, MAX_ROWS)?) }
+            if y.row is .Some(r) && !y.row_fixed { y.row = .Some(moved(r, rows, MAX_ROWS)?) }
+        }
+        .InsertRows { at, count } => {
+            if x.row is .Some(r) { x.row = .Some(after_insert(r, at, count, MAX_ROWS)?) }
+            if y.row is .Some(r) { y.row = .Some(after_insert(r, at, count, MAX_ROWS) ?? (MAX_ROWS - 1).to_u32()) }
+        }
+        .InsertCols { at, count } => {
+            x.col = after_insert(x.col, at, count, MAX_COLS)?
+            y.col = after_insert(y.col, at, count, MAX_COLS) ?? (MAX_COLS - 1).to_u32()
+        }
+        .DeleteRows { at, count } => {
+            if x.row is .Some(r) && y.row is .Some(q) {
+                // The corners may be written in either order.
+                let (lo, hi) = after_delete(std.num.min(r, q), std.num.max(r, q), at, count)?
+                x.row = .Some(if r <= q { lo } else { hi })
+                y.row = .Some(if r <= q { hi } else { lo })
+            }
+        }
+        .DeleteCols { at, count } => {
+            let (lo, hi) = after_delete(std.num.min(x.col, y.col), std.num.max(x.col, y.col), at, count)?
+            let ordered = x.col <= y.col
+            x.col = if ordered { lo } else { hi }
+            y.col = if ordered { hi } else { lo }
+        }
+    }
+    .Some((x, y))
+}
+
+/// Which references a `Move` applies to: those that land on `target`, seen from a formula on `home`.
+/// A copy moves every reference, so it ignores `target`.
+pub struct Scope { pub tabs: Vec<str>, pub home: u32, pub target: u32 }
+
+/// Rewrites the references in a formula's source to follow `m`. Text in quotes is left alone.
+pub fn rewrite(src: str, m: Move, scope: Scope) -> str {
+    let s = std.bytes.of_str(src)
+    let out: str = ""
+    let i: u64 = 0
+    let kept: u64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if b == '"' {
+            i += 1
+            while i < s.len() && s[i] != '"' { i += 1 }
+            i += 1
+            continue
+        }
+        let start = i
+        let tab: Option<u32> = .Some(scope.home)
+        if b == '\'' || is_letter(b) || b >= 128 {
+            if scan_tab(s, i) is .Some(prefix) {
+                tab = find_tab(scope.tabs, prefix.0)
+                i = prefix.1
+            }
+        }
+        if i == start && !(is_letter(b) || b == '$') {
+            // A number such as 1e5 must not read as a reference from its middle.
+            if is_word(b) { while i < s.len() && is_word(s[i]) { i += 1 } } else { i += 1 }
+            continue
+        }
+        if scan_ref(s, i, true) is .Some(a) {
+            let second: Option<RefToken> = if a.end < s.len() && s[a.end] == ':' { scan_ref(s, a.end + 1, true) } else { .None }
+            let pair = second is .Some(q) && q.row.is_some() == a.row.is_some()
+            if a.row.is_some() || pair {
+                let z = if pair { second ?? a } else { a }
+                if !(m is .Copied { .. }) && tab != .Some(scope.target) {
+                    i = z.end
+                    continue
+                }
+                if move_ref(a, z, m) is .Some(to) {
+                    let before: view str = src[kept..i]
+                    out.push(before)
+                    push_ref(mut out, to.0)
+                    if pair { out.push_byte(':'); push_ref(mut out, to.1) }
+                } else {
+                    let before: view str = src[kept..start]
+                    out.push(before)
+                    out.push("#REF!")
+                }
+                i = z.end
+                kept = i
+                continue
+            }
+        }
+        if i < s.len() && !(is_word(s[i]) || s[i] == '$') { i += 1; continue }
+        while i < s.len() && (is_word(s[i]) || s[i] == '$') { i += 1 }
+    }
+    let rest: view str = src[kept..]
+    out.push(rest)
+    out
+}
+
+/// Rewrites references to a renamed tab, or to `#REF!` when `new` is empty because it is gone.
+pub fn rename_tab(src: str, old: str, new: str) -> str {
+    let s = std.bytes.of_str(src)
+    let out: str = ""
+    let i: u64 = 0
+    let kept: u64 = 0
+    let want = std.text.lower(old)
+    while i < s.len() {
+        if s[i] == '"' {
+            i += 1
+            while i < s.len() && s[i] != '"' { i += 1 }
+            i += 1
+        } else if scan_tab(s, i) is .Some(prefix) {
+            if std.text.lower(prefix.0) == want {
+                let before: view str = src[kept..i]
+                out.push(before)
+                kept = prefix.1
+                if new.is_empty() {
+                    out.push("#REF!")
+                    if scan_ref(s, prefix.1, true) is .Some(a) {
+                        kept = a.end
+                        if a.end < s.len() && s[a.end] == ':' {
+                            if scan_ref(s, a.end + 1, true) is .Some(z) { kept = z.end }
+                        }
+                    }
+                } else {
+                    out.push(quote_tab(new))
+                    out.push_byte('!')
+                }
+            }
+            i = std.num.max(prefix.1, kept)
+        } else {
+            i += 1
+            // Step over the rest of a word, so its tail is not read as a name of its own.
+            if is_word(s[i - 1]) || s[i - 1] >= 128 { while i < s.len() && (is_word(s[i]) || s[i] >= 128) { i += 1 } }
+        }
+    }
+    let rest: view str = src[kept..]
+    out.push(rest)
+    out
+}

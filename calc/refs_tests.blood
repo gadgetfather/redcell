@@ -1,0 +1,67 @@
+namespace calc
+
+fn shift(src: str, m: Move) -> str {
+    rewrite(src, m, Scope { tabs: ["One", "Two", "It's"], home: 0, target: 0 })
+}
+
+test "column letters" {
+    assert Pos.new(0, 0).name() == "A1"
+    assert Pos.new(9, 25).name() == "Z10"
+    assert Pos.new(0, 26).name() == "AA1"
+    assert Pos.new(1048575, 16383).name() == "XFD1048576"
+}
+
+test "every column name reads back" {
+    for c in 0..MAX_COLS {
+        let p = Pos.new(c.to_u32(), c.to_u32())
+        assert parse_pos(p.name()) == .Some(p)
+    }
+}
+
+test "not references" {
+    for s in ["", "A", "1", "A0", "XFE1", "A1048577", "AAAA1", "A1B", "SUM(", "A-1"] {
+        assert parse_pos(s).is_none()
+    }
+}
+
+test "copying moves only unfixed references" {
+    let m = Move.Copied { rows: 2, cols: 1 }
+    assert shift(r"=A1+$A1+A$1+$A$1", m) == r"=B3+$A3+B$1+$A$1"
+    assert shift("=SUM(A1:B2)&\"A1\"", m) == "=SUM(B3:C4)&\"A1\""
+    assert shift("=SUM(A:A)+LOG10(5)+1e5", m) == "=SUM(B:B)+LOG10(5)+1e5"
+    assert shift("=A1", Move.Copied { rows: -1, cols: 0 }) == "=#REF!"
+    assert shift("=\"é\"&A1", m) == "=\"é\"&B3"
+}
+
+test "inserting and deleting rows" {
+    assert shift(r"=A1+A5+$A$5", Move.InsertRows { at: 2, count: 3 }) == r"=A1+A8+$A$8"
+    assert shift("=SUM(A1:A5)", Move.InsertRows { at: 2, count: 1 }) == "=SUM(A1:A6)"
+    assert shift("=SUM(A1:A5)", Move.DeleteRows { at: 3, count: 5 }) == "=SUM(A1:A3)"
+    assert shift("=SUM(A5:A1)", Move.DeleteRows { at: 3, count: 5 }) == "=SUM(A3:A1)"
+    assert shift("=SUM(A2:A3)+A9", Move.DeleteRows { at: 1, count: 2 }) == "=SUM(#REF!)+A7"
+    assert shift("=SUM(A1:A3)", Move.DeleteRows { at: 0, count: 2 }) == "=SUM(A1:A1)"
+}
+
+test "inserting and deleting columns" {
+    assert shift("=A1+C1+SUM(B:D)", Move.InsertCols { at: 2, count: 1 }) == "=A1+D1+SUM(B:E)"
+    assert shift("=A1+C1+SUM(B:D)", Move.DeleteCols { at: 2, count: 1 }) == "=A1+#REF!+SUM(B:C)"
+}
+
+fn on_two(src: str) -> str {
+    rewrite(src, Move.InsertRows { at: 0, count: 1 }, Scope { tabs: ["One", "Two", "It's"], home: 0, target: 1 })
+}
+
+test "a move leaves other tabs alone" {
+    assert on_two("=A1+Two!A1+two!B2:C3+'It''s'!A1") == "=A1+Two!A2+two!B3:C4+'It''s'!A1"
+    assert on_two("=One!A1+Three!A1") == "=One!A1+Three!A1"
+    assert shift("=Two!A1+'It''s'!B2", Move.Copied { rows: 1, cols: 1 }) == "=Two!B2+'It''s'!C3"
+    assert rewrite("=Two!A1+1", Move.DeleteRows { at: 0, count: 1 }, Scope { tabs: ["One", "Two"], home: 0, target: 1 }) == "=#REF!+1"
+}
+
+test "tab names" {
+    assert quote_tab("Costs") == "Costs"
+    assert quote_tab("Q1") == "'Q1'"
+    assert quote_tab("It's 1") == "'It''s 1'"
+    assert rename_tab("=Two!A1+\"Two!A1\"+Two!B1:C2+Twot!A1", "two", "New tab") == "='New tab'!A1+\"Two!A1\"+'New tab'!B1:C2+Twot!A1"
+    assert rename_tab("=SUM(Two!A1:B2)+A1", "Two", "") == "=SUM(#REF!)+A1"
+}

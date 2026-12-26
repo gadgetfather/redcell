@@ -1,0 +1,20 @@
+name: Bug report
+description: Something is wrong or crashes
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what did you get?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Formula or file
+      description: The formula, or a small file that shows it. Remove anything private first.
+  - type: input
+    attributes:
+      label: Versions
+      placeholder: Redcell 0.1.0, macOS 15.2, M3
+    validations:
+      required: true

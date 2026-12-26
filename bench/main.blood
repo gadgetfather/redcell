@@ -1,0 +1,63 @@
+/// Times the engine on large books and prints one line per measurement.
+namespace bench
+
+const ROWS: u64 = 1_000_000
+
+priv fn report(name: str, from: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ms = (std.perf.now_ns() - from).to_f64() / 1e6
+    let line: str = ""
+    line.push_f64(ms, 3)
+    std.sys.Stdio.write_out("$name\t$line ms\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let b = calc.Book.new()
+    let t = std.perf.now_ns()
+    for r in 0..ROWS { b.put(calc.Pos.new(r.to_u32(), 0), .Num(r.to_f64())) }
+    report("store 1M numbers", t)?
+
+    t = std.perf.now_ns()
+    for r in 0..ROWS { b.put(calc.Pos.new(r.to_u32(), 1), .Formula("=A${r + 1}*2")) }
+    report("compile and link 1M formulas", t)?
+
+    t = std.perf.now_ns()
+    let ran = b.recalc_all()
+    report("calculate $ran formulas", t)?
+
+    t = std.perf.now_ns()
+    let _ = b.set(calc.Pos.new(0, 2), .Formula("=SUM(A:A)"))
+    report("SUM over 1M cells", t)?
+
+    t = std.perf.now_ns()
+    ran = b.set(calc.Pos.new(500_000, 0), .Num(1.0))
+    report("edit one input ($ran formulas run)", t)?
+
+    // One edit is too quick to time well alone, and its slowest run matters as much as its usual one.
+    let worst: u64 = 0
+    t = std.perf.now_ns()
+    for i in 0..50u64 {
+        let one = std.perf.now_ns()
+        let _ = b.set(calc.Pos.new(500_000, 0), .Num(i.to_f64() + 2.0))
+        worst = std.num.max(worst, std.perf.now_ns() - one)
+    }
+    report("50 such edits (slowest ${worst / 1000} us)", t)?
+
+    let chain = calc.Book.new()
+    chain.put(calc.Pos.new(0, 0), .Num(1.0))
+    for r in 1..100_000u64 { chain.put(calc.Pos.new(r.to_u32(), 0), .Formula("=A$r+1")) }
+    let _ = chain.recalc_all()
+    t = std.perf.now_ns()
+    ran = chain.set(calc.Pos.new(0, 0), .Num(2.0))
+    report("edit the head of a $ran-formula chain", t)?
+
+    let running = calc.Book.new()
+    for r in 0..10_000u64 {
+        running.put(calc.Pos.new(r.to_u32(), 0), .Num(1.0))
+        running.put(calc.Pos.new(r.to_u32(), 1), .Formula("=SUM(A$$1:A${r + 1})"))
+    }
+    let _ = running.recalc_all()
+    t = std.perf.now_ns()
+    ran = running.set(calc.Pos.new(9_990, 0), .Num(2.0))
+    report("edit near the end of 10k running totals ($ran run)", t)?
+    0
+}

@@ -1,0 +1,165 @@
+/// Checks the engine against slower, simpler definitions of the same thing, on random input.
+/// A failure prints a token that replays it, already shrunk to a small case.
+namespace calc
+
+const SPAN: u64 = 6
+
+priv fn draw_pos(mut t: std.Tape) -> Pos { Pos.new(t.pick(SPAN).to_u32(), t.pick(SPAN).to_u32()) }
+
+/// A random formula over a small grid, so edits often hit ranges, shared inputs and cycles.
+priv fn draw_formula(mut t: std.Tape) -> str {
+    let a = draw_pos(mut t).name()
+    let b = draw_pos(mut t).name()
+    let c = draw_pos(mut t).name()
+    match t.pick(8) {
+        0 => "=$a+1"
+        1 => "=SUM($a:$b)"
+        2 => "=$a*2-$b"
+        3 => "=IF($a>3,$b,$c)"
+        4 => "=COUNT($a:$b)&\"x\""
+        5 => "=MAX($a:$b,$c)"
+        6 => "=IFERROR(1/$a,$b)"
+        _ => "=SUM(A:A)+COUNTIF($a:$b,\">2\")"
+    }
+}
+
+priv fn draw_content(mut t: std.Tape) -> Content {
+    match t.pick(6) {
+        0 => .Empty
+        1 => .Text("word")
+        2 | 3 => .Num(t.pick(9).to_f64())
+        _ => .Formula(draw_formula(mut t))
+    }
+}
+
+/// Whether two books hold and show the same in the small grid.
+priv fn same(a: Book, b: Book) -> bool {
+    for r in 0..SPAN + 3 {
+        for c in 0..SPAN + 3 {
+            let p = Pos.new(r.to_u32(), c.to_u32())
+            if a.content(p) != b.content(p) || a.value(p) != b.value(p) || a.style(p) != b.style(p) { return false }
+        }
+    }
+    true
+}
+
+/// The same contents typed into a new book, then calculated once from nothing.
+priv fn rebuilt(b: Book) -> Book {
+    let fresh = Book.new()
+    for r in 0..SPAN + 3 {
+        for c in 0..SPAN + 3 {
+            let p = Pos.new(r.to_u32(), c.to_u32())
+            fresh.put(p, b.content(p))
+            fresh.set_style(p, b.style(p))
+        }
+    }
+    let _ = fresh.recalc_all()
+    fresh
+}
+
+test "editing step by step equals calculating from nothing" {
+    verify.property(seed: 7, trials: 300) { mut t =>
+        let b = Book.new()
+        for _i in 0..t.pick(25) + 1 {
+            let p = draw_pos(mut t)
+            let content = draw_content(mut t)
+            let _ = b.set(p, content)
+        }
+        same(b, rebuilt(b))
+    }
+}
+
+test "changing many cells at once equals changing them one by one" {
+    verify.property(seed: 11, trials: 200) { mut t =>
+        let one = Book.new()
+        let all = Book.new()
+        let places: Vec<Pos> = []
+        for _i in 0..t.pick(15) + 1 {
+            let p = draw_pos(mut t)
+            let content = draw_content(mut t)
+            let _ = one.set(p, content)
+            all.put(p, content)
+            places.push(p)
+        }
+        let _ = all.recalc(places)
+        same(one, all)
+    }
+}
+
+test "inserting then deleting the same lines changes nothing" {
+    verify.property(seed: 13, trials: 200) { mut t =>
+        let b = Book.new()
+        for _i in 0..t.pick(12) + 1 {
+            let p = draw_pos(mut t)
+            let content = draw_content(mut t)
+            let _ = b.set(p, content)
+        }
+        let before = rebuilt(b)
+        let at = t.pick(SPAN).to_u32()
+        let count = t.pick(3).to_u32() + 1
+        if t.bool() {
+            let _ = b.reshape(0, .InsertRows { at, count })
+            let _ = b.reshape(0, .DeleteRows { at, count })
+        } else {
+            let _ = b.reshape(0, .InsertCols { at, count })
+            let _ = b.reshape(0, .DeleteCols { at, count })
+        }
+        same(b, before)
+    }
+}
+
+test "deleting lines, then putting back what was lost, changes nothing" {
+    verify.property(seed: 17, trials: 200) { mut t =>
+        let b = Book.new()
+        for _i in 0..t.pick(12) + 1 {
+            let p = draw_pos(mut t)
+            let content = draw_content(mut t)
+            let _ = b.set(p, content)
+        }
+        let before = rebuilt(b)
+        let at = t.pick(SPAN).to_u32()
+        let count = t.pick(3).to_u32() + 1
+        let rows = t.bool()
+        let lost = b.reshape(0, if rows { .DeleteRows { at, count } } else { .DeleteCols { at, count } }) ?? []
+        let _ = b.reshape(0, if rows { .InsertRows { at, count } } else { .InsertCols { at, count } })
+        for saved in lost { b.put(saved.pos, saved.content); b.set_style(saved.pos, saved.style) }
+        let _ = b.recalc_all()
+        same(b, before)
+    }
+}
+
+test "blocks cover a range exactly, with few pieces" {
+    verify.property(seed: 19, trials: 2000) { mut t =>
+        let r0 = t.uint_span(0, MAX_ROWS - 1)
+        let r1 = t.uint_span(r0, MAX_ROWS - 1)
+        let next = r0
+        let good = true
+        let pieces: u64 = 0
+        each_block(r0.to_u32(), r1.to_u32()) { level, index =>
+            if (index.to_u64() << level.to_u64()) != next { good = false }
+            next = (index.to_u64() + 1) << level.to_u64()
+            pieces += 1
+        }
+        good && next == r1 + 1 && pieces <= 40
+    }
+}
+
+test "any text is accepted and reads back as typed" {
+    verify.property(seed: 23, trials: 2000) { mut t =>
+        let content = parse_input(t.utf8(12)).content
+        parse_input(content.input()).content == content
+    }
+}
+
+test "any formula text compiles or is refused, and never traps" {
+    verify.property(seed: 29, trials: 3000) { mut t =>
+        let src: str = "="
+        let words = ["A1", "$$B$$2", "A:C", "SUM(", "IF(", ")", ",", "+", "-", "^", "%", "&", "<>", "\"", "'", "!", "1e", "9", ".5", " ", "#REF!", "é", ":", "Sheet", "(", "LEFT(", "ROUND(", "INDEX("]
+        for _i in 0..t.pick(12) { src.push(words[t.pick(words.len())]) }
+        let b = Book.new()
+        let _ = b.set(Pos.new(7, 7), .Formula(src.clone()))
+        let _ = b.shown(Pos.new(7, 7))
+        let _ = rename_tab(src, "Sheet", "")
+        rewrite(src, .Copied { rows: 0, cols: 0 }, Scope { tabs: ["Sheet 1"], home: 0, target: 0 }).len() > 0
+    }
+}

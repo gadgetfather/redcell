@@ -1,0 +1,386 @@
+/// Formula source to a flat postfix program.
+namespace calc
+
+@derive(Copy, Eq, Show)
+pub enum Func {
+    Sum, Average, Min, Max, Count, CountA, CountBlank, Product, Median, Stdev, Var
+    SumIf, CountIf, AverageIf, SumProduct
+    If, IfError, And, Or, Not, IsBlank, IsNumber, IsText, IsError
+    Abs, Sign, Round, RoundUp, RoundDown, Int, Mod, Power, Sqrt, Exp, Ln, Log, Log10
+    Ceiling, Floor, Pi, Sin, Cos, Tan, Asin, Acos, Atan, Atan2, Radians, Degrees
+    Len, Upper, Lower, Trim, Left, Right, Mid, Concat, Rept, Find, Substitute, ValueOf
+    VLookup, HLookup, Index, Match, Choose, Row, Column, Rows, Columns
+    Date, Year, Month, Day, Weekday, Hour, Minute, Second, Today, Now
+}
+
+/// A function's name and how many arguments it takes.
+pub struct Signature { pub name: str, pub func: Func, pub min: u32, pub max: u32 }
+
+priv const MANY: u32 = 255
+
+pub const FUNCTIONS: [Signature; 83] = [
+    Signature { name: "SUM", func: .Sum, min: 1, max: MANY },
+    Signature { name: "AVERAGE", func: .Average, min: 1, max: MANY },
+    Signature { name: "MIN", func: .Min, min: 1, max: MANY },
+    Signature { name: "MAX", func: .Max, min: 1, max: MANY },
+    Signature { name: "COUNT", func: .Count, min: 1, max: MANY },
+    Signature { name: "COUNTA", func: .CountA, min: 1, max: MANY },
+    Signature { name: "COUNTBLANK", func: .CountBlank, min: 1, max: 1 },
+    Signature { name: "PRODUCT", func: .Product, min: 1, max: MANY },
+    Signature { name: "MEDIAN", func: .Median, min: 1, max: MANY },
+    Signature { name: "STDEV", func: .Stdev, min: 1, max: MANY },
+    Signature { name: "VAR", func: .Var, min: 1, max: MANY },
+    Signature { name: "SUMIF", func: .SumIf, min: 2, max: 3 },
+    Signature { name: "COUNTIF", func: .CountIf, min: 2, max: 2 },
+    Signature { name: "AVERAGEIF", func: .AverageIf, min: 2, max: 3 },
+    Signature { name: "SUMPRODUCT", func: .SumProduct, min: 1, max: MANY },
+    Signature { name: "IF", func: .If, min: 2, max: 3 },
+    Signature { name: "IFERROR", func: .IfError, min: 2, max: 2 },
+    Signature { name: "AND", func: .And, min: 1, max: MANY },
+    Signature { name: "OR", func: .Or, min: 1, max: MANY },
+    Signature { name: "NOT", func: .Not, min: 1, max: 1 },
+    Signature { name: "ISBLANK", func: .IsBlank, min: 1, max: 1 },
+    Signature { name: "ISNUMBER", func: .IsNumber, min: 1, max: 1 },
+    Signature { name: "ISTEXT", func: .IsText, min: 1, max: 1 },
+    Signature { name: "ISERROR", func: .IsError, min: 1, max: 1 },
+    Signature { name: "ABS", func: .Abs, min: 1, max: 1 },
+    Signature { name: "SIGN", func: .Sign, min: 1, max: 1 },
+    Signature { name: "ROUND", func: .Round, min: 1, max: 2 },
+    Signature { name: "ROUNDUP", func: .RoundUp, min: 1, max: 2 },
+    Signature { name: "ROUNDDOWN", func: .RoundDown, min: 1, max: 2 },
+    Signature { name: "INT", func: .Int, min: 1, max: 1 },
+    Signature { name: "MOD", func: .Mod, min: 2, max: 2 },
+    Signature { name: "POWER", func: .Power, min: 2, max: 2 },
+    Signature { name: "SQRT", func: .Sqrt, min: 1, max: 1 },
+    Signature { name: "EXP", func: .Exp, min: 1, max: 1 },
+    Signature { name: "LN", func: .Ln, min: 1, max: 1 },
+    Signature { name: "LOG", func: .Log, min: 1, max: 2 },
+    Signature { name: "LOG10", func: .Log10, min: 1, max: 1 },
+    Signature { name: "CEILING", func: .Ceiling, min: 1, max: 2 },
+    Signature { name: "FLOOR", func: .Floor, min: 1, max: 2 },
+    Signature { name: "PI", func: .Pi, min: 0, max: 0 },
+    Signature { name: "SIN", func: .Sin, min: 1, max: 1 },
+    Signature { name: "COS", func: .Cos, min: 1, max: 1 },
+    Signature { name: "TAN", func: .Tan, min: 1, max: 1 },
+    Signature { name: "ASIN", func: .Asin, min: 1, max: 1 },
+    Signature { name: "ACOS", func: .Acos, min: 1, max: 1 },
+    Signature { name: "ATAN", func: .Atan, min: 1, max: 1 },
+    Signature { name: "ATAN2", func: .Atan2, min: 2, max: 2 },
+    Signature { name: "RADIANS", func: .Radians, min: 1, max: 1 },
+    Signature { name: "DEGREES", func: .Degrees, min: 1, max: 1 },
+    Signature { name: "LEN", func: .Len, min: 1, max: 1 },
+    Signature { name: "UPPER", func: .Upper, min: 1, max: 1 },
+    Signature { name: "LOWER", func: .Lower, min: 1, max: 1 },
+    Signature { name: "TRIM", func: .Trim, min: 1, max: 1 },
+    Signature { name: "LEFT", func: .Left, min: 1, max: 2 },
+    Signature { name: "RIGHT", func: .Right, min: 1, max: 2 },
+    Signature { name: "MID", func: .Mid, min: 3, max: 3 },
+    Signature { name: "CONCAT", func: .Concat, min: 1, max: MANY },
+    Signature { name: "CONCATENATE", func: .Concat, min: 1, max: MANY },
+    Signature { name: "REPT", func: .Rept, min: 2, max: 2 },
+    Signature { name: "FIND", func: .Find, min: 2, max: 3 },
+    Signature { name: "SUBSTITUTE", func: .Substitute, min: 3, max: 3 },
+    Signature { name: "VALUE", func: .ValueOf, min: 1, max: 1 },
+    Signature { name: "VLOOKUP", func: .VLookup, min: 3, max: 4 },
+    Signature { name: "HLOOKUP", func: .HLookup, min: 3, max: 4 },
+    Signature { name: "CHOOSE", func: .Choose, min: 2, max: MANY },
+    Signature { name: "DATE", func: .Date, min: 3, max: 3 },
+    Signature { name: "YEAR", func: .Year, min: 1, max: 1 },
+    Signature { name: "MONTH", func: .Month, min: 1, max: 1 },
+    Signature { name: "DAY", func: .Day, min: 1, max: 1 },
+    Signature { name: "WEEKDAY", func: .Weekday, min: 1, max: 1 },
+    Signature { name: "HOUR", func: .Hour, min: 1, max: 1 },
+    Signature { name: "MINUTE", func: .Minute, min: 1, max: 1 },
+    Signature { name: "SECOND", func: .Second, min: 1, max: 1 },
+    Signature { name: "TODAY", func: .Today, min: 0, max: 0 },
+    Signature { name: "NOW", func: .Now, min: 0, max: 0 },
+    Signature { name: "VAR.S", func: .Var, min: 1, max: MANY },
+    Signature { name: "INDEX", func: .Index, min: 2, max: 3 },
+    Signature { name: "MATCH", func: .Match, min: 2, max: 3 },
+    Signature { name: "ROW", func: .Row, min: 0, max: 1 },
+    Signature { name: "COLUMN", func: .Column, min: 0, max: 1 },
+    Signature { name: "ROWS", func: .Rows, min: 1, max: 1 },
+    Signature { name: "COLUMNS", func: .Columns, min: 1, max: 1 },
+    Signature { name: "STDEV.S", func: .Stdev, min: 1, max: MANY },
+]
+
+@derive(Copy, Eq, Show)
+pub enum BinaryOp { Add, Sub, Mul, Div, Pow, Join, Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+
+/// One step of a compiled formula. Operands are pushed; the rest pop and push.
+@derive(Copy)
+pub enum Op {
+    Num(f64)
+    /// Index into `Program.texts`.
+    Text(u32)
+    Bool(bool)
+    Err(Error)
+    /// An argument left out, as in `IF(A1,,2)`.
+    Missing
+    Cell(Pos)
+    Area(Area)
+    Negate
+    Percent
+    Binary(BinaryOp)
+    Call { func: Func, argc: u32 }
+}
+
+pub struct Program {
+    pub ops: Vec<Op> = []
+    pub texts: Vec<str> = []
+    /// Why the source did not compile.
+    pub refused: Option<Error> = .None
+}
+
+priv const NO_TAB: u32 = 0xffff_ffff
+
+/// Deeper nesting than this is refused, so no formula can exhaust the call stack.
+priv const MAX_DEPTH: u32 = 100
+
+priv struct Parser {
+    s: Vec<u8>
+    tabs: Vec<str>
+    home: u32
+    at: u64 = 0
+    depth: u32 = 0
+    out: Program = Program {}
+}
+
+/// Compiles a formula with its leading `=`. A source that does not parse becomes a program that
+/// answers the error, so the cell keeps what was typed.
+/// `home` is the formula's own tab, and `tabs` the names it can refer to.
+pub fn compile(src: str, tabs: Vec<str>, home: u32) -> Program {
+    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: if src.contains("!") { tabs.clone() } else { [] }, home }
+    let failed: Option<Error> = .None
+    try {
+        parse_compare(mut p)?
+        skip_space(mut p)
+        if p.at != p.s.len() { fail Error.Syntax }
+    } catch { e => failed = .Some(e) }
+    if failed is .Some(e) { return Program { ops: [Op.Err(e)], refused: .Some(e) } }
+    move p.out
+}
+
+priv fn skip_space(mut p: Parser) {
+    while p.at < p.s.len() && (p.s[p.at] == ' ' || p.s[p.at] == '\n' || p.s[p.at] == '\t') { p.at += 1 }
+}
+
+/// The next byte that is not a space, or 0 at the end.
+priv fn peek(mut p: Parser) -> u8 {
+    skip_space(mut p)
+    if p.at < p.s.len() { p.s[p.at] } else { 0 }
+}
+
+priv fn byte_after(p: Parser) -> u8 { if p.at + 1 < p.s.len() { p.s[p.at + 1] } else { 0 } }
+
+priv fn parse_compare(mut p: Parser) fails { Error } {
+    p.depth += 1
+    if p.depth > MAX_DEPTH { fail .Syntax }
+    parse_join(mut p)?
+    loop {
+        let b = peek(mut p)
+        let next = byte_after(p)
+        let (op, n): (BinaryOp, u64) = if b == '=' { (.Equal, 1) }
+            else if b == '<' && next == '>' { (.NotEqual, 2) }
+            else if b == '<' && next == '=' { (.LessEqual, 2) }
+            else if b == '<' { (.Less, 1) }
+            else if b == '>' && next == '=' { (.GreaterEqual, 2) }
+            else if b == '>' { (.Greater, 1) }
+            else { break }
+        p.at += n
+        parse_join(mut p)?
+        p.out.ops.push(.Binary(op))
+    }
+    p.depth -= 1
+}
+
+priv fn parse_join(mut p: Parser) fails { Error } {
+    parse_sum(mut p)?
+    while peek(mut p) == '&' {
+        p.at += 1
+        parse_sum(mut p)?
+        p.out.ops.push(.Binary(.Join))
+    }
+}
+
+priv fn parse_sum(mut p: Parser) fails { Error } {
+    parse_product(mut p)?
+    loop {
+        let b = peek(mut p)
+        if b != '+' && b != '-' { break }
+        p.at += 1
+        parse_product(mut p)?
+        p.out.ops.push(.Binary(if b == '+' { .Add } else { .Sub }))
+    }
+}
+
+priv fn parse_product(mut p: Parser) fails { Error } {
+    parse_power(mut p)?
+    loop {
+        let b = peek(mut p)
+        if b != '*' && b != '/' { break }
+        p.at += 1
+        parse_power(mut p)?
+        p.out.ops.push(.Binary(if b == '*' { .Mul } else { .Div }))
+    }
+}
+
+priv fn parse_power(mut p: Parser) fails { Error } {
+    parse_unary(mut p)?
+    while peek(mut p) == '^' {
+        p.at += 1
+        parse_unary(mut p)?
+        p.out.ops.push(.Binary(.Pow))
+    }
+}
+
+/// A sign binds tighter than `^`, as in Excel: `-2^2` is 4.
+priv fn parse_unary(mut p: Parser) fails { Error } {
+    let negate = false
+    loop {
+        let b = peek(mut p)
+        if b == '-' { negate = !negate } else if b != '+' { break }
+        p.at += 1
+    }
+    parse_primary(mut p)?
+    while peek(mut p) == '%' {
+        p.at += 1
+        p.out.ops.push(.Percent)
+    }
+    if negate { p.out.ops.push(.Negate) }
+}
+
+priv fn parse_primary(mut p: Parser) fails { Error } {
+    let b = peek(mut p)
+    if b == '(' {
+        p.at += 1
+        parse_compare(mut p)?
+        if peek(mut p) != ')' { fail .Syntax }
+        p.at += 1
+    } else if b == '"' {
+        parse_text(mut p)?
+    } else if is_digit(b) || b == '.' {
+        parse_number(mut p)?
+    } else if b == '#' {
+        parse_error(mut p)?
+    } else if is_letter(b) || b == '$' || b == '\'' || b >= 128 {
+        parse_name(mut p)?
+    } else {
+        fail .Syntax
+    }
+}
+
+priv fn parse_text(mut p: Parser) fails { Error } {
+    let text = std.bytes.Bytes.new()
+    p.at += 1
+    loop {
+        if p.at >= p.s.len() { fail .Syntax }
+        let b = p.s[p.at]
+        p.at += 1
+        if b == '"' {
+            if p.at < p.s.len() && p.s[p.at] == '"' { p.at += 1 } else { break }
+        }
+        text.push_byte(b)
+    }
+    p.out.ops.push(.Text(p.out.texts.len().to_u32()))
+    p.out.texts.push(text.to_str() ?? "")
+}
+
+priv fn parse_number(mut p: Parser) fails { Error } {
+    let from = p.at
+    while p.at < p.s.len() && (is_digit(p.s[p.at]) || p.s[p.at] == '.') { p.at += 1 }
+    if p.at < p.s.len() && (p.s[p.at] == 'e' || p.s[p.at] == 'E') {
+        p.at += 1
+        if p.at < p.s.len() && (p.s[p.at] == '-' || p.s[p.at] == '+') { p.at += 1 }
+        while p.at < p.s.len() && is_digit(p.s[p.at]) { p.at += 1 }
+    }
+    let n = std.num.parse_f64_bytes(p.s.view_of()[from..p.at]) catch { _ => fail .Syntax }
+    if !n.is_finite() { fail .Num }
+    p.out.ops.push(.Num(n))
+}
+
+priv fn parse_error(mut p: Parser) fails { Error } {
+    for code in 0u32..8 {
+        let e = error_from(code)
+        let name = e.text()
+        let end = p.at + name.len()
+        if end <= p.s.len() && std.bytes.eq(p.s.view_of()[p.at..end], name) {
+            p.at = end
+            p.out.ops.push(.Err(e))
+            return
+        }
+    }
+    fail .Syntax
+}
+
+priv fn parse_name(mut p: Parser) fails { Error } {
+    let tab = p.home
+    let qualified = false
+    let prefix = scan_tab(p.s, p.at)
+    if prefix is .Some(found) {
+        // An unknown tab still parses, and answers #REF! until a tab has that name.
+        tab = find_tab(p.tabs, found.0) ?? NO_TAB
+        qualified = true
+        p.at = found.1
+    }
+    if scan_ref(p.s, p.at, true) is .Some(a) {
+        let ranged = a.end < p.s.len() && p.s[a.end] == ':'
+        if ranged {
+            let .Some(b) = scan_ref(p.s, a.end + 1, true) else { fail .Syntax }
+            if a.row.is_some() != b.row.is_some() { fail .Syntax }
+            p.at = b.end
+            let last = (MAX_ROWS - 1).to_u32()
+            p.out.ops.push(if tab == NO_TAB { .Err(.Ref) } else { .Area(Area.of(Pos.on(tab, a.row ?? 0, a.col), Pos.on(tab, b.row ?? last, b.col))) })
+            return
+        }
+        if a.row is .Some(row) {
+            p.at = a.end
+            p.out.ops.push(if tab == NO_TAB { .Err(.Ref) } else { .Cell(Pos.on(tab, row, a.col)) })
+            return
+        }
+    }
+    if qualified { fail .Syntax }
+    let from = p.at
+    while p.at < p.s.len() && is_word(p.s[p.at]) { p.at += 1 }
+    if p.at == from { fail .Syntax }
+    let name = std.text.ascii_upper_str(std.bytes.to_str(p.s.view_of()[from..p.at]) ?? "")
+    if peek(mut p) != '(' {
+        if name == "TRUE" || name == "FALSE" {
+            p.out.ops.push(.Bool(name == "TRUE"))
+            return
+        }
+        fail .Name
+    }
+    p.at += 1
+    let argc: u32 = 0
+    if peek(mut p) == ')' {
+        p.at += 1
+    } else {
+        loop {
+            let b = peek(mut p)
+            if b == ',' || b == ')' {
+                p.out.ops.push(.Missing)
+            } else {
+                let from = p.out.ops.len()
+                parse_compare(mut p)?
+                // A function sees a lone cell as an area, so ROW(B7) and SUM(B7) can tell it from its value.
+                if p.out.ops.len() == from + 1 {
+                    if p.out.ops[from] is .Cell(c) { p.out.ops[from] = .Area(Area.of(c, c)) }
+                }
+            }
+            argc += 1
+            let next = peek(mut p)
+            p.at += 1
+            if next == ')' { break }
+            if next != ',' { fail .Syntax }
+        }
+    }
+    for f in FUNCTIONS {
+        if f.name == name {
+            if argc < f.min || argc > f.max { fail .Syntax }
+            p.out.ops.push(.Call { func: f.func, argc })
+            return
+        }
+    }
+    fail .Name
+}

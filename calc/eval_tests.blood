@@ -1,0 +1,115 @@
+namespace calc
+
+fn at(name: str) -> Pos { parse_pos(name) ?? Pos.new(0, 0) }
+
+fn sheet(cells: [(str, str)]) -> Book {
+    let s = Book.new()
+    for c in cells { let _ = s.set(at(c.0), parse_input(c.1).content) }
+    s
+}
+
+/// What a formula shows on a small sheet of prices.
+fn run(formula: str) -> str {
+    let s = sheet([
+        ("A1", "apple"), ("B1", "3"), ("C1", "1.5"),
+        ("A2", "Pear"), ("B2", "5"), ("C2", "2"),
+        ("A3", "fig"), ("B3", "8"), ("C3", "0.25"),
+        ("A4", "pear"), ("B4", "=1/0"), ("D1", "TRUE"), ("D2", "héllo"),
+    ])
+    let _ = s.set(at("F9"), .Formula(formula.clone()))
+    s.shown(at("F9"))
+}
+
+fn expect(cases: [(str, str)]) needs { std.test.Asserts } {
+    for c in cases { std.test.assert_eq(c.0, run(c.0), c.1) }
+}
+
+test "arithmetic and precedence" {
+    expect([
+        ("=1+2*3", "7"), ("=(1+2)*3", "9"), ("=-2^2", "4"), ("=2^3^2", "64"), ("=10-4-3", "3"),
+        ("=50%*200", "100"), ("=1/0", "#DIV/0!"), ("=\"a\"+1", "#VALUE!"), ("=\"4\"+1", "5"),
+        ("=1&2", "12"), ("=1+1=2", "TRUE"), ("=\"A\"=\"a\"", "TRUE"), ("=1<\"a\"", "TRUE"),
+        ("=2>=2", "TRUE"), ("=2<>2", "FALSE"), ("=Z99", "0"), ("=\"say \"\"hi\"\"\"", "say \"hi\""),
+        ("=1e3+.5", "1000.5"), ("=--3", "3"), ("= 1 + 1 ", "2"),
+    ])
+}
+
+test "bad formulas show an error" {
+    expect([
+        ("=1+", "#ERROR!"), ("=(1", "#ERROR!"), ("=SUM(", "#ERROR!"), ("=NOPE(1)", "#NAME?"),
+        ("=nope", "#NAME?"), ("=ABS(1,2)", "#ERROR!"), ("=\"open", "#ERROR!"), ("=#REF!+1", "#REF!"),
+        ("=A1:B2", "#VALUE!"), ("=1 2", "#ERROR!"), ("=1e999", "#NUM!"), ("=PI(", "#ERROR!"),
+    ])
+    let deep: str = "="
+    for _i in 0..5000 { deep.push("(") }
+    assert run(deep) == "#ERROR!"
+}
+
+test "totals" {
+    expect([
+        ("=SUM(B1:B3)", "16"), ("=SUM(B1:B3,4)", "20"), ("=SUM(A1:A4)", "0"), ("=SUM(B:B)", "#DIV/0!"),
+        ("=AVERAGE(C1:C3)", "1.25"), ("=AVERAGE(A1:A3)", "#DIV/0!"), ("=MIN(B1:B3)", "3"), ("=MAX(B1:C3)", "8"),
+        ("=COUNT(A1:D4)", "6"), ("=COUNTA(A1:A9)", "4"), ("=COUNTBLANK(A1:A9)", "5"), ("=PRODUCT(B1:B3)", "120"),
+        ("=MEDIAN(B1:B3)", "5"), ("=MEDIAN(1,2,3,4)", "2.5"), ("=VAR(2,4,4,4,5,5,7,9)", "4.57142857142857"),
+        ("=SUMIF(B1:B3,\">4\")", "13"), ("=SUMIF(A1:A3,\"pear\",C1:C3)", "2"), ("=COUNTIF(A:A,\"PEAR\")", "2"),
+        ("=COUNTIF(A1:A9,\"<>pear\")", "7"), ("=AVERAGEIF(B1:B3,\"<8\")", "4"), ("=COUNTIF(A1:A9,\"\")", "5"),
+        ("=SUMPRODUCT(B1:B3,C1:C3)", "16.5"), ("=SUMPRODUCT(B1:B3,C1:C2)", "#VALUE!"),
+    ])
+}
+
+test "logic" {
+    expect([
+        ("=IF(B1>2,\"yes\",\"no\")", "yes"), ("=IF(B1>5,1)", "FALSE"), ("=IF(TRUE,1,1/0)", "1"),
+        ("=IF(1/0,1,2)", "#DIV/0!"), ("=IFERROR(B4,\"none\")", "none"), ("=IFERROR(B1,9)", "3"),
+        ("=AND(D1,B1>1)", "TRUE"), ("=OR(FALSE,0)", "FALSE"), ("=NOT(D1)", "FALSE"), ("=ISBLANK(Z1)", "TRUE"),
+        ("=ISNUMBER(B1)", "TRUE"), ("=ISTEXT(A1)", "TRUE"), ("=ISERROR(B4)", "TRUE"),
+    ])
+}
+
+test "math" {
+    expect([
+        ("=ROUND(2.675,2)", "2.68"), ("=ROUND(-2.5)", "-3"), ("=ROUND(1234,-2)", "1200"), ("=ROUNDUP(1.01,1)", "1.1"),
+        ("=ROUNDDOWN(-1.99,1)", "-1.9"), ("=INT(-1.5)", "-2"), ("=MOD(-3,5)", "2"), ("=MOD(3,-5)", "-2"),
+        ("=MOD(1,0)", "#DIV/0!"), ("=SQRT(-1)", "#NUM!"), ("=SQRT(81)", "9"), ("=LN(0)", "#NUM!"), ("=LOG(8,2)", "3"),
+        ("=LOG10(1000)", "3"), ("=CEILING(4.1,2)", "6"), ("=FLOOR(4.9)", "4"), ("=ROUND(PI(),4)", "3.1416"),
+        ("=EXP(1000)", "#NUM!"), ("=POWER(0,-1)", "#DIV/0!"), ("=ATAN2(1,1)*4=PI()", "TRUE"), ("=DEGREES(PI())", "180"),
+        ("=SIGN(-4)", "-1"),
+    ])
+}
+
+test "text" {
+    expect([
+        ("=LEN(D2)", "5"), ("=UPPER(D2)", "HÉLLO"), ("=LEFT(D2,2)", "hé"), ("=RIGHT(D2,4)", "éllo"),
+        ("=MID(D2,2,3)", "éll"), ("=MID(D2,9,3)", ""), ("=LEFT(\"ab\",9)", "ab"), ("=RIGHT(\"ab\",9)", "ab"),
+        ("=TRIM(\"  a   b \")", "a b"), ("=CONCAT(A1:A3,1)", "applePearfig1"), ("=REPT(\"ab\",3)", "ababab"),
+        ("=REPT(\"ab\",1e12)", "#VALUE!"), ("=FIND(\"l\",D2)", "3"), ("=FIND(\"z\",D2)", "#VALUE!"),
+        ("=SUBSTITUTE(\"a-b-c\",\"-\",\"+\")", "a+b+c"), ("=VALUE(\"12%\")", "0.12"),
+    ])
+}
+
+test "lookup" {
+    expect([
+        ("=VLOOKUP(\"FIG\",A1:C4,3,FALSE)", "0.25"), ("=VLOOKUP(\"kiwi\",A1:C4,3,FALSE)", "#N/A"),
+        ("=VLOOKUP(6,B1:C3,2)", "2"), ("=VLOOKUP(1,B1:C3,2)", "#N/A"), ("=VLOOKUP(\"fig\",A1:C4,4,FALSE)", "#REF!"),
+        ("=MATCH(5,B1:B3,0)", "2"), ("=MATCH(7,B1:B3)", "2"), ("=INDEX(A1:C3,2,1)", "Pear"), ("=INDEX(A1:C1,3)", "1.5"),
+        ("=INDEX(A1:C3,4,1)", "#REF!"), ("=ROW()", "9"), ("=COLUMN(C1)", "3"), ("=ROWS(A1:B7)", "7"), ("=COLUMNS(A1:B7)", "2"),
+    ])
+}
+
+test "dates and choices" {
+    expect([
+        ("=DATE(2024,2,29)", "45351"), ("=YEAR(45351)", "2024"), ("=MONTH(DATE(2026,14,1))", "2"), ("=DAY(45351.9)", "29"),
+        ("=WEEKDAY(45351)", "5"), ("=HOUR(0.604166666666667)", "14"), ("=MINUTE(0.604166666666667)", "30"), ("=YEAR(-1)", "#NUM!"),
+        ("=CHOOSE(2,\"a\",\"b\")", "b"), ("=CHOOSE(3,\"a\",\"b\")", "#VALUE!"), ("=HLOOKUP(3,B1:C3,2,FALSE)", "5"),
+    ])
+}
+
+test "every listed function is reachable by name" {
+    for f in FUNCTIONS {
+        let src = "=${f.name}("
+        for i in 0..f.min { if i > 0 { src.push(",") }; src.push("1") }
+        src.push(")")
+        let shown = run(src)
+        assert shown != "#NAME?" && shown != "#ERROR!"
+    }
+}

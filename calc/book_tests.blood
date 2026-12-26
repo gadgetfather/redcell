@@ -1,0 +1,116 @@
+namespace calc
+
+fn at2(s: str) -> Pos { parse_pos(s) ?? Pos.new(0, 0) }
+
+fn put(mut b: Book, name: str, input: str) { let _ = b.set(at2(name), parse_input(input).content) }
+
+test "a change runs only what depends on it" {
+    let b = Book.new()
+    put(mut b, "A1", "1")
+    put(mut b, "B1", "=A1*2")
+    put(mut b, "C1", "=B1+1")
+    put(mut b, "D1", "=5")
+    assert b.set(at2("A1"), .Num(10.0)) == 2
+    assert b.shown(at2("C1")) == "21"
+    // Setting the same value again still runs the first reader, whose result then stops the rest.
+    assert b.set(at2("A1"), .Num(10.0)) == 1
+}
+
+test "a diamond runs each formula once" {
+    let b = Book.new()
+    put(mut b, "A1", "1")
+    for r in 0u32..20 {
+        let above = r + 1
+        let _ = b.set(Pos.new(r + 1, 0), .Formula("=A$above+A$above"))
+    }
+    assert b.set(at2("A1"), .Num(3.0)) == 20
+    assert b.value(at2("A21")) == .Num(3145728.0)
+}
+
+test "cycles show an error and heal" {
+    let b = Book.new()
+    put(mut b, "A1", "=B1+1")
+    put(mut b, "B1", "=A1+1")
+    put(mut b, "C1", "=A1")
+    put(mut b, "C2", "=IFERROR(A1,0)")
+    for c in ["A1", "B1", "C1"] { assert b.value(at2(c)) == .Err(.Cycle) }
+    assert b.shown(at2("C2")) == "0"
+    put(mut b, "B1", "5")
+    assert b.shown(at2("C1")) == "6"
+    put(mut b, "D1", "=SUM(D1:D3)")
+    assert b.value(at2("D1")) == .Err(.Cycle)
+}
+
+test "ranges notice cells that were empty" {
+    let b = Book.new()
+    put(mut b, "B1", "=SUM(A1:A100000)")
+    put(mut b, "A99999", "7")
+    assert b.shown(at2("B1")) == "7"
+    put(mut b, "A99999", "")
+    assert b.shown(at2("B1")) == "0"
+    put(mut b, "C1", "=SUM(A:A)")
+    let _ = b.set(Pos.new(1048575, 0), .Num(2.0))
+    assert b.shown(at2("C1")) == "2"
+}
+
+test "tabs: references, renames and removal" {
+    let b = Book.new()
+    let two = b.add_tab("Two") ?? 0
+    let _ = b.set(Pos.on(two, 0, 0), .Num(4.0))
+    put(mut b, "A1", "=Two!A1*2")
+    put(mut b, "A2", "=Later!A1")
+    assert b.shown(at2("A1")) == "8"
+    assert b.shown(at2("A2")) == "#REF!"
+    let later = b.add_tab("Later") ?? 0
+    let _ = b.set(Pos.on(later, 0, 0), .Num(9.0))
+    assert b.shown(at2("A2")) == "9"
+    b.rename_tab(two, "My costs")
+    assert b.content(at2("A1")) == .Formula("='My costs'!A1*2")
+    let _ = b.set(Pos.on(two, 0, 0), .Num(5.0))
+    assert b.shown(at2("A1")) == "10"
+    assert b.remove_tab(two)
+    assert b.shown(at2("A1")) == "#REF!"
+    assert b.tabs().len() == 2
+}
+
+test "deleting rows and undoing it by hand" {
+    let b = Book.new()
+    put(mut b, "A1", "1")
+    put(mut b, "A2", "2")
+    put(mut b, "A3", "3")
+    put(mut b, "B5", "=SUM(A1:A3)+A2")
+    let .Some(lost) = b.reshape(0, .DeleteRows { at: 1, count: 1 }) else { fail_test(); return }
+    assert b.content(at2("B4")) == .Formula("=SUM(A1:A2)+#REF!")
+    let _ = b.reshape(0, .InsertRows { at: 1, count: 1 })
+    for saved in lost { b.put(saved.pos, saved.content); b.set_style(saved.pos, saved.style) }
+    let _ = b.recalc_all()
+    assert b.shown(at2("B5")) == "8"
+}
+
+fn fail_test() { assert false }
+
+test "inserting past the edge changes nothing" {
+    let b = Book.new()
+    let _ = b.set(Pos.new(1048575, 0), .Num(2.0))
+    assert b.reshape(0, .InsertRows { at: 0, count: 1 }).is_none()
+    assert b.value(Pos.new(1048575, 0)) == .Num(2.0)
+}
+
+test "a formula from a file keeps its value when it cannot run" {
+    let b = Book.new()
+    assert !b.put_imported(at2("A1"), "=FANCY(1)", .Num(42.0))
+    put(mut b, "B1", "=A1+1")
+    let _ = b.recalc_all()
+    assert b.shown(at2("A1")) == "42"
+    assert b.shown(at2("B1")) == "43"
+}
+
+test "moving a tab" {
+    let b = Book.new()
+    let two = b.add_tab("Two") ?? 0
+    let three = b.add_tab("Three") ?? 0
+    b.move_tab(three, 0)
+    assert b.tabs() == [three, 0, two]
+    b.move_tab(three, 9)
+    assert b.tabs() == [0, two, three]
+}

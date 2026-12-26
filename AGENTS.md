@@ -1,0 +1,38 @@
+# Working on Redcell
+
+A spreadsheet for macOS in Blood 0.0.23. Blood is new and changes often: trust the compiler and
+`blood guide <topic>` over memory. Read `docs/architecture.md` before changing `calc`.
+
+## Commands
+
+```sh
+blood check              # types and ownership; the errors usually name the fix
+blood test calc          # engine tests, seconds
+blood test calc -k TEXT  # tests whose name contains TEXT
+blood test               # everything
+blood lint
+blood run --release bench.main
+```
+
+On Linux, `calc` needs only Clang. Building `app` there needs Clang 19 and the packages in Blood's `pkg/ui/README.md`.
+
+## Layout
+
+- `calc/`: the engine. Pure (`caps: []`). `book.blood` storage and recalculation, `parse.blood` formulas to steps, `eval.blood` functions, `refs.blood` references, `format.blood` text to values and back.
+- `app/`: the window. `bench/`: timings. `website/`: the site.
+
+## Rules
+
+- `calc` never does I/O. The time comes in through `Book.now`.
+- After `Book.put`, call `recalc` with every place you changed. `set` does both for one cell.
+- A column in a `Pos` counts across tabs. Build one with `Pos.on(tab, row, col)`, and use `local_col` for the letter.
+- Text from a file or a person must never trap. Check sizes before arithmetic; Blood traps on overflow.
+- Never drop something from an opened file silently. Keep it, or tell the person.
+- A change to recalculation or references needs a property in `calc/verify_tests.blood`, not only examples.
+- When a property fails, replay it with the token it prints before changing code.
+
+## Blood traps we hit
+
+- `$` in a string interpolates. Write `$$`, or a raw string `r"$A$1"`.
+- A slice such as `s[1..]` borrows. Write `s[1..].clone()` to keep it.
+- `test` is a keyword.

@@ -1,0 +1,42 @@
+# Redcell
+
+A fast, native, open source spreadsheet for macOS, written in [Blood](https://blood-lang.org).
+
+> [!WARNING]
+> Redcell is in early development. The engine works and is tested. The app window, file formats and
+> the rest of the [roadmap](docs/roadmap.md) are being built now. Don't keep your only copy of
+> anything in it yet.
+
+## What works today
+
+- **A calculation engine** with tabs, 80+ functions, references across tabs, dates, and errors that behave as in other spreadsheets.
+- **Recalculation that runs only what changed.** Editing one of a million inputs under a `SUM` of the whole column takes milliseconds. [How it works](docs/architecture.md).
+- **Row and column inserts and deletes**, with every formula following along.
+
+## Build it
+
+You need macOS 15 or later on Apple Silicon, the Xcode Command Line Tools, and Blood 0.0.23.
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh
+sh install.sh --version 0.0.23
+export PATH="$HOME/.blood/bin:$PATH"
+
+blood test                                # everything
+blood run --release bench.main            # speed of the engine on this machine
+```
+
+The engine in `calc/` is pure Blood and also builds on Linux.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). If you
+work with a coding agent, it will find its instructions in [AGENTS.md](AGENTS.md).
+
+## Support
+
+If Redcell is useful to you, you can [buy me a coffee](https://buymeacoffee.com/gadgetfather).
+
+## License
+
+[MIT](LICENSE)

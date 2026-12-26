@@ -1,0 +1,200 @@
+/// Text to cell content, and values back to text.
+namespace calc
+
+/// What typing some text means: the content, and the format it asks for (`$5` or `12%`).
+pub struct Typed { pub content: Content, pub format: Option<Format> = .None }
+
+/// Reads a plain number, with no format marks. Only decimal numbers count: not `inf` or `nan`.
+priv fn read_number(s: str) -> Option<f64> {
+    if s.is_empty() { return .None }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !is_digit(b) && b != '.' && b != '-' && b != '+' && b != 'e' && b != 'E' { return .None }
+    }
+    let x = std.num.parse_f64(s) catch { std.Malformed { .. } => return .None }
+    if x.is_finite() { .Some(x) } else { .None }
+}
+
+/// `1,234,567` with its commas in the right places.
+priv fn drop_commas(s: str) -> Option<str> {
+    let body: view str = s[0..(s.find(".") ?? s.len())]
+    let start: u64 = if body.starts_with("-") || body.starts_with("+") { 1 } else { 0 }
+    let since: Option<u64> = .None
+    for i in start..body.len() {
+        if body.byte(i) == ',' {
+            if i == start { return .None }
+            if since is .Some(n) { if n != 3 { return .None } } else if i - start > 3 { return .None }
+            since = .Some(0)
+        } else if since is .Some(n) { since = .Some(n + 1) }
+    }
+    if since is .Some(n) { if n != 3 { return .None } }
+    .Some(s.replace(",", ""))
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 { let q = a / b; if a % b < 0 { q - 1 } else { q } }
+
+/// The serial number of a date: days since 1899-12-30. Months and days may run over, as in
+/// `DATE(2026, 14, 1)`. Matches Excel from 1900-03-01 on; Excel itself miscounts the days before.
+pub fn date_serial(year: i64, month: i64, day: i64) -> i64 {
+    let m0 = month - 1
+    let y = year + floor_div(m0, 12)
+    let m = (m0 - floor_div(m0, 12) * 12) + 1
+    // Days from the civil calendar, counting years from March so the leap day falls last.
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = floor_div(yy, 400)
+    let yoe = yy - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468 + 25569
+}
+
+/// The year, month and day of a serial number.
+pub fn serial_date(serial: i64) -> (i64, i64, i64) {
+    let z = serial - 25569 + 719468
+    let era = floor_div(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, d)
+}
+
+/// Reads `2026-12-26` as its serial number, if there is such a day.
+priv fn parse_date(s: str) -> Option<f64> {
+    if s.len() != 10 || s.byte(4) != '-' || s.byte(7) != '-' { return .None }
+    for i in 0..10u64 { if i != 4 && i != 7 && !is_digit(s.byte(i)) { return .None } }
+    let y = std.num.parse_i64(s[0..4]) ?? 0
+    let m = std.num.parse_i64(s[5..7]) ?? 0
+    let d = std.num.parse_i64(s[8..10]) ?? 0
+    let serial = date_serial(y, m, d)
+    if y >= 1900 && m >= 1 && m <= 12 && serial_date(serial) == (y, m, d) { .Some(serial.to_f64()) } else { .None }
+}
+
+/// A date's last serial number, 9999-12-31.
+pub const LAST_DATE: f64 = 2958465.0
+
+priv fn push_padded(mut s: str, n: i64, width: u64) {
+    let digits: str = ""
+    digits.push_i64(n)
+    for _i in digits.len()..std.num.max(width, digits.len()) { s.push_byte('0') }
+    s.push(digits)
+}
+
+priv fn push_date(mut s: str, x: f64, format: Format) {
+    if x < 0.0 || x >= LAST_DATE + 1.0 { push_general(mut s, x); return }
+    // Half a second of slack: 14:30:00 is stored a hair under or over.
+    let seconds = (x * 86400.0).round().to_i64()
+    if !(format is .Time) {
+        let (y, m, d) = serial_date(seconds / 86400)
+        push_padded(mut s, y, 4)
+        s.push_byte('-')
+        push_padded(mut s, m, 2)
+        s.push_byte('-')
+        push_padded(mut s, d, 2)
+    }
+    if format is .Date { return }
+    if format is .DateTime { s.push_byte(' ') }
+    let t = seconds % 86400
+    push_padded(mut s, t / 3600, 2)
+    s.push_byte(':')
+    push_padded(mut s, t / 60 % 60, 2)
+    s.push_byte(':')
+    push_padded(mut s, t % 60, 2)
+}
+
+/// Decides what typed text means. A leading `'` keeps the rest as text.
+pub fn parse_input(input: str) -> Typed {
+    if input.is_empty() { return Typed { content: .Empty } }
+    if input.starts_with("=") && input.len() > 1 { return Typed { content: .Formula(input.clone()) } }
+    if input.starts_with("'") { return Typed { content: .Text(input[1..].clone()) } }
+    let s = input.trim()
+    if read_number(s) is .Some(x) { return Typed { content: .Num(x) } }
+    // Most text gives itself away in its first byte, which keeps large imports quick.
+    let first: u8 = if s.is_empty() { 0 } else { s.byte(0) }
+    if is_digit(first) || first == '$' || first == '-' || first == '+' || first == '.' {
+        let format: Option<Format> = .None
+        let from: u64 = 0
+        let end = s.len()
+        let negative = s.starts_with("-$$")
+        if negative || s.starts_with("$$") {
+            from = if negative { 2 } else { 1 }
+            format = .Some(.Currency)
+        } else if s.ends_with("%") {
+            end -= 1
+            format = .Some(.Percent)
+        }
+        let digits: str = s[from..end].clone()
+        let body: str = if digits.contains(",") { drop_commas(digits) ?? "" } else { digits }
+        if read_number(body) is .Some(x) {
+            let n = if format is .Some(.Percent) { x / 100.0 } else if negative { -x } else { x }
+            return Typed { content: .Num(n), format }
+        }
+    }
+    if is_digit(first) {
+        if parse_date(s) is .Some(day) { return Typed { content: .Num(day), format: .Some(.Date) } }
+    }
+    let up = if s.len() == 4 || s.len() == 5 { std.text.ascii_upper_str(s) } else { "" }
+    if up == "TRUE" || up == "FALSE" { return Typed { content: .Bool(up == "TRUE") } }
+    Typed { content: .Text(input.clone()) }
+}
+
+/// The text to edit a cell by: typing it back gives the same content.
+pub fn Content.input(c: Content) -> str {
+    match c {
+        .Empty => ""
+        .Num(x) => { let s: str = ""; s.push_f64_shortest_compact(x); s }
+        .Bool(b) => if b { "TRUE" } else { "FALSE" }
+        .Text(t) => if parse_input(t).content == c { t.clone() } else { "'$t" }
+        .Formula(f) => f.clone()
+    }
+}
+
+/// Appends a number the short way: 15 significant digits, so 0.1+0.2 reads 0.3.
+pub fn push_general(mut s: str, x: f64) {
+    if x == 0.0 { s.push("0"); return }
+    if x == x.trunc() && x.abs() < 1e15 { s.push_i64(x.to_i64()); return }
+    s.push_f64_shortest_compact(std.num.parse_f64(std.text.fmt_f64_sci(x, 14)) ?? x)
+}
+
+/// Appends a number with thousands separated and a fixed count of decimals.
+priv fn push_grouped(mut s: str, x: f64, decimals: u32) {
+    let digits = std.text.fmt_f64_fixed(x.abs(), decimals.to_u64())
+    let whole = digits.find(".") ?? digits.len()
+    for i in 0..digits.len() {
+        if i > 0 && i < whole && (whole - i) % 3 == 0 { s.push_byte(',') }
+        s.push_byte(digits.byte(i) & 127)
+    }
+}
+
+/// Whether a number shows as anything but zero at this many decimals, which decides its sign.
+priv fn shows_negative(x: f64, decimals: u32) -> bool {
+    if !(x < 0.0) { return false }
+    let digits = std.text.fmt_f64_fixed(x.abs(), decimals.to_u64())
+    for i in 0..digits.len() { if digits.byte(i) != '0' && digits.byte(i) != '.' { return true } }
+    false
+}
+
+pub fn push_number(mut s: str, x: f64, style: Style) {
+    if style.format is .General || x.abs() >= 1e18 { push_general(mut s, x); return }
+    if style.format is .Date | .Time | .DateTime { push_date(mut s, x, style.format); return }
+    let shown = if style.format is .Percent { x * 100.0 } else { x }
+    if shows_negative(shown, style.decimals) { s.push_byte('-') }
+    if style.format is .Currency { s.push_byte('$') }
+    push_grouped(mut s, shown, style.decimals)
+    if style.format is .Percent { s.push_byte('%') }
+}
+
+/// The text a value shows in a cell with this style.
+pub fn Value.show_as(v: Value, style: Style) -> str {
+    match v {
+        .Empty => ""
+        .Num(x) => { let s: str = ""; push_number(mut s, x, style); s }
+        .Bool(b) => if b { "TRUE" } else { "FALSE" }
+        .Text(t) => t.clone()
+        .Err(e) => e.text()
+        .Area(_) => Error.Value.text()
+    }
+}

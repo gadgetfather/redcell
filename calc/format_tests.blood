@@ -1,0 +1,62 @@
+namespace calc
+
+fn num(s: str) -> Option<f64> { if parse_input(s).content is .Num(x) { .Some(x) } else { .None } }
+
+test "typed numbers" {
+    assert num("42") == .Some(42.0)
+    assert num(" -1.5e3 ") == .Some(-1500.0)
+    assert num("1,234,567.5") == .Some(1234567.5)
+    assert num("$$12.50") == .Some(12.5)
+    assert num("-$$3") == .Some(-3.0)
+    assert num("12%") == .Some(0.12)
+    assert parse_input("$$5").format == .Some(.Currency)
+    assert parse_input("5%").format == .Some(.Percent)
+}
+
+test "typed text stays text" {
+    for s in ["hello", "1,23", "12,3456", "1-2", "inf", "nan", "=", "e", "-", "$$", "%", "1.2.3", "2025-02-29", "2024-13-02", "1e999"] {
+        assert parse_input(s).content == .Text(s.clone())
+    }
+    assert parse_input("'42").content == .Text("42")
+    assert parse_input("true").content == .Bool(true)
+}
+
+fn show(x: f64, format: Format, decimals: u32) -> str { Value.Num(x).show_as(Style { format, decimals }) }
+
+test "shown numbers" {
+    assert show(0.1 + 0.2, .General, 2) == "0.3"
+    assert show(1e21, .General, 2) == "1e21"
+    assert show(-0.0, .General, 2) == "0"
+    assert show(1234567.891, .Number, 2) == "1,234,567.89"
+    assert show(999.0, .Number, 0) == "999"
+    assert show(-1234.5, .Currency, 2) == "-$$1,234.50"
+    assert show(-0.001, .Number, 2) == "0.00"
+    assert show(0.125, .Percent, 1) == "12.5%"
+}
+
+test "styles pack without loss" {
+    assert Style {}.pack() == 0
+    for bits in 0u32..1048576 {
+        let bits = bits * 61
+        let s = Style.unpack(bits)
+        if s.decimals <= 9 && bits < 67108864 && (bits >> 3) & 7 != 7 { assert s.pack() == bits }
+    }
+}
+
+test "dates" {
+    assert date_serial(1900, 3, 1) == 61
+    assert date_serial(1970, 1, 1) == 25569
+    assert date_serial(2026, 14, 1) == date_serial(2027, 2, 1)
+    assert num("2024-02-29") == .Some(45351.0)
+    assert show(45351.5, .Date, 0) == "2024-02-29"
+    assert show(45351.604166666664, .DateTime, 0) == "2024-02-29 14:30:00"
+    assert show(0.999999999, .Time, 0) == "00:00:00"
+    assert show(-1.0, .Date, 0) == "-1"
+}
+
+test "every date to 9999 survives the round trip" {
+    for n in 0i64..2958466 {
+        let (y, m, d) = serial_date(n)
+        assert date_serial(y, m, d) == n
+    }
+}

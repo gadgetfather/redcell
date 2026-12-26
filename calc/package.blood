@@ -1,0 +1,9 @@
+/// The spreadsheet engine. Pure Blood: no host access, no C.
+Package {
+    name: "calc"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Scheduler, .Stdio]
+    deps: [Dep { name: "csv", source: .Blood }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}
