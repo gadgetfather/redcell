@@ -32,6 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   </array>
   <key>UTExportedTypeDeclarations</key><array>
     <dict><key>UTTypeIdentifier</key><string>in.gadgetfather.redcell.spreadsheet</string><key>UTTypeDescription</key><string>Redcell spreadsheet</string>
+      <key>UTTypeIcons</key><dict><key>UTTypeIconBadgeName</key><string>Redcell</string><key>UTTypeIconText</key><string>redcell</string></dict>
       <key>UTTypeConformsTo</key><array><string>public.json</string></array>
       <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>redcell</string></array></dict></dict>
   </array>

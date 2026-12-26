@@ -40,6 +40,8 @@ void redcell_files_watch(void) {
         if (g_files) return;
         g_files = [NSMutableArray array];
         (void)open_pipe();
+        // Redcell has no windows to bring back, and looking for some delays a start with a file by five seconds.
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"ApplePersistenceIgnoreState": @YES, @"NSQuitAlwaysKeepsWindows": @NO}];
         // The window library has the app's delegate, which has nothing to say about files.
         Class library = NSClassFromString(@"UiAppDelegate");
         if (library) class_addMethod(library, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
