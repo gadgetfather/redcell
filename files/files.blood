@@ -10,6 +10,8 @@ pub enum Kind {
     Tsv
     /// Tables in Markdown, for reading. It cannot be opened again.
     Markdown
+    /// Pages to print. It cannot be opened again.
+    Pdf
 }
 
 @derive(Eq, Show)
@@ -47,6 +49,7 @@ pub fn kind_of(path: str) -> Option<Kind> {
         "csv" => .Some(.Csv)
         "tsv" | "tab" | "txt" => .Some(.Tsv)
         "md" | "markdown" => .Some(.Markdown)
+        "pdf" => .Some(.Pdf)
         _ => .None
     }
 }
@@ -65,7 +68,7 @@ pub fn open(data: [u8], path: str) -> calc.Doc fails { Error } {
         .Some(.Tsv) => read_table(data, '\t')?
         .Some(.Csv) => read_table(data, 0)?
         .Some(.Xlsx) => fail Error.Broken("it is not a workbook inside")
-        .Some(.Markdown) => fail Error.OneWay
+        .Some(.Markdown) | .Some(.Pdf) => fail Error.OneWay
         .None => {
             if data.len > 0 && (data[0] == '{' || data[0] == '[') { return read_json(data)? }
             fail Error.Unknown
@@ -86,6 +89,7 @@ pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
         .Csv => write_table(d, tab, ',')
         .Tsv => write_table(d, tab, '\t')
         .Markdown => write_markdown(d)
+        .Pdf => print(d, .None, "", [])?
     }
 }
 
@@ -94,6 +98,7 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
     match kind {
         .Redcell => []
         .Xlsx => xlsx_losses(d)
+        .Pdf => ["A PDF can't be opened as a spreadsheet again."]
         .Csv | .Tsv | .Markdown => {
             let out: Vec<str> = []
             let used: u64 = 0
@@ -106,4 +111,24 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
             out
         }
     }
+}
+
+/// A document, or one of its tabs, as a PDF. `fonts` are files to look in for letters that Helvetica lacks.
+pub fn print(d: calc.Doc, tab: Option<u32>, title: str, fonts: Vec<Vec<u8>>) -> Vec<u8> fails { Error } {
+    write_pdf(d.pages(calc.Paper {}, tab), title, open_fonts(fonts))?
+}
+
+/// The font files that Redcell can take letters from.
+pub fn open_fonts(fonts: Vec<Vec<u8>>) -> Vec<TrueType> {
+    let out: Vec<TrueType> = []
+    for f in fonts { if TrueType.open(f.clone()) is .Some(t) { out.push(t) } }
+    out
+}
+
+/// `Budget` for `/docs/Budget.xlsx`.
+pub fn plain_name(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let dot = name.rfind(".") ?? return name
+    if dot == 0 { name } else { name[0..dot].clone() }
 }

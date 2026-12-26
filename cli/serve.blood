@@ -22,7 +22,7 @@ priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
             mcp.Schema.parse("{\"type\":\"object\",\"properties\":{$FILE,\"text\":{\"type\":\"string\"},\"formulas\":{\"type\":\"boolean\",\"description\":\"Look in formulas instead\"}},\"required\":[\"file\",\"text\"]}")?)
         mcp.Tool.new("edit", "Make edits, in order, and save the file. If one fails, nothing is saved. ${files.EDITS_HELP}",
             mcp.Schema.parse("{\"type\":\"object\",\"properties\":{$FILE,\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"}},\"required\":[\"op\"]}},\"out\":{\"type\":\"string\",\"description\":\"Write here instead of over the file\"}},\"required\":[\"file\",\"edits\"]}")?)
-        mcp.Tool.new("convert", "Convert a spreadsheet to another format, by the ending of the new name: .redcell, .json, .xlsx, .csv, .tsv or .md.",
+        mcp.Tool.new("convert", "Convert a spreadsheet to another format, by the ending of the new name: .redcell, .json, .xlsx, .csv, .tsv, .md or .pdf.",
             mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"string\"},\"to\":{\"type\":\"string\"},\"sheet\":{\"type\":\"string\",\"description\":\"For formats that hold one sheet\"}},\"required\":[\"from\",\"to\"]}")?)
     ])?
 }

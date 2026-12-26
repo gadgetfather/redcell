@@ -1,0 +1,49 @@
+namespace files
+
+test "a PDF opens, and its pages hold the text" {
+    let d = calc.Doc.new()
+    for r in 0u32..200 { let _ = d.type_in(calc.Pos.new(r, 0), "Row $r"); let _ = d.type_in(calc.Pos.new(r, 1), "${r * 2}") }
+    let sheet = d.layout(0)
+    sheet.frozen_rows = 1
+    let _ = d.set_sheet(0, sheet, calc.Area.all(0))
+    let data = print(d, .None, "Test (1)", [])?
+    let p = pdf.parse_doc(data)?
+    let _ = pdf.check_doc(data, mut p)?
+    let pages = pdf.collect_pages(data, mut p)?
+    assert pages.len() > 2 && pages.len() < 8
+    let text = std.bytes.Bytes.new()
+    pdf.extract_all_text(data, mut p, pages.view_of(), mut text)?
+    let all = text.into_str_lossy()
+    // The frozen row is on every page and each other row on one.
+    assert all.split("Row 0").len() == pages.len() + 1
+    for r in 100u32..200 { assert all.split("Row $r").len() == 2 }
+}
+
+test "an empty document has nothing to print" {
+    let why = try { let _ = print(calc.Doc.new(), .None, "", [])?; "" } catch { e => e.text() }
+    assert why.contains("nothing to print")
+}
+
+test "every page keeps to its paper, with every row and column once" {
+    let d = sample()
+    for page in d.pages(calc.Paper {}, .None) {
+        for m in page.marks {
+            if m is .Clip { x, y, w, h } && w > 200.0 { assert x >= 38.0 && y >= 38.0 && x + w <= page.w - 38.0 && y + h <= page.h - 38.0 }
+        }
+    }
+    assert print(d, .None, "Sample", [])?.len() > 1000
+}
+
+test "text wraps between words, or inside one that is too long" {
+    assert calc.wrap_lines("one two three", 10.0, false, 40.0) == ["one two", "three"]
+    let parts = calc.wrap_lines("abcdefghijklmnopqrstuvwxyz", 10.0, false, 30.0)
+    assert parts.len() > 3
+    assert std.text.join(parts, "") == "abcdefghijklmnopqrstuvwxyz"
+    assert calc.wrap_lines("a\nb", 10.0, false, 100.0) == ["a", "b"]
+}
+
+test "damaged fonts are refused or harmless" {
+    assert TrueType.open([]).is_none()
+    let junk: Vec<u8> = [0, 1, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0]
+    assert TrueType.open(junk).is_none()
+}

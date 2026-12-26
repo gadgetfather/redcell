@@ -1,6 +1,6 @@
 # Redcell for agents
 
-The `redcell` command reads, edits and converts spreadsheets without opening a window. Results are
+The `redcell` command reads, edits and converts spreadsheets without opening a window. `redcell convert in.xlsx out.pdf` makes pages to look at. Results are
 JSON on standard output. Errors are one line on standard error, with exit code 1.
 
 ```sh
