@@ -6,7 +6,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 
 ### Added
 
-- Calculation engine with tabs, [340+ functions](docs/functions.md), references across tabs, dates and incremental recalculation.
+- Calculation engine with tabs, [370+ functions](docs/functions.md), references across tabs, dates and incremental recalculation.
 - Opening `.xls` files of Excel 97 to 2003.
 - Opening Apple Numbers `.numbers` files. Each table becomes a tab.
 - Opening LibreOffice and OpenOffice `.ods` files.

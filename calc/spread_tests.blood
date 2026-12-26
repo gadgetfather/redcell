@@ -1,0 +1,97 @@
+/// Formulas that fill several cells.
+namespace calc
+
+fn fruit() -> Book {
+    sheet([
+        ("A1", "pear"), ("B1", "3"), ("C1", "10"), ("A2", "fig"), ("B2", "1"), ("C2", "20"), ("A3", "apple"), ("B3", "2"), ("C3", "30")
+        ("A4", "fig"), ("B4", "5"), ("C4", "40"), ("A5", "pear"), ("B5", "3"), ("C5", "50")
+    ])
+}
+
+/// What a formula in E1 shows there and below, rows apart by `;` and columns by `,`.
+fn table(mut s: Book, formula: str) -> str {
+    let p = at("E1")
+    let _ = s.set(p, .Formula("=$formula"))
+    let a = s.spill_at(p) ?? Area.of(p, p)
+    let out: str = ""
+    for r in a.r0..=a.r1 {
+        if r > a.r0 { out.push(";") }
+        for c in a.c0..=a.c1 { if c > a.c0 { out.push(",") }; out.push(s.shown(Pos.new(r, c))) }
+    }
+    out
+}
+
+test "functions whose answer is a table" {
+    let cases: [(str, str); 47] = [
+        ("FILTER(A1:C5,B1:B5>2)", "pear,3,10;fig,5,40;pear,3,50"), ("FILTER(A1:A5,B1:B5>9)", "#CALC!"), ("FILTER(A1:A5,B1:B5>9,\"none\")", "none")
+        ("FILTER(A1:B5,(A1:A5=\"fig\")*(B1:B5>2))", "fig,5"), ("FILTER(A1:C1,{1,0,1})", "pear,10"), ("FILTER(A:A,B:B=3)", "pear;pear"), ("FILTER(A1:A5,B1:B4)", "#VALUE!")
+        ("SORT(A1:A5)", "apple;fig;fig;pear;pear"), ("SORT(A1:C5,2,-1)", "fig,5,40;pear,3,10;pear,3,50;apple,2,30;fig,1,20")
+        ("SORT(A1:C5,{1,3},{1,-1})", "apple,2,30;fig,5,40;fig,1,20;pear,3,50;pear,3,10"), ("SORT({3,1,2},1,1,TRUE)", "1,2,3"), ("SORT(A1:A5,2)", "#VALUE!")
+        ("SORTBY(A1:A5,C1:C5,-1)", "pear;fig;apple;fig;pear"), ("SORTBY(A1:A5,B1:B5,1,C1:C5,-1)", "fig;apple;pear;pear;fig")
+        ("UNIQUE(A1:A5)", "pear;fig;apple"), ("UNIQUE(A1:A5,,TRUE)", "apple"), ("UNIQUE({1,2,1},TRUE)", "1,2"), ("UNIQUE(A1:B5)", "pear,3;fig,1;apple,2;fig,5")
+        ("SORT(UNIQUE(FILTER(A1:A5,C1:C5>10)))", "apple;fig;pear"), ("TRANSPOSE(A1:B2)", "pear,fig;3,1")
+        ("SEQUENCE(3)", "1;2;3"), ("SEQUENCE(2,3,10,5)", "10,15,20;25,30,35"), ("SEQUENCE(0)", "#CALC!")
+        ("TAKE(A1:B5,2)", "pear,3;fig,1"), ("TAKE(A1:B5,-1)", "pear,3"), ("TAKE(A1:C5,1,-2)", "3,10"), ("DROP(A1:B5,3)", "fig,5;pear,3"), ("DROP(A1:B5,-4,1)", "3"), ("DROP(A1:A5,5)", "#CALC!")
+        ("CHOOSECOLS(A1:C2,3,1)", "10,pear;20,fig"), ("CHOOSEROWS(A1:B5,-1,2)", "pear,3;fig,1"), ("CHOOSECOLS(A1:C2,4)", "#VALUE!")
+        ("HSTACK(A1:A2,C1:C3)", "pear,10;fig,20;#N/A,30"), ("VSTACK(A1:A2,{7,8})", "pear,#N/A;fig,#N/A;7,8"), ("TOCOL(A1:B2)", "pear;3;fig;1"), ("TOROW(A1:B2,,TRUE)", "pear,fig,3,1")
+        ("WRAPROWS(B1:B5,2,0)", "3,1;2,5;3,0"), ("WRAPCOLS(B1:B5,2)", "3,2,3;1,5,#N/A"), ("EXPAND({1,2},2,3,0)", "1,2,0;0,0,0")
+        ("TEXTSPLIT(\"a-b,c\",{\"-\",\",\"})", "a,b,c"), ("TEXTSPLIT(\"a=1;b=2;c\",\"=\",\";\",,,\"?\")", "a,1;b,2;c,?"), ("TEXTSPLIT(\"a  b\",\" \",,TRUE)", "a,b"), ("TEXTSPLIT(\"1X2x3\",\"x\",,,1)", "1,2,3")
+        ("FREQUENCY(B1:B5,{1,3})", "1;3;1"), ("MMULT({1,2;3,4},{5;6})", "17;39"), ("MINVERSE({4,7;2,6})", "0.6,-0.7;-0.2,0.4"), ("MINVERSE({1,2;2,4})", "#NUM!")
+    ]
+    for c in cases { let s = fruit(); assert "${c.0} is ${table(mut s, c.0)}" == "${c.0} is ${c.1}" }
+}
+
+test "sums over many cells, and names given by LET" {
+    let cases: [(str, str); 26] = [
+        ("B1:B3*2", "6;2;4"), ("B1:C2", "3,10;1,20"), ("B1:B3+{0,10}", "3,13;1,11;2,12"), ("-B1:B2", "-3;-1"), ("B1:B2%", "0.03;0.01"), ("LEN(A1:A3)", "4;3;5")
+        ("IF(B1:B3>1,A1:A3,\"few\")", "pear;few;apple"), ("ROUND(B1:B2/7,{1,2})", "0.4,0.43;0.1,0.14"), ("B1:B3*{1;2}", "3;2;#N/A")
+        ("SUM(B1:B5*C1:C5)", "460"), ("SUMPRODUCT((A1:A5=\"fig\")*C1:C5)", "60"), ("SUMPRODUCT(--(B1:B5>2))", "3"), ("SUM(IF(A1:A5=\"pear\",C1:C5,0))", "60"), ("MAX(LEN(A1:A5))", "5")
+        ("SUM(COUNTIF(A1:A5,{\"fig\",\"apple\"}))", "3"), ("SUM(LARGE(C1:C5,{1,2}))", "90"), ("SUM(1/COUNTIF(A1:A5,A1:A5))", "3"), ("VLOOKUP({\"fig\";\"apple\"},A1:C5,3,FALSE)", "20;30")
+        ("INDEX(SORT(A1:A5),1)", "apple"), ("COUNTA(UNIQUE(A1:A5))", "3"), ("XLOOKUP(\"apple\",A1:A5,B1:C5)", "2,30"), ("TEXTJOIN(\"-\",TRUE,SORT(B1:B5))", "1-2-3-3-5")
+        ("LET(x,5,x*x)", "25"), ("LET(a,B1:B5,most,MAX(a),FILTER(A1:A5,a=most))", "fig"), ("LET(x,1,LET(x,2,x)+x)", "3"), ("LET(x,y,x)", "#NAME?")
+    ]
+    for c in cases { let s = fruit(); assert "${c.0} is ${table(mut s, c.0)}" == "${c.0} is ${c.1}" }
+}
+
+test "results fill cells, follow their inputs and give way to what is typed" {
+    let s = fruit()
+    let _ = s.set(at("G1"), .Formula("=SUM(E:E)"))
+    assert table(mut s, "FILTER(B1:B5,B1:B5>2)") == "3;5;3"
+    assert s.shown(at("G1")) == "11"
+    assert s.content(at("E2")) is .Empty && !s.is_blank(at("E2"))
+    // Fewer and then more results.
+    let _ = s.set(at("B4"), .Num(1.0))
+    assert s.shown(at("E2")) == "3" && s.shown(at("E3")) == "" && s.is_blank(at("E3")) && s.shown(at("G1")) == "6"
+    let _ = s.set(at("B2"), .Num(9.0))
+    assert s.shown(at("E3")) == "3" && s.shown(at("G1")) == "15"
+    // Clearing a result does nothing. Typing over one says why the rest is gone.
+    let _ = s.set(at("E2"), .Empty)
+    assert s.shown(at("E2")) == "9"
+    let _ = s.set(at("E2"), .Text("mine"))
+    assert s.shown(at("E1")) == "#SPILL!" && s.shown(at("E2")) == "mine" && s.shown(at("E3")) == ""
+    let _ = s.set(at("E2"), .Empty)
+    assert s.shown(at("E1")) == "3" && s.shown(at("E2")) == "9" && s.shown(at("E3")) == "3"
+    // They go with their formula.
+    let _ = s.set(at("E1"), .Num(1.0))
+    assert s.is_blank(at("E2")) && s.shown(at("G1")) == "1"
+}
+
+test "results move with rows, and feed one another" {
+    let s = fruit()
+    let _ = s.set(at("E1"), .Formula("=SORT(A1:A5)"))
+    let _ = s.set(at("F1"), .Formula("=E1:E5&\"!\""))
+    assert s.shown(at("F5")) == "pear!"
+    let _ = s.reshape(0, .InsertRows { at: 0, count: 2 })
+    assert s.shown(at("E3")) == "apple" && s.shown(at("E7")) == "pear" && s.shown(at("F7")) == "pear!" && s.is_blank(at("E1"))
+    let _ = s.set(at("A5"), .Text("zebra"))
+    assert s.shown(at("F7")) == "zebra!"
+    // A formula that reads what it fills is a loop, and so is one that never settles.
+    let ring = Book.new()
+    let _ = ring.set(at("A1"), .Formula("=A1:A3"))
+    assert ring.shown(at("A1")) == "#CYCLE!"
+    let _ = ring.set(at("A1"), .Formula("=SEQUENCE(2)+C1"))
+    let _ = ring.set(at("C1"), .Formula("=A2"))
+    assert ring.shown(at("A1")) == "#CYCLE!"
+    let _ = ring.set(at("C1"), .Num(1.0))
+    assert ring.shown(at("A2")) == "3"
+}

@@ -76,6 +76,8 @@ pub fn Doc.load_sheet(mut d: Doc, tab: u32, sheet: Sheet) {
 pub fn Doc.look(d: Doc, p: Pos) -> u32 {
     let own = d.book.look(p)
     if own != 0 { return own }
+    // Results that fill a column look like the first of them.
+    if d.book.spill_at(p) is .Some(a) && p.row > a.r0 { return d.look(Pos { row: a.r0, ..p }) }
     let col = p.local_col()
     for item in d.sheets[p.tab().to_u64()].col_looks { if item.0 == col { return item.1 } }
     0

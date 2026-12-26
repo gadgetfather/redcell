@@ -667,11 +667,12 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
                 let value: calc.Value = if !special { .Num(p.dated_number(look, std.f64.from_bits(le(r.data[..], 6, 8)))) } else {
                     match r.byte(6) { 1 => .Bool(r.byte(8) == 1), 2 => .Err(error_named(error_code(r.byte(8)))), _ => .Text("") }
                 }
+                let array: Option<Vec<u8>> = .None
                 // What the formula shares with others, and its answer if that is text, come next.
                 let first = le(r.data[..], 23, 4)
                 while record_at(all, at) is .Some(more) {
                     let m = more.0.clone()
-                    if m.kind == 0x4BC { shared.insert(first, m.data.clone()) } else if m.kind == 0x207 { value = .Text(m.text(2).0) } else if m.kind != 0x221 && m.kind != 0x236 { break }
+                    if m.kind == 0x4BC { shared.insert(first, m.data.clone()) } else if m.kind == 0x207 { value = .Text(m.text(2).0) } else if m.kind == 0x221 { array = .Some(m.data.clone()) } else if m.kind != 0x236 { break }
                     at = more.1
                 }
                 let size = r.u16(20)
@@ -679,7 +680,15 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
                 let formula: Option<str> = .None
                 if start == 1 || start == 2 {
                     if start == 1 && shared.lookup(first) is .Some(body) { formula = .Some(old.formula_at(body[..], 10, le(body[..], 8, 2), row, col) ?? "#NAME?") }
-                    else { p.lose("Array formulas, which keep their values") }
+                    else if array is .Some(body) && body.len() > 14 {
+                        let a = old_area(tab, le(body[..], 0, 2), le(body[..], 2, 2), body[4].to_u64(), body[5].to_u64())
+                        put_old(mut d, mut p, tab, row, col, look, .Some(old.formula_at(body[..], 14, le(body[..], 12, 2), row, col) ?? "#NAME?"), value)
+                        p.note_filled(d, a.first(), a)
+                        continue
+                    } else if start == 1 && p.is_filled(calc.Pos.on(tab, row.to_u32(), col.to_u32())) {
+                        put_old(mut d, mut p, tab, row, col, look, .None, .Empty)
+                        continue
+                    } else { p.lose("Array formulas, which keep their values") }
                 } else { formula = .Some(old.formula_at(r.data[..], 22, size, row, col) ?? "#NAME?") }
                 put_old(mut d, mut p, tab, row, col, look, formula, value)
             }

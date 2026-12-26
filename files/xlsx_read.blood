@@ -20,6 +20,8 @@ struct Pack {
     theme: Vec<u32> = []
     names: Map<str, str> = Map.new()
     since_1904: bool = false
+    /// Cells that show results of the formula in the first of them, on the sheet being read.
+    filled: Vec<calc.Area> = []
     /// What the document cannot hold, with how many times it came up.
     lost: Vec<(str, u64)> = []
     /// Functions this engine lacks.
@@ -532,6 +534,7 @@ priv fn read_cell(
     let raw: str = ""
     let text: Option<str> = .None
     let formula: Option<str> = .None
+    let fills: Option<calc.Area> = .None
     while r.next()? is .Some(t) {
         if t.kind is .EndTag { break }
         if !(t.kind is .StartTag | .EmptyTag) { continue }
@@ -546,8 +549,9 @@ priv fn read_cell(
             let how = r.attr(t, "t") ?? ""
             let group = (number_of(r.attr(t, "si") ?? "") ?? 0.0).max(0.0).to_u64()
             let src = r.text(t)?
-            if how == "array" || how == "dataTable" {
-                p.lose("Array formulas, which keep their values")
+            if how == "array" { fills = d.area_from(r.attr(t, "ref") ?? "", pos.tab()) }
+            if how == "dataTable" {
+                p.lose("What-if tables, which keep their values")
             } else if !src.trim().is_empty() {
                 let full = from_file(src, p.names)
                 if how == "shared" { shared.insert(group, (pos, full.clone())) }
@@ -568,8 +572,19 @@ priv fn read_cell(
         "d" => { let t = calc.parse_input(raw.trim().replace("Z", "")); if t.content is .Num(x) { .Num(x) } else { .Text(raw.clone()) } }
         _ => if number_of(raw) is .Some(x) { .Num(if dated && p.since_1904 { x + 1462.0 } else { x }) } else { .Empty }
     }
+    if formula.is_none() && p.is_filled(pos) { return }
     put_value(mut d, mut p, pos, formula, value)
+    if fills is .Some(a) { p.note_filled(d, pos, a) }
 }
+
+/// Notes the cells an array formula fills. If it can't run here, they keep their values instead.
+fn Pack.note_filled(mut p: Pack, d: calc.Doc, pos: calc.Pos, a: calc.Area) {
+    if a.rows() * a.cols() < 2 { return }
+    if d.book.is_imported(pos) { p.lose("Array formulas, which keep their values") } else { p.filled.push(a) }
+}
+
+/// Whether a cell shows a result of a formula in another cell, so its value needs no place of its own.
+fn Pack.is_filled(p: Pack, pos: calc.Pos) -> bool { !p.filled.is_empty() && p.filled.any({ a => a.contains(pos) && a.first() != pos }) }
 
 /// Puts what a file holds for a cell: its formula, if it has one, and its last value.
 fn put_value(mut d: calc.Doc, mut p: Pack, pos: calc.Pos, formula: Option<str>, value: calc.Value) {

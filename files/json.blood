@@ -291,6 +291,7 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
 priv fn write_cell(mut o: Out, d: calc.Doc, p: calc.Pos, style: u32) {
     let c = d.book.content(p)
     if c is .Empty && style == 0 { return }
+    let filled = d.book.filled_by(p).is_some()
     o.key(p.name())
     if style == 0 && !(c is .Formula(_)) { write_value(mut o.b, d.book.value(p)); return }
     o.b.push_byte('{')
@@ -298,7 +299,9 @@ priv fn write_cell(mut o: Out, d: calc.Doc, p: calc.Pos, style: u32) {
     if c is .Formula(src) { o.str("formula", src) }
     let v = d.book.value(p)
     match v {
+        // The formula that fills it brings its value.
         .Empty | .Area(_) => {}
+        _ if filled => {}
         .Err(e) => o.str("error", e.text())
         _ => { o.near("value"); write_value(mut o.b, v) }
     }

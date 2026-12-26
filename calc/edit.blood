@@ -44,7 +44,12 @@ pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
     let style = d.style(p)
     let new = if t.content is .Formula(src) { d.formula_style(p, src, style) } else { t.restyle(style) }
     let look = if new != style { d.book.look_of(new) } else { own }
-    let _ = d.apply([.Cells([Saved { pos: p, content: t.content, look }])], Area.of(p, p))
+    let _ = d.apply([.Cells([Saved { pos: p, content: t.content.clone(), look }])], Area.of(p, p))
+    if d.book.spill_at(p) is .Some(a) && a.cols() > 1 && t.content is .Formula(src) {
+        let beside: Vec<Saved> = []
+        for item in d.spill_styles(p, src, a) { if d.book.look(item.0) == 0 { beside.push(Saved { pos: item.0, content: .Empty, look: d.book.look_of(item.1) }) } }
+        if !beside.is_empty() && d.apply([.Cells(beside)], Area.of(p, p)) { d.join(2) }
+    }
     .None
 }
 
@@ -194,7 +199,12 @@ pub fn Doc.clip(d: Doc, area: Area, cut: bool) -> Clip {
     for r in a.r0..=a.r1 {
         for c in a.c0..=a.c1 {
             let p = Pos.new(r, c)
-            cells.push(Saved { look: d.look(p), ..d.book.save(p) })
+            let one = Saved { look: d.look(p), ..d.book.save(p) }
+            // Results copied without their formula stay as values.
+            if d.book.filled_by(p) is .Some(from) && !a.contains(from) {
+                one.content = match d.book.value(p) { .Num(x) => .Num(x), .Bool(b) => .Bool(b), .Text(t) => .Text(t), .Err(e) => .Formula("=${e.text()}"), _ => .Empty }
+            }
+            cells.push(one)
         }
     }
     let merges: Vec<Area> = []

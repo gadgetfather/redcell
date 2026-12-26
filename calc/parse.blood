@@ -35,6 +35,8 @@ pub enum Func {
     Received, Days360, YearFrac, TimeValue, TypeOf, ErrorType, NumberValue, Dec2Bin, Dec2Oct, Dec2Hex
     Bin2Oct, Bin2Hex, Oct2Bin, Oct2Hex, Hex2Bin, Hex2Oct, Base, Roman, Fixed, Dollar
     Address, Hyperlink, Offset, Indirect, Subtotal, Aggregate, IsFormula, FormulaText
+    Filter, Sort, SortBy, Unique, Transpose, Sequence, RandArray, Take, Drop, ChooseCols, ChooseRows
+    HStack, VStack, ToCol, ToRow, WrapRows, WrapCols, Expand, TextSplit, Frequency, MMult, MInverse
 }
 
 /// A function's name and how many arguments it takes.
@@ -42,7 +44,7 @@ pub struct Signature { pub name: str, pub func: Func, pub min: u32, pub max: u32
 
 priv const MANY: u32 = 255
 
-pub const FUNCTIONS: [Signature; 351] = [
+pub const FUNCTIONS: [Signature; 373] = [
     Signature { name: "SUM", func: .Sum, min: 1, max: MANY },
     Signature { name: "AVERAGE", func: .Average, min: 1, max: MANY },
     Signature { name: "MIN", func: .Min, min: 1, max: MANY },
@@ -394,6 +396,28 @@ pub const FUNCTIONS: [Signature; 351] = [
     Signature { name: "AGGREGATE", func: .Aggregate, min: 3, max: MANY },
     Signature { name: "ISFORMULA", func: .IsFormula, min: 1, max: 1 },
     Signature { name: "FORMULATEXT", func: .FormulaText, min: 1, max: 1 },
+    Signature { name: "FILTER", func: .Filter, min: 2, max: 3 },
+    Signature { name: "SORT", func: .Sort, min: 1, max: 4 },
+    Signature { name: "SORTBY", func: .SortBy, min: 2, max: MANY },
+    Signature { name: "UNIQUE", func: .Unique, min: 1, max: 3 },
+    Signature { name: "TRANSPOSE", func: .Transpose, min: 1, max: 1 },
+    Signature { name: "SEQUENCE", func: .Sequence, min: 1, max: 4 },
+    Signature { name: "RANDARRAY", func: .RandArray, min: 0, max: 5 },
+    Signature { name: "TAKE", func: .Take, min: 2, max: 3 },
+    Signature { name: "DROP", func: .Drop, min: 2, max: 3 },
+    Signature { name: "CHOOSECOLS", func: .ChooseCols, min: 2, max: MANY },
+    Signature { name: "CHOOSEROWS", func: .ChooseRows, min: 2, max: MANY },
+    Signature { name: "HSTACK", func: .HStack, min: 1, max: MANY },
+    Signature { name: "VSTACK", func: .VStack, min: 1, max: MANY },
+    Signature { name: "TOCOL", func: .ToCol, min: 1, max: 3 },
+    Signature { name: "TOROW", func: .ToRow, min: 1, max: 3 },
+    Signature { name: "WRAPROWS", func: .WrapRows, min: 2, max: 3 },
+    Signature { name: "WRAPCOLS", func: .WrapCols, min: 2, max: 3 },
+    Signature { name: "EXPAND", func: .Expand, min: 2, max: 4 },
+    Signature { name: "TEXTSPLIT", func: .TextSplit, min: 2, max: 6 },
+    Signature { name: "FREQUENCY", func: .Frequency, min: 2, max: 2 },
+    Signature { name: "MMULT", func: .MMult, min: 2, max: 2 },
+    Signature { name: "MINVERSE", func: .MInverse, min: 1, max: 1 },
 ]
 
 @derive(Copy, Eq, Show)
@@ -419,17 +443,28 @@ pub enum Op {
     Percent
     Binary(BinaryOp)
     Call { func: Func, argc: u32 }
+    /// A table written out in the formula, such as `{1,2;3,4}`: index into `Program.grids`.
+    Grid(u32)
+    /// Takes the last answer away under a number, for a name that `LET` gives.
+    Keep(u32)
+    Kept(u32)
 }
+
+/// A rectangle of values, row by row.
+pub struct Grid { pub cols: u64, pub cells: Vec<Value> }
 
 pub struct Program {
     pub ops: Vec<Op> = []
     pub texts: Vec<str> = []
+    pub grids: Vec<Grid> = []
     /// Why the source did not compile.
     pub refused: Option<Error> = .None
     /// Which cells it reads is only known once it runs.
     pub roves: bool = false
     /// Its result depends on which rows are hidden.
     pub sees_rows: bool = false
+    /// Some step works on many values at once, so it runs with paper to put them on.
+    pub spreads: bool = false
 }
 
 priv const NO_TAB: u32 = 0xffff_ffff
@@ -443,6 +478,10 @@ priv struct Parser {
     home: u32
     at: u64 = 0
     depth: u32 = 0
+    /// The names `LET` gave, with their numbers.
+    names: Vec<(str, u32)> = []
+    kept: u32 = 0
+    given: Vec<str> = []
     out: Program = Program {}
 }
 
@@ -458,7 +497,17 @@ pub fn compile(src: str, tabs: Vec<str>, home: u32) -> Program {
         if p.at != p.s.len() { fail Error.Syntax }
     } catch { e => failed = .Some(e) }
     if failed is .Some(e) { return Program { ops: [Op.Err(e)], refused: .Some(e) } }
+    p.out.spreads = spreads(p.out)
     move p.out
+}
+
+/// The names that `LET` gives anywhere in a formula, in upper case.
+pub fn names_given(src: str) -> Vec<str> {
+    if !std.text.ascii_upper_str(src).contains("LET(") { return [] }
+    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: [], home: 0 }
+    // A formula that does not parse has none worth marking.
+    try { parse_compare(mut p)? } catch { Error.Syntax => return [] }
+    p.given.clone()
 }
 
 priv fn skip_space(mut p: Parser) {
@@ -537,9 +586,10 @@ priv fn parse_power(mut p: Parser) fails { Error } {
 /// A sign binds tighter than `^`, as in Excel: `-2^2` is 4.
 priv fn parse_unary(mut p: Parser) fails { Error } {
     let negate = false
+    let signs = false
     loop {
         let b = peek(mut p)
-        if b == '-' { negate = !negate } else if b != '+' { break }
+        if b == '-' { negate = !negate; signs = true } else if b != '+' { break }
         p.at += 1
     }
     parse_primary(mut p)?
@@ -547,7 +597,9 @@ priv fn parse_unary(mut p: Parser) fails { Error } {
         p.at += 1
         p.out.ops.push(.Percent)
     }
-    if negate { p.out.ops.push(.Negate) }
+    // Two signs still turn TRUE into 1.
+    if signs && !negate { p.out.ops.push(.Negate) }
+    if signs { p.out.ops.push(.Negate) }
 }
 
 priv fn parse_primary(mut p: Parser) fails { Error } {
@@ -561,6 +613,8 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
         parse_text(mut p)?
     } else if is_digit(b) || b == '.' {
         parse_number(mut p)?
+    } else if b == '{' {
+        parse_grid(mut p)?
     } else if b == '#' {
         parse_error(mut p)?
     } else if is_letter(b) || b == '$' || b == '\'' || b >= 128 {
@@ -617,7 +671,7 @@ priv fn parse_number(mut p: Parser) fails { Error } {
 }
 
 priv fn parse_error(mut p: Parser) fails { Error } {
-    for code in 0u32..8 {
+    for code in 0u32..10 {
         let e = error_from(code)
         let name = e.text()
         let end = p.at + name.len()
@@ -628,6 +682,68 @@ priv fn parse_error(mut p: Parser) fails { Error } {
         }
     }
     fail .Syntax
+}
+
+/// A table of plain values: commas between columns, semicolons between rows.
+priv fn parse_grid(mut p: Parser) fails { Error } {
+    let g = Grid { cols: 0, cells: [] }
+    p.at += 1
+    let row: u64 = 0
+    loop {
+        let from = p.out.ops.len()
+        let word = peek(mut p)
+        if is_letter(word) { parse_name(mut p)? } else if word == '"' { parse_text(mut p)? } else if word == '#' { parse_error(mut p)? } else {
+            if word == '-' || word == '+' { p.at += 1 }
+            if !(is_digit(peek(mut p)) || peek(mut p) == '.') { fail .Syntax }
+            parse_number(mut p)?
+            if word == '-' { p.out.ops.push(.Negate) }
+        }
+        g.cells.push(match p.out.ops[from] {
+            .Num(x) => .Num(if word == '-' { -x } else { x })
+            .Bool(b) => .Bool(b)
+            .Err(e) => .Err(e)
+            .Text(i) => .Text(p.out.texts[i.to_u64()].clone())
+            _ => fail .Syntax
+        })
+        p.out.ops.truncate(from)
+        row += 1
+        let next = peek(mut p)
+        p.at += 1
+        if next == ',' { continue }
+        if next != ';' && next != '}' { fail .Syntax }
+        if g.cols == 0 { g.cols = row }
+        if row != g.cols { fail .Syntax }
+        row = 0
+        if next == '}' { break }
+    }
+    p.out.ops.push(.Grid(p.out.grids.len().to_u32()))
+    p.out.grids.push(g)
+}
+
+/// The rest of `LET(name, value, ..., answer)`, from after its bracket.
+priv fn parse_let(mut p: Parser) fails { Error } {
+    let outside = p.names.len()
+    loop {
+        let b = peek(mut p)
+        let to = p.at
+        while to < p.s.len() && is_word(p.s[to]) { to += 1 }
+        let name = std.text.ascii_upper_str(std.bytes.to_str(p.s.view_of()[p.at..to]) ?? "")
+        while to < p.s.len() && (p.s[to] == ' ' || p.s[to] == '\n') { to += 1 }
+        if !(is_letter(b) || b == '_') || to >= p.s.len() || p.s[to] != ',' { break }
+        p.at = to + 1
+        parse_compare(mut p)?
+        if peek(mut p) != ',' { fail .Syntax }
+        p.at += 1
+        p.out.ops.push(.Keep(p.kept))
+        p.names.push((name.clone(), p.kept))
+        p.given.push(name)
+        p.kept += 1
+    }
+    if p.names.len() == outside { fail .Syntax }
+    parse_compare(mut p)?
+    if peek(mut p) != ')' { fail .Syntax }
+    p.at += 1
+    p.names.truncate(outside)
 }
 
 priv fn parse_name(mut p: Parser) fails { Error } {
@@ -667,9 +783,14 @@ priv fn parse_name(mut p: Parser) fails { Error } {
             p.out.ops.push(.Bool(name == "TRUE"))
             return
         }
+        for k in 0..p.names.len() {
+            let known = p.names[p.names.len() - 1 - k].clone()
+            if known.0 == name { p.out.ops.push(.Kept(known.1)); return }
+        }
         fail .Name
     }
     p.at += 1
+    if name == "LET" { return parse_let(mut p)? }
     let argc: u32 = 0
     let start = p.out.ops.len()
     let first_end = start

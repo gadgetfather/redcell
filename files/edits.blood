@@ -69,7 +69,8 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             let content = d.book.content(p)
             let shown = d.shown(p)
             let plain = v.show_as(calc.Style {})
-            if !full || (!(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
+            let from = d.book.filled_by(p)
+            if !full || (from.is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
                 if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
                 continue
             }
@@ -79,6 +80,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             o.near("value")
             if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
             if content is .Formula(src) { o.str("formula", src) }
+            if from is .Some(q) { o.str("filledBy", q.name()) }
             if shown != plain { o.str("shown", shown) }
             o.b.push_byte('}')
             o.first = false

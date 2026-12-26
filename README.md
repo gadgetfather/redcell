@@ -10,7 +10,7 @@ A fast, native, open source spreadsheet for macOS, written in [Blood](https://bl
 
 ## What works today
 
-- **A calculation engine** with tabs, [340+ functions](docs/functions.md), references across tabs, dates, and errors that behave as in other spreadsheets.
+- **A calculation engine** with tabs, [370+ functions](docs/functions.md), references across tabs, dates, and errors that behave as in other spreadsheets.
 - **Recalculation that runs only what changed.** Editing one of a million inputs under a `SUM` of the whole column takes milliseconds. [How it works](docs/architecture.md).
 - **Row and column inserts and deletes**, with every formula following along.
 - **An app window** with a grid, formula bar, tabs, formatting, sorting, filters, undo, and Open and Save.

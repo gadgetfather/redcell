@@ -438,8 +438,11 @@ priv fn read_row(
                 let pos = calc.Pos.new(at.row + i.to_u32(), at.col + j.to_u32())
                 if look != 0 { d.book.set_look(pos, look) }
                 if covered { continue }
+                if p.is_filled(pos) { continue }
                 if !src.is_empty() {
                     if !d.book.put_imported(pos, calc.copied(src, at, pos), value) { note_missing(mut p, src) }
+                    let (x, y) = (n.num("number-matrix-columns-spanned") ?? 1.0, n.num("number-matrix-rows-spanned") ?? 1.0)
+                    if x >= 1.0 && y >= 1.0 && x * y < 1e6 { p.note_filled(d, pos, calc.Area.of(pos, calc.Pos.new(pos.row + y.to_u32() - 1, pos.col + x.to_u32() - 1))) }
                     continue
                 }
                 match value {

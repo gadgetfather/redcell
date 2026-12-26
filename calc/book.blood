@@ -83,6 +83,14 @@ pub struct Book {
     priv reaches: Map<u32, Vec<Area>> = Map.new()
     /// Formulas of that kind that ran into a loop. They try again with every change.
     priv stuck: Vec<Pos> = []
+    /// The cells each formula with many results fills, by slot in `formulas`.
+    priv spills: Map<u32, Area> = Map.new()
+    /// Places to look at in the next recalculation, besides the changed ones.
+    priv pending: Vec<Pos> = []
+    /// How many columns of paper a running formula has used.
+    priv paper: u64 = 0
+    /// Off once a recalculation has gone on for too long.
+    priv settling: bool = true
     /// The hidden and filtered rows of each tab, for `SUBTOTAL`.
     priv unseen: Vec<Vec<Line>> = []
     /// Tab names by slot. A deleted tab leaves an empty name, so other tabs keep their places.
@@ -256,6 +264,13 @@ pub fn Book.look_of(mut s: Book, style: Style) -> u32 {
     slot
 }
 
+/// In `Cell.formula`, marks a cell that shows a result of the formula in another cell.
+priv const SPILLED: u32 = 0x8000_0000
+
+/// The slot of the formula in a cell; 0 is none.
+@inline
+priv fn own_formula(c: Cell) -> u32 { if c.formula & SPILLED != 0 { 0 } else { c.formula } }
+
 @inline
 priv fn read_cell(s: Book, p: Pos) -> Cell {
     let c = p.col.to_u64()
@@ -336,6 +351,7 @@ pub fn Book.is_blank(s: Book, p: Pos) -> bool {
 /// What was put in a cell.
 pub fn Book.content(s: Book, p: Pos) -> Content {
     let cell = read_cell(s, p)
+    if cell.formula & SPILLED != 0 { return .Empty }
     if cell.formula != 0 { return .Formula(s.formulas[cell.formula.to_u64()].src.clone()) }
     match cell_value(s, cell) {
         .Num(x) => .Num(x)
@@ -541,6 +557,7 @@ priv fn store_value(mut s: Book, p: Pos, move v: Value) -> bool {
 priv fn drop_formula(mut s: Book, id: u32) {
     unlink(mut s, id)
     let _ = s.reaches.remove(id)
+    if !s.spills.is_empty() { clear_spill(mut s, id) }
     s.formulas[id.to_u64()].src = ""
     s.formulas[id.to_u64()].program = Program {}
     s.free_formulas.push(id)
@@ -549,7 +566,12 @@ priv fn drop_formula(mut s: Book, id: u32) {
 /// Replaces a cell's content and keeps its style. Nothing recalculates until `recalc`.
 pub fn Book.put(mut s: Book, p: Pos, content: Content) {
     let old = read_cell(s, p)
-    if old.formula != 0 {
+    if old.formula & SPILLED != 0 {
+        // Clearing a formula's result does nothing. Anything else takes its place, and the formula learns of it.
+        if content is .Empty { return }
+        s.pending.push(s.formulas[(old.formula & ~SPILLED).to_u64()].pos)
+        write_cell(mut s, p, Cell { formula: 0, ..old })
+    } else if old.formula != 0 {
         drop_formula(mut s, old.formula)
         write_cell(mut s, p, Cell { formula: 0, ..read_cell(s, p) })
     }
@@ -577,7 +599,7 @@ pub fn Book.put(mut s: Book, p: Pos, content: Content) {
 /// here, the cell keeps showing that value. Answers whether it compiled.
 pub fn Book.put_imported(mut s: Book, p: Pos, src: str, value: Value) -> bool {
     s.put(p, .Formula(src.clone()))
-    let id = read_cell(s, p).formula.to_u64()
+    let id = own_formula(read_cell(s, p)).to_u64()
     let _ = store_value(mut s, p, value.clone())
     let ok = s.formulas[id].program.refused.is_none()
     s.formulas[id].imported = !ok
@@ -585,11 +607,11 @@ pub fn Book.put_imported(mut s: Book, p: Pos, src: str, value: Value) -> bool {
 }
 
 /// Why a formula did not compile, if it did not.
-pub fn Book.refused(s: Book, p: Pos) -> Option<Error> { s.formulas[read_cell(s, p).formula.to_u64()].program.refused }
+pub fn Book.refused(s: Book, p: Pos) -> Option<Error> { s.formulas[own_formula(read_cell(s, p)).to_u64()].program.refused }
 
 /// Whether a cell holds a formula from a file that this engine cannot run.
 pub fn Book.is_imported(s: Book, p: Pos) -> bool {
-    let id = read_cell(s, p).formula.to_u64()
+    let id = own_formula(read_cell(s, p)).to_u64()
     id != 0 && s.formulas[id].imported
 }
 
@@ -604,11 +626,15 @@ pub fn Book.recalc(mut s: Book, changed: Vec<Pos>) -> u64 {
     if !s.stuck.is_empty() {
         for p in std.mem.replace(mut s.stuck, []) { if !first.contains(p) { first.push(p) } }
     }
+    for p in std.mem.replace(mut s.pending, []) { if !first.contains(p) { first.push(p) } }
     let ran = recalc_round(mut s, first, mut moved)
     let rounds: u64 = 0
-    while !moved.is_empty() {
+    while !moved.is_empty() || !s.pending.is_empty() {
         rounds += 1
-        let again: Vec<Pos> = []
+        // Cells that a formula filled are changes like any other.
+        let again = std.mem.replace(mut s.pending, [])
+        // Results that keep changing depend on themselves.
+        s.settling = rounds <= MAX_ROUNDS
         for item in std.mem.replace(mut moved, []) {
             // One that never settles depends on itself.
             set_reach(mut s, item.0, if rounds > MAX_ROUNDS { [] } else { item.1 })
@@ -617,9 +643,11 @@ pub fn Book.recalc(mut s: Book, changed: Vec<Pos>) -> u64 {
         }
         if again.is_empty() { break }
         ran += recalc_round(mut s, again, mut moved)
+        if rounds > 2 * MAX_ROUNDS { s.pending.clear(); break }
     }
+    s.settling = true
     for p in s.stuck.clone() {
-        let id = read_cell(s, p).formula
+        let id = own_formula(read_cell(s, p))
         if s.reaches.contains(id) { set_reach(mut s, id, []) }
     }
     ran
@@ -633,7 +661,7 @@ priv fn recalc_round(mut s: Book, changed: Vec<Pos>, mut moved: Vec<(u32, Vec<Ar
     let order: Vec<u32> = []
     let readers: Vec<u32> = []
     for p in changed {
-        let f = read_cell(s, p).formula.to_u64()
+        let f = own_formula(read_cell(s, p)).to_u64()
         if f != 0 && s.formulas[f].epoch != epoch {
             s.formulas[f].epoch = epoch
             s.formulas[f].waiting = 0
@@ -650,7 +678,7 @@ priv fn recalc_round(mut s: Book, changed: Vec<Pos>, mut moved: Vec<(u32, Vec<Ar
     while i < total + order.len() {
         let p = if i < total { changed[i] } else { s.formulas[order[i - total].to_u64()].pos }
         i += 1
-        if i <= total && read_cell(s, p).formula != 0 { continue }
+        if i <= total && own_formula(read_cell(s, p)) != 0 { continue }
         readers.clear()
         collect_readers(s, p, mut readers)
         for r in readers {
@@ -689,7 +717,7 @@ priv fn recalc_round(mut s: Book, changed: Vec<Pos>, mut moved: Vec<(u32, Vec<Ar
         if i < total {
             p = changed[i]
             i += 1
-            if read_cell(s, p).formula != 0 { continue }
+            if own_formula(read_cell(s, p)) != 0 { continue }
         } else {
             let f = ready[i - total].to_u64()
             i += 1
@@ -701,7 +729,12 @@ priv fn recalc_round(mut s: Book, changed: Vec<Pos>, mut moved: Vec<(u32, Vec<Ar
             } else if s.formulas[f].imported {
                 differs = s.formulas[f].seed
             } else if s.formulas[f].dirty {
-                let v = eval(s, s.formulas[f].program, p, mut stack, mut found)
+                let v = if s.formulas[f].program.spreads {
+                    let program = s.formulas[f].program.clone()
+                    eval_spread(mut s, program, p, mut stack, mut found)
+                } else { eval(s, s.formulas[f].program, p, mut stack, mut found) }
+                if v is .Area(a) { v = spill(mut s, f.to_u32(), a) } else if !s.spills.is_empty() { clear_spill(mut s, f.to_u32()) }
+                if s.formulas[f].program.spreads { clear_paper(mut s) }
                 if s.formulas[f].program.roves {
                     if found != (s.reaches.get_cloned(f.to_u32()) ?? []) { moved.push((f.to_u32(), found.clone())) }
                     found.clear()
@@ -812,7 +845,7 @@ pub fn Book.set_unseen(mut s: Book, tab: u32, lines: Vec<Line>) {
     let due: Vec<Pos> = []
     for i in 1..s.formulas.len() {
         let p = s.formulas[i].pos
-        if s.formulas[i].program.sees_rows && read_cell(s, p).formula.to_u64() == i { due.push(p) }
+        if s.formulas[i].program.sees_rows && own_formula(read_cell(s, p)).to_u64() == i { due.push(p) }
     }
     if !due.is_empty() { let _ = s.recalc(due) }
 }
@@ -836,7 +869,7 @@ pub fn Book.recalc_all(mut s: Book) -> u64 {
     for i in 1..s.formulas.len() {
         // A dropped formula's slot keeps its old place, which may hold something else now.
         let p = s.formulas[i].pos
-        if read_cell(s, p).formula.to_u64() == i { all.push(p) }
+        if own_formula(read_cell(s, p)).to_u64() == i { all.push(p) }
     }
     s.recalc(all)
 }
@@ -848,7 +881,7 @@ pub fn Book.tick(mut s: Book, now: f64) -> u64 {
     for i in 1..s.formulas.len() {
         let p = s.formulas[i].pos
         let timed = s.formulas[i].program.ops.any({ op => op is .Call { func, .. } && (func is .Today | .Now) })
-        if timed && read_cell(s, p).formula.to_u64() == i { due.push(p) }
+        if timed && own_formula(read_cell(s, p)).to_u64() == i { due.push(p) }
     }
     if due.is_empty() { 0 } else { s.recalc(due) }
 }
@@ -864,7 +897,7 @@ pub fn Book.set(mut s: Book, p: Pos, content: Content) -> u64 {
 pub fn Book.each_formula(s: Book, f: (Pos, str) -> ()) {
     for i in 1..s.formulas.len() {
         let p = s.formulas[i].pos
-        if read_cell(s, p).formula.to_u64() == i { f(p, s.formulas[i].src) }
+        if own_formula(read_cell(s, p)).to_u64() == i { f(p, s.formulas[i].src) }
     }
 }
 
@@ -925,6 +958,8 @@ pub fn Book.reshape(mut s: Book, tab: u32, m: Move) -> Option<Vec<Saved>> {
         .InsertCols { count, at } => { if cols > at.to_u64() && cols + count.to_u64() > MAX_COLS { return .None } }
         _ => {}
     }
+    // Results that fill other cells come back with the recalculation at the end.
+    for item in s.spills.entries() { clear_spill(mut s, item.0) }
     let lost: Vec<Saved> = []
     let places: Vec<Pos> = []
     s.each_used(Area.all(tab)) { p => places.push(p) }
@@ -932,14 +967,14 @@ pub fn Book.reshape(mut s: Book, tab: u32, m: Move) -> Option<Vec<Saved>> {
     let sources: Vec<(u64, str)> = []
     for i in 1..s.formulas.len() {
         let p = s.formulas[i].pos
-        if read_cell(s, p).formula.to_u64() != i { continue }
+        if own_formula(read_cell(s, p)).to_u64() != i { continue }
         let src = rewrite(s.formulas[i].src, m, Scope { tabs: s.tabs.clone(), home: p.tab(), target: tab })
         if src != s.formulas[i].src { sources.push((i, src)) }
     }
     for item in sources { lost.push(s.save(s.formulas[item.0].pos)) }
     for p in places {
         if moved_pos(p, m).is_some() { continue }
-        let f = read_cell(s, p).formula.to_u64()
+        let f = own_formula(read_cell(s, p)).to_u64()
         if f == 0 || !sources.any({ item => item.0 == f }) { lost.push(s.save(p)) }
     }
     for item in sources {
@@ -971,6 +1006,7 @@ priv fn relink_all(mut s: Book) {
     s.free_edges.clear()
     s.reaches = Map.new()
     s.stuck.clear()
+    s.pending.clear()
     s.blocks = Map.new()
     s.levels.clear()
     for c in 0..s.cols.len() {
@@ -981,6 +1017,6 @@ priv fn relink_all(mut s: Book) {
     for i in 1..s.formulas.len() {
         s.formulas[i].first_edge = 0
         let p = s.formulas[i].pos
-        if read_cell(s, p).formula.to_u64() == i { link(mut s, i.to_u32()) }
+        if own_formula(read_cell(s, p)).to_u64() == i { link(mut s, i.to_u32()) }
     }
 }

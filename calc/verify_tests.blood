@@ -154,7 +154,7 @@ test "any text is accepted and reads back as typed" {
 test "any formula text compiles or is refused, and never traps" {
     verify.property(seed: 29, trials: 3000) { mut t =>
         let src: str = "="
-        let words = ["A1", "$$B$$2", "A:C", "SUM(", "IF(", ")", ",", "+", "-", "^", "%", "&", "<>", "\"", "'", "!", "1e", "9", ".5", " ", "#REF!", "é", ":", "Sheet", "(", "LEFT(", "ROUND(", "INDEX("]
+        let words = ["A1", "$$B$$2", "A:C", "SUM(", "IF(", ")", ",", "+", "-", "^", "%", "&", "<>", "\"", "'", "!", "1e", "9", ".5", " ", "#REF!", "é", ":", "Sheet", "(", "LEFT(", "ROUND(", "INDEX(", "FILTER(", "SORT(", "SEQUENCE(", "LET(", "x", "{", "}", ";"]
         for _i in 0..t.pick(12) { src.push(words[t.pick(words.len())]) }
         let b = Book.new()
         let _ = b.set(Pos.new(7, 7), .Formula(src.clone()))
@@ -208,6 +208,31 @@ test "undoing every edit gives back each state, and redoing does too" {
             let _ = d.redo()
             if !same(d.book, states[i].0) || d.layout(0) != states[i].1 { good = false }
         }
+        good
+    }
+}
+
+test "formulas that fill cells end the same step by step as from nothing" {
+    verify.property(seed: 37, trials: 300) { mut t =>
+        let b = Book.new()
+        let k = t.pick(6)
+        let spread = [
+            ("H1", "=FILTER(A1:C6,B1:B6>$k,\"none\")"), ("L1", "=SORT(UNIQUE(A1:A6),,-1)"), ("N1", "=SUM(H:J)+COUNTA(L:L)"), ("P1", "=H1:H6&L1:L6"), ("R1", "=SEQUENCE(COUNT(A1:B3)+1)*2")
+        ]
+        for f in spread { if t.pick(4) > 0 { b.put(parse_pos(f.0) ?? Pos.new(0, 0), .Formula(f.1.clone())) } }
+        let _ = b.recalc_all()
+        for _i in 0..t.pick(12) + 1 {
+            // Now and then something lands where a result is, or goes away again.
+            let p = if t.pick(4) == 0 { Pos.new(t.pick(5).to_u32() + 1, [7u32, 8, 11, 17][t.pick(4)]) } else { draw_pos(mut t) }
+            let content = if p.col > 6 { if t.bool() { Content.Text("mine") } else { Content.Empty } } else { draw_content(mut t) }
+            let _ = b.set(p, content)
+            if t.pick(6) == 0 { let _ = b.reshape(0, .InsertRows { at: 7, count: 1 }) }
+        }
+        let fresh = Book.new()
+        for r in 0..20u32 { for c in 0..20u32 { fresh.put(Pos.new(r, c), b.content(Pos.new(r, c))) } }
+        let _ = fresh.recalc_all()
+        let good = true
+        for r in 0..20u32 { for c in 0..20u32 { if b.value(Pos.new(r, c)) != fresh.value(Pos.new(r, c)) { good = false } } }
         good
     }
 }

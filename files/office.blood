@@ -111,11 +111,22 @@ priv const NEWER: [str; 93] = [
     "AGGREGATE", "ISFORMULA", "FORMULATEXT"
 ]
 
+/// The same, for the ones that came with formulas that fill several cells.
+priv const NEWEST: [str; 17] = [
+    "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY", "LET", "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS", "HSTACK", "VSTACK", "TOCOL", "TOROW", "WRAPROWS", "WRAPCOLS"
+    "EXPAND", "TEXTSPLIT"
+]
+
 /// A formula as a file writes it, without its `=`.
 fn to_file(src: str) -> str {
+    let given = calc.names_given(src)
     map_words(src[1..].clone(), { word, next =>
+        // The names that LET gives have a mark of their own.
+        if !given.is_empty() && next != '(' && next != '!' && given.any({ g => g == std.text.ascii_upper_str(word) }) { return .Some("_xlpm.$word") }
         if next != '(' { return .None }
         let up = std.text.ascii_upper_str(word)
+        if up == "FILTER" || up == "SORT" { return .Some("_xlfn._xlws.$up") }
+        for name in NEWEST { if name == up { return .Some("_xlfn.$up") } }
         for name in NEWER { if name == up { return .Some("_xlfn.$up") } }
         .None
     })
@@ -131,6 +142,7 @@ fn from_file(src: str, names: Map<str, str>) -> str {
             return .None
         }
         if next == '!' || next == '[' { return .None }
+        if word.starts_with("_xlpm.") { return .Some(word[6..].clone()) }
         names.lookup(std.text.lower(word))
     })
     "=$out"

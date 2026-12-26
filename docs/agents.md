@@ -50,6 +50,9 @@ Any edit also takes `sheet`, a sheet's name. Without it, or a name in the range 
 is meant. The [functions](functions.md) are Excel's. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026-01-31"` a date. Add
 `"raw": true` to keep text as it is.
 
+A formula with several results, such as `=SORT(A2:A9)`, fills the cells below and beside it. Write it once, in the first cell. When reading
+cells, the others have a `filledBy` with the name of that cell.
+
 | op | needs | may have |
 |---|---|---|
 | `set` | `cell` or `range` with `value`; or `range` with `values` (rows); or `cells` (`{"A1": 5}`) | `raw` |

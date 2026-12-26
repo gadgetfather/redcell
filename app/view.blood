@@ -180,7 +180,8 @@ priv fn draw_bar(s: State, mut v: ui.View<Msg>, c: Colors) {
         v.text_box("fx", "fx", .Fixed(24.0), .Hug, fx)
         // An empty field shows its name, which must not look like something typed.
         let st = v.style(ui.Style { bg: .Some(c.page), color: .Some(if s.field.value.is_empty() { c.muted } else { c.text }), font: ui.Font.sized(13.0, 0), pad: ui.Insets.xy(4.0, 0.0) })
-        v.text_field("formula", "Formula", s.field, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: st }, { move ch => .Field(ch, true) })
+        let hint = if s.doc.book.filled_by(s.cursor) is .Some(p) { "Filled by the formula in ${p.name()}" } else { "Formula" }
+        v.text_field("formula", hint, s.field, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: st }, { move ch => .Field(ch, true) })
         editor_keys(mut v, false)
     }
 }

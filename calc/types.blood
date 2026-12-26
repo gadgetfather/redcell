@@ -6,7 +6,7 @@ pub const MAX_COLS: u64 = 16_384
 
 /// What a formula answers when it cannot answer a value.
 @derive(Copy, Eq, Show)
-pub enum Error { Div0, Value, Ref, Name, Num, NotAvailable, Cycle, Syntax }
+pub enum Error { Div0, Value, Ref, Name, Num, NotAvailable, Cycle, Syntax, Spill, Calc }
 
 /// The text a cell shows for an error.
 pub fn Error.text(e: Error) -> str {
@@ -19,20 +19,23 @@ pub fn Error.text(e: Error) -> str {
         .NotAvailable => "#N/A"
         .Cycle => "#CYCLE!"
         .Syntax => "#ERROR!"
+        // Its results have no room to fill, and there are no results.
+        .Spill => "#SPILL!"
+        .Calc => "#CALC!"
     }
 }
 
 priv fn error_code(e: Error) -> u32 {
     match e {
         .Div0 => 0, .Value => 1, .Ref => 2, .Name => 3
-        .Num => 4, .NotAvailable => 5, .Cycle => 6, .Syntax => 7
+        .Num => 4, .NotAvailable => 5, .Cycle => 6, .Syntax => 7, .Spill => 8, .Calc => 9
     }
 }
 
 priv fn error_from(c: u32) -> Error {
     match c {
         0 => .Div0, 1 => .Value, 2 => .Ref, 3 => .Name
-        4 => .Num, 5 => .NotAvailable, 6 => .Cycle, _ => .Syntax
+        4 => .Num, 5 => .NotAvailable, 6 => .Cycle, 8 => .Spill, 9 => .Calc, _ => .Syntax
     }
 }
 

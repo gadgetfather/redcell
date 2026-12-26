@@ -79,7 +79,7 @@ priv fn seen_values(s: Book, args: [Value], skips: Skips) -> Vec<Value> fails { 
                     if (filtered && skips.filtered) || (hidden && skips.manual) { continue }
                 }
                 // A total of totals would count everything twice.
-                if skips.totals && cell.formula != 0 && s.formulas[cell.formula.to_u64()].program.sees_rows { continue }
+                if skips.totals && own_formula(cell) != 0 && s.formulas[own_formula(cell).to_u64()].program.sees_rows { continue }
                 if cell.meta & 7 == KIND_ERR {
                     if !skips.errors && bad.is_none() { bad = .Some(error_from(cell.aux)) }
                     continue
