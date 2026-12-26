@@ -67,17 +67,24 @@ fn store(d: calc.Doc, path: str, sheet: str) needs { std.sys.Fs } fails { Stop }
     let tab = d.book.tabs()[0]
     if !sheet.is_empty() { tab = d.book.tab_named(sheet) ?? fail Stop.Because("There is no sheet named \"$sheet\".") }
     let only: Option<u32> = if sheet.is_empty() { .None } else { .Some(tab) }
-    let data = if kind is .Pdf { files.print(d, only, calc.Paper {}, files.plain_name(path), extra_fonts(d, only)) catch { e => fail Stop.Because("$path: ${e.text()}") } }
+    let data = if kind is .Pdf { files.print(d, only, calc.Paper {}, files.plain_name(path), pdf_fonts(d, only).1) catch { e => fail Stop.Because("$path: ${e.text()}") } }
         else { files.save(d, kind, tab) catch { e => fail Stop.Because("$path: ${e.text()}") } }
     std.sys.Fs.write_atomic(path, data) catch { e => fail Stop.Because(io_text(e)) }
 }
 
-/// Fonts of this computer for letters a PDF can't show otherwise, or none if it needs none.
-fn extra_fonts(d: calc.Doc, only: Option<u32>) -> Vec<Vec<u8>> needs { std.sys.Fs } {
-    let out: Vec<Vec<u8>> = []
-    if files.odd_letters(d.pages(calc.Paper {}, only)).is_empty() { return out }
-    for p in files.FONT_PATHS { out.push(std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }) }
-    out
+/// The font files of this computer that a PDF needs, and what it needs them for.
+fn pdf_fonts(d: calc.Doc, only: Option<u32>) -> (files.FontNeeds, files.Fonts) needs { std.sys.Fs } {
+    let wanted = files.font_needs(d.pages(calc.Paper {}, only))
+    let out = files.Fonts {}
+    if !wanted.odd.is_empty() { for p in files.FONT_PATHS { out.spare.push(std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }) } }
+    for f in wanted.faces {
+        for p in files.face_paths(d.book.font_at(f.0), f.1, f.2) {
+            let data = std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }
+            out.faces.push(files.Face { font: f.0, bold: f.1, italic: f.2, data })
+            break
+        }
+    }
+    (wanted, out)
 }
 
 /// What a saved file no longer has, for the caller to pass on.
@@ -85,7 +92,8 @@ fn dropped(d: calc.Doc, path: str) -> Vec<str> needs { std.sys.Fs } {
     let out = d.losses.clone()
     if files.kind_of(path) is .Some(kind) { for t in files.save_losses(d, kind) { out.push(t.clone()) } }
     if files.kind_of(path) is .Some(.Pdf) {
-        for t in files.letter_losses(files.odd_letters(d.pages(calc.Paper {}, .None)), extra_fonts(d, .None)) { out.push(t.clone()) }
+        let fonts = pdf_fonts(d, .None)
+        for t in files.font_losses(d, fonts.0, fonts.1) { out.push(t.clone()) }
     }
     out
 }

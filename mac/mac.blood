@@ -23,6 +23,10 @@ pub extern service System {
 pub extern service Faces {
     @target(os = "macos", os = "linux")
     fn name(family: [u8], look: u32, mut out: [u8]) -> u64 = "redcell_face_name"
+    @target(os = "macos", os = "linux")
+    fn load(family: [u8], look: u32) -> u64 = "redcell_face_load"
+    @target(os = "macos", os = "linux")
+    fn take(mut out: [u8]) = "redcell_face_take"
 }
 
 /// The name of one face of a font family, or None if it isn't here. An empty family is the app's own font.
@@ -33,12 +37,22 @@ pub fn face_name(family: str, bold: bool, italic: bool) -> Option<str> needs { F
     .Some(std.text.from_utf8_lossy(out[0..n]))
 }
 
+/// The font file of one face of a family, or nothing if its shapes can't go in a PDF.
+priv fn face_data(family: str, bold: bool, italic: bool) -> Vec<u8> needs { Faces } {
+    let n = Faces.load(std.bytes.of_str(family), (if bold { 1u32 } else { 0 }) + (if italic { 2u32 } else { 0 }))
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    if n > 0 { Faces.take(mut out[..]) }
+    out
+}
+
 /// What the app prints with. Tests put their own in its place, so none waits for a person.
 pub service Desk {
     fn print(pdf: [u8], title: [u8]) -> i32
+    fn face(family: str, bold: bool, italic: bool) -> Vec<u8>
 }
 
-pub layer Desk.Live: Desk needs { Printer } {
+pub layer Desk.Live: Desk needs { Printer, Faces } {
+    fn face(family: str, bold: bool, italic: bool) -> Vec<u8> { face_data(family, bold, italic) }
     fn print(pdf: [u8], title: [u8]) -> i32 { Printer.print_pdf(pdf, title) }
 }
 

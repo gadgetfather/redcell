@@ -52,7 +52,7 @@ fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
 fn State.can_save(s: State) -> bool { s.path is .Some(p) && files.kind_of(p) is .Some(k) && k.saves() }
 
 /// Writes the document. An export leaves the document's own file and its unsaved mark alone.
-fn store(mut s: State, path: str, export: bool) -> bool needs { std.sys.Fs } {
+fn store(mut s: State, path: str, export: bool) -> bool needs { std.sys.Fs, mac.Desk } {
     let name = file_name(path)
     let Some(kind) = files.kind_of(path) else {
         tell(mut s, "Redcell can't save as $name.", ["End the name in .redcell, .xlsx, .csv, .tsv, .json or .md."])
@@ -69,13 +69,14 @@ fn store(mut s: State, path: str, export: bool) -> bool needs { std.sys.Fs } {
 }
 
 /// The document as pages, or nothing and a message with `trouble` for its title.
-fn as_pdf(mut s: State, trouble: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+fn as_pdf(mut s: State, trouble: str) -> Option<Vec<u8>> needs { std.sys.Fs, mac.Desk } {
     s.note = ""
-    let odd = files.odd_letters(s.doc.pages(s.paper, .None))
-    let fonts: Vec<Vec<u8>> = []
-    if !odd.is_empty() { for p in files.FONT_PATHS { fonts.push(std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }) } }
+    let wanted = files.font_needs(s.doc.pages(s.paper, .None))
+    let fonts = files.Fonts {}
+    if !wanted.odd.is_empty() { for p in files.FONT_PATHS { fonts.spare.push(std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }) } }
+    for f in wanted.faces { fonts.faces.push(files.Face { font: f.0, bold: f.1, italic: f.2, data: mac.Desk.face(s.doc.book.font_at(f.0), f.1, f.2) }) }
     let out = files.print(s.doc, .None, s.paper, files.plain_name(s.path ?? "Untitled"), fonts) catch { e => { tell(mut s, trouble, [e.text()]); return .None } }
-    for t in files.letter_losses(odd, fonts) { s.note.push(" "); s.note.push(t) }
+    for t in files.font_losses(s.doc, wanted, fonts) { s.note.push(" "); s.note.push(t) }
     .Some(out)
 }
 
@@ -123,7 +124,7 @@ fn desk_text(e: ui.desktop.Error) -> str {
 }
 
 /// Saves, asking where if need be, then goes on to what was waiting.
-fn save(mut s: State, elsewhere: bool, then: Option<Next>) needs { std.sys.Fs, ui.desktop.Host } {
+fn save(mut s: State, elsewhere: bool, then: Option<Next>) needs { std.sys.Fs, mac.Desk, ui.desktop.Host } {
     let path: str = s.path.clone() ?? ""
     if elsewhere || !s.can_save() {
         let Some(p) = ask_where(mut s, ["redcell", "xlsx", "csv", "tsv", "json", "md"]) else { return }
@@ -134,7 +135,7 @@ fn save(mut s: State, elsewhere: bool, then: Option<Next>) needs { std.sys.Fs, u
     finish_save(mut s, path, then)
 }
 
-fn finish_save(mut s: State, path: str, then: Option<Next>) needs { std.sys.Fs } {
+fn finish_save(mut s: State, path: str, then: Option<Next>) needs { std.sys.Fs, mac.Desk } {
     if store(mut s, path, false) && then is .Some(n) { s.asks.push(.Go(n)) }
 }
 

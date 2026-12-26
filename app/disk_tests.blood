@@ -2,7 +2,10 @@ namespace redcell
 
 /// Carries out everything the window asked for. Answers false once it asked to quit.
 /// A computer with nothing to print with.
-layer NoPrinter: mac.Desk { fn print(_pdf: [u8], _title: [u8]) -> i32 { -1 } }
+layer NoPrinter: mac.Desk {
+    fn print(_pdf: [u8], _title: [u8]) -> i32 { -1 }
+    fn face(_family: str, _bold: bool, _italic: bool) -> Vec<u8> { [] }
+}
 
 fn settle(mut s: State) -> bool needs { std.sys.Fs, ui.desktop.Host, mac.Desk } {
     let on = true

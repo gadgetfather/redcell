@@ -21,6 +21,11 @@ void redcell_menu_marks(const uint8_t *marks, uint64_t len);
 // length, or 0 when the font isn't on this computer or `out` is too small.
 uint64_t redcell_face_name(const uint8_t *family, uint64_t len, uint32_t look, uint8_t *out, uint64_t room);
 
+// Makes a font file of one face, with the tables a PDF needs, and answers its length: 0 when the font
+// isn't on this computer or has no TrueType shapes. `redcell_face_take` then copies it.
+uint64_t redcell_face_load(const uint8_t *family, uint64_t len, uint32_t look);
+void redcell_face_take(uint8_t *out, uint64_t room);
+
 // The number of a chosen line, or -1 when there are no more.
 int32_t redcell_menu_next(void);
 

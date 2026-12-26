@@ -12,8 +12,8 @@
 - [x] Open `.xls`, `.ods` and Apple `.numbers`
 - [x] Agents: a command line tool with JSON output, and an MCP server
 - [ ] A signed and notarized download
-- [ ] A published benchmark against Apple Numbers, with its method
-- [ ] Formulas that fill several cells, such as `FILTER`, `SORT` and `UNIQUE`, and `LET`
+- [x] A [published benchmark](benchmarks.md) against Apple Numbers, with its method
+- [x] Formulas that fill several cells, such as `FILTER`, `SORT` and `UNIQUE`, and `LET`
 
 ## Up next
 
@@ -35,7 +35,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [ ] Any color, and border colors, thickness and line styles
 - [ ] Highlights by date, by another cell's value, and with text styles
 - [ ] Chart axis names, gridlines, value labels, colors and legend
-- [ ] Print settings: paper, direction, margins, scale, headers and footers
+- [ ] More print settings: margins, scale, headers and footers
 - [ ] Links that open
 - [ ] Find in the whole document
 

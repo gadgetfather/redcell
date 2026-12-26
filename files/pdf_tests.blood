@@ -6,7 +6,7 @@ test "a PDF opens, and its pages hold the text" {
     let sheet = d.layout(0)
     sheet.frozen_rows = 1
     let _ = d.set_sheet(0, sheet, calc.Area.all(0))
-    let data = print(d, .None, calc.Paper {}, "Test (1)", [])?
+    let data = print(d, .None, calc.Paper {}, "Test (1)", Fonts {})?
     let p = pdf.parse_doc(data)?
     let _ = pdf.check_doc(data, mut p)?
     let pages = pdf.collect_pages(data, mut p)?
@@ -20,7 +20,7 @@ test "a PDF opens, and its pages hold the text" {
 }
 
 test "an empty document has nothing to print" {
-    let why = try { let _ = print(calc.Doc.new(), .None, calc.Paper {}, "", [])?; "" } catch { e => e.text() }
+    let why = try { let _ = print(calc.Doc.new(), .None, calc.Paper {}, "", Fonts {})?; "" } catch { e => e.text() }
     assert why.contains("nothing to print")
 }
 
@@ -31,7 +31,7 @@ test "every page keeps to its paper, with every row and column once" {
             if m is .Clip { x, y, w, h } && w > 200.0 { assert x >= 38.0 && y >= 38.0 && x + w <= page.w - 38.0 && y + h <= page.h - 38.0 }
         }
     }
-    assert print(d, .None, calc.Paper {}, "Sample", [])?.len() > 1000
+    assert print(d, .None, calc.Paper {}, "Sample", Fonts {})?.len() > 1000
 }
 
 /// The first page's size in whole points, and how many pages a sheet of 30 columns takes.
@@ -50,6 +50,34 @@ test "a tab can choose its paper, its way up, and to keep every column on a page
     assert paged(calc.PageSetup { turn: .Upright }) == (595.0, 842.0, 3)
     assert paged(calc.PageSetup { paper: .Letter, fit: true }) == (792.0, 612.0, 1)
     assert calc.paper_sized(1190.0, 842.0) == .A3 && calc.paper_sized(100.0, 100.0) == .Auto
+}
+
+test "a font that isn't here is named, and the text still prints" {
+    let d = calc.Doc.new()
+    let _ = d.type_in(calc.Pos.new(0, 0), "Hello")
+    let slot = d.book.font_of("Nowhere Sans")
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), calc.Patch { font: .Some(slot), bold: .Some(true) })
+    let wanted = font_needs(d.pages(calc.Paper {}, .None))
+    assert wanted.faces == [(slot, true, false)]
+    let fonts = Fonts { faces: [Face { font: slot, bold: true, italic: false, data: [0, 1, 0, 0] }] }
+    assert font_losses(d, wanted, fonts) == ["These fonts can't go in a PDF, so their text is in Helvetica: Nowhere Sans."]
+    assert print(d, .None, calc.Paper {}, "", fonts)?.len() > 500
+    assert face_paths("Georgia", true, false).contains("/System/Library/Fonts/Supplemental/Georgia Bold.ttf") && face_paths("../x", false, false).is_empty()
+}
+
+priv fn lines_on(p: calc.Page) -> u64 {
+    let n: u64 = 0
+    for m in p.marks { if m is .Text { text, .. } && text.contains("aaa") { n += 1 } }
+    n
+}
+
+test "lines wrap by the widths of their own font" {
+    let d = calc.Doc.new()
+    let _ = d.type_in(calc.Pos.new(0, 0), "aaa aaa aaa aaa")
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), calc.Patch { font: .Some(1), wrap: .Some(true) })
+    let wide = calc.Meter {}
+    wide.add(calc.face_key(1, false, false), Vec.filled(200, 1000.0f32))
+    assert lines_on(d.pages_in(calc.Paper {}, .None, wide)[0]) > lines_on(d.pages(calc.Paper {}, .None)[0])
 }
 
 test "text wraps between words, or inside one that is too long" {

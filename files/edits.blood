@@ -107,6 +107,16 @@ pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error 
 /// Makes a list of edits, in order, and answers how many. The first one that cannot be made stops
 /// the rest; callers then leave the file as it was.
 pub fn edit(mut d: calc.Doc, json: str) -> u64 fails { Error } {
+    let n = edit_all(mut d, json)?
+    // Rows grow with large and wrapped text, as they do in the window.
+    for tab in d.book.tabs() {
+        let fitted = d.fit_rows(tab, .None)
+        if fitted != d.layout(tab) { let _ = d.set_sheet(tab, fitted, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0))) }
+    }
+    n
+}
+
+priv fn edit_all(mut d: calc.Doc, json: str) -> u64 fails { Error } {
     let doc = std.json.Doc.parse(json) catch { std.json.Bad { at, .. } => fail Error.Refused("The edits are not valid JSON, near character $at.") }
     let root = doc.root()
     if root.is_object() {
@@ -179,6 +189,7 @@ priv fn keys_of(op: str) -> str {
         "replace" => "find! with! range matchCase wholeCell formulas"
         "freeze" => "rows columns"
         "size" => "row column to size hidden"
+        "page" => "paper orientation fitWidth"
         "chart" => "range! kind! labels title stacked x y width height"
         "pivot" => "range! rows! columns value! summary name"
         "highlight" => "range! when! value to text low high fill color bold"

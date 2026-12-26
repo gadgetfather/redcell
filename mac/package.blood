@@ -10,7 +10,7 @@ Package {
         macos: Link {
             c_sources: ["font_mac.m", "menu_mac.m", "print_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "PDFKit"]
+            frameworks: ["AppKit", "CoreText", "PDFKit"]
         }
         linux: Link { c_sources: ["none.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
     }
