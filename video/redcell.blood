@@ -15,15 +15,15 @@ priv const BONE: ui.Color = ui.Color.srgb(247u8, 60u8, 42u8, 1.0)
 priv const ASH: ui.Color = ui.Color.srgb(166u8, 46u8, 34u8, 1.0)
 
 // Beats at 120 a minute: each is half a second, four make a bar. Scenes start on these.
-priv const MILLION: f32 = 8.0
-priv const BLINK: f32 = 16.0
-priv const EDIT: f32 = 24.0
-priv const WORDS: f32 = 36.0
-priv const FILES: f32 = 46.0
-priv const AGENT: f32 = 52.0
-priv const WINDOW: f32 = 62.0
-priv const FINISH: f32 = 76.0
-priv const END: f32 = 88.0
+priv const MILLION: f32 = 12.0
+priv const BLINK: f32 = 19.0
+priv const EDIT: f32 = 31.0
+priv const WORDS: f32 = 48.0
+priv const FILES: f32 = 62.0
+priv const AGENT: f32 = 74.0
+priv const WINDOW: f32 = 85.0
+priv const FINISH: f32 = 99.0
+priv const END: f32 = 112.0
 
 /// `bench.main` on an M4 MacBook Air: calculating 1,000,000 formulas took 46.5, 61.7 and 36.9 ms in
 /// three runs. This is the middle one.
@@ -177,7 +177,7 @@ priv fn Film.open(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.
         }
     }
     f.headline(mut stage, mut v, t, "name", "REDCELL", Line { y: 270.0, pt: 190.0, from: ENTER, to: MILLION, slam: 0.5 })
-    f.note(mut stage, mut v, t, "kind", "A spreadsheet written in Blood", Line { y: 416.0, pt: 24.0, from: 6.0, to: MILLION, ink: BONE })
+    f.note(mut stage, mut v, t, "kind", "A spreadsheet written in Blood", Line { y: 416.0, pt: 24.0, from: 7.5, to: MILLION, ink: BONE })
 }
 
 // ---- 2. A million formulas ----------------------------------------------------------------------
@@ -221,14 +221,14 @@ priv fn Film.million(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodsh
     if since(t, MILLION) > 1.6 {
         f.headline(mut stage, mut v, t, "count", grouped(count), Line { y: 250.0, pt: 230.0, from: MILLION + 1.6, to: BLINK, slam: 0.0 })
     }
-    f.headline(mut stage, mut v, t, "formulas", "FORMULAS", Line { y: 408.0, pt: 84.0, from: 13.0, to: BLINK, ink: BONE })
+    f.headline(mut stage, mut v, t, "formulas", "FORMULAS", Line { y: 408.0, pt: 84.0, from: MILLION + 5.0, to: BLINK, ink: BONE })
 }
 
 // ---- 3. Calculated in the time it takes ----------------------------------------------------------
 
 priv const COLS: u64 = 50
 priv const ROWS: u64 = 20
-priv const GO: f32 = 20.0
+priv const GO: f32 = 23.0
 
 /// A thousand cells, a thousand formulas each, filling in exactly the time the engine took.
 priv fn swarm(mut stage: bloodshot.Stage, t: u64) {
@@ -249,18 +249,20 @@ priv fn swarm(mut stage: bloodshot.Stage, t: u64) {
 
 priv fn Film.blink(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
     swarm(mut stage, t)
-    f.headline(mut stage, mut v, t, "dont", "DON'T", Line { y: 200.0, pt: 150.0, from: BLINK, to: 19.5, ink: BONE })
-    f.headline(mut stage, mut v, t, "blink", "BLINK", Line { y: 350.0, pt: 150.0, from: 17.0, to: 19.5, ink: BONE })
-    f.headline(mut stage, mut v, t, "secs", "0.05 SECONDS", Line { y: 245.0, pt: 152.0, from: 21.0, to: EDIT, ink: BONE, slam: 0.5 })
-    f.note(mut stage, mut v, t, "that", "That was a million formulas, in real time.", Line { y: 370.0, pt: 26.0, from: 21.6, to: EDIT, ink: BONE })
-    f.note(mut stage, mut v, t, "src", "Redcell's own benchmark, middle of three runs on an M4 MacBook Air", Line { y: 506.0, pt: 14.0, from: 21.6, to: EDIT, ink: ASH })
+    f.headline(mut stage, mut v, t, "dont", "DON'T", Line { y: 200.0, pt: 150.0, from: BLINK, to: GO - 0.5, ink: BONE })
+    f.headline(mut stage, mut v, t, "blink", "BLINK", Line { y: 350.0, pt: 150.0, from: BLINK + 1.0, to: GO - 0.5, ink: BONE })
+    f.headline(mut stage, mut v, t, "secs", "0.05 SECONDS", Line { y: 245.0, pt: 152.0, from: GO + 1.0, to: EDIT, ink: BONE, slam: 0.5 })
+    f.note(mut stage, mut v, t, "that", "That was a million formulas, in real time.", Line { y: 370.0, pt: 26.0, from: GO + 1.6, to: EDIT, ink: BONE })
+    f.note(mut stage, mut v, t, "src", "Redcell's own benchmark, middle of three runs on an M4 MacBook Air", Line { y: 506.0, pt: 14.0, from: GO + 1.6, to: EDIT, ink: ASH })
 }
 
 // ---- 4. Change one cell --------------------------------------------------------------------------
 
-priv const TAP: f32 = 28.0
-priv const PULSE: f32 = 29.0
-priv const REACHED: f32 = 30.0
+/// When the grid takes over from the title.
+priv const GRID: f32 = 34.0
+priv const TAP: f32 = 36.0
+priv const PULSE: f32 = 37.0
+priv const REACHED: f32 = 38.0
 
 priv const COL_A: f32 = 110.0
 priv const COL_B: f32 = 376.0
@@ -289,9 +291,9 @@ priv fn vessel(mut sk: bloodshot.Sketch, a: ui.canvas.Pt, bend: ui.canvas.Pt, b:
 /// The benchmark's own sheet around row 500,001: column A holds numbers, column B doubles them, and
 /// C1 adds up a million cells. Changing one number runs exactly two formulas.
 priv fn Film.edit(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    f.headline(mut stage, mut v, t, "chg", "CHANGE ONE CELL", Line { y: 270.0, pt: 98.0, from: EDIT, to: 26.0, ink: BONE })
-    if t < at(26.0) { return }
-    let come = arrive(t, 26.0, 700)
+    f.headline(mut stage, mut v, t, "chg", "CHANGE ONE CELL", Line { y: 270.0, pt: 98.0, from: EDIT, to: GRID, ink: BONE })
+    if t < at(GRID) { return }
+    let come = arrive(t, GRID, 700)
     let mid = ROW_TOP + 2.0 * (BOX_H + 4.0)
     let typed = t >= at(TAP)
     let reached = t >= at(REACHED)
@@ -331,9 +333,9 @@ priv fn Film.edit(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.
     }
     v.canvas("vessels", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
 
-    f.headline(mut stage, mut v, t, "two", "2 FORMULAS RAN", Line { y: 90.0, pt: 96.0, from: 31.0, to: 33.0 })
-    f.headline(mut stage, mut v, t, "rest", "999,999 DIDN'T", Line { y: 90.0, pt: 96.0, from: 33.0, to: WORDS, ink: BONE })
-    f.note(mut stage, mut v, t, "ms", "Done in about a millisecond, on the same Mac", Line { y: 512.0, pt: 16.0, from: 34.0, to: WORDS, ink: ASH })
+    f.headline(mut stage, mut v, t, "two", "2 FORMULAS RAN", Line { y: 90.0, pt: 96.0, from: REACHED + 1.0, to: 42.0 })
+    f.headline(mut stage, mut v, t, "rest", "999,999 DIDN'T", Line { y: 90.0, pt: 96.0, from: 42.0, to: WORDS, ink: BONE })
+    f.note(mut stage, mut v, t, "ms", "Done in about a millisecond, on the same Mac", Line { y: 512.0, pt: 16.0, from: 43.0, to: WORDS, ink: ASH })
 }
 
 // ---- 5. Functions that do what they say ----------------------------------------------------------
@@ -344,7 +346,7 @@ priv fn Film.words(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
     let go = arrive(t, b + 0.18, 300)
     let pt: f32 = 150.0
     if word >= 8 {
-        f.headline(mut stage, mut v, t, "80", "80+ FUNCTIONS", Line { y: 270.0, pt: 146.0, from: WORDS + 8.0, to: FILES })
+        f.headline(mut stage, mut v, t, "80", "175 FUNCTIONS", Line { y: 270.0, pt: 134.0, from: WORDS + 8.0, to: FILES })
         return
     }
     let names: [str; 8] = ["UPPER", "LOWER", "LEFT", "RIGHT", "MID", "REPT", "TRIM", "SIN"]
@@ -387,7 +389,7 @@ priv fn Film.words(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
 // ---- 6. Files --------------------------------------------------------------------------------------
 
 priv fn Film.files(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    f.headline(mut stage, mut v, t, "yours", "YOUR FILES STAY YOURS", Line { y: 130.0, pt: 92.0, from: FILES, to: AGENT, ink: BONE })
+    f.headline(mut stage, mut v, t, "yours", "YOUR FILES STAY YOURS", Line { y: 130.0, pt: 82.0, from: FILES, to: AGENT, ink: BONE })
     let kinds: [str; 4] = [".XLSX", ".CSV", ".JSON", ".MD"]
     let wide: f32 = 0.0
     for k in kinds { wide += f.width(SERIF, k, 104.0) }
@@ -398,7 +400,7 @@ priv fn Film.files(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
         f.headline(mut stage, mut v, t, "kind$i", kinds[i], Line { x: left + w * 0.5, y: 290.0, pt: 104.0, from: FILES + 1.0 + i.to_f32() * 0.5, to: AGENT })
         left += w + gap
     }
-    f.note(mut stage, mut v, t, "keep", "And it tells you what a format can't keep.", Line { y: 430.0, pt: 24.0, from: FILES + 3.0, to: AGENT, ink: BONE })
+    f.note(mut stage, mut v, t, "keep", "And it tells you what a format can't keep.", Line { y: 430.0, pt: 24.0, from: FILES + 5.0, to: AGENT, ink: BONE })
 }
 
 // ---- 7. Agents -------------------------------------------------------------------------------------
@@ -526,55 +528,23 @@ impl bloodshot.Painter for Film {
 
 // ---- Sound -----------------------------------------------------------------------------------------
 
-priv fn bar(beat: f32) -> u32 { (beat / 4.0).to_u32() + 1u32 }
+/// The narration: when each line of `assets/voice/` starts, in beats. The scenes leave room for a
+/// slower reader, so another voice fits without moving a picture.
+priv const LINES: [f32; 17] = [
+    4.4, 7.5, 12.6, 19.2, 24.0, 31.2, 39.0, 42.0, 53.0, 62.3, 66.8, 74.4, 86.0, 90.2, 100.2, 102.4, 106.4
+]
 
-/// Everything is synthesized on the same beats the picture uses.
-priv fn soundtrack() -> audio.Buffer {
+/// A narrator, and under it a low, soft thud when the picture lands. No music.
+priv fn soundtrack() -> audio.Buffer needs { std.sys.Fs } fails { bloodshot.Error } {
     let score = audio.Score.new(audio.Groove.straight(120.0), audio.Key.d_minor(), at(END))
-    let kit = audio.Rack.braun_kit()
-    let sub = audio.Rack.warm_analog_sub()
-    let glass = audio.Rack.glass_fm_pluck()
-    // The pull back walks in, the count races, then the music holds its breath before the blink.
-    score.drums(kit, .Kick, bar(MILLION), 4u32, "x...x...x...x...", "8...6...8...6...")
-    score.drums(kit, .ClosedHat, 4u32, 4u32, "..x...x...x...x.", "..4...4...5...6.")
-    score.bass(sub, bar(MILLION), 4u32, "1.1.1.1.1.1.3.4.", "7.5.7.5.7.5.7.7.", 1, 0.0)
-    score.pluck(glass, bar(MILLION), 4u32, "1.3.5.8.5.3.1.5.", "4.3.4.5.4.3.4.4.", 4)
-    // One cell: a heartbeat.
-    score.drums(kit, .Kick, 7u32, 9u32, "x..x............", "8..5............")
-    score.pluck(glass, 7u32, 9u32, "1.......5.......", "4.......3.......", 4)
-    // From the functions on, the groove stays until the logo.
-    score.drums(kit, .Kick, 10u32, 19u32, "x...x...x...x...", "9...7...8...7...")
-    score.drums(kit, .Clap, 10u32, 19u32, "....x.......x...", "....6.......6...")
-    score.drums(kit, .ClosedHat, 10u32, 19u32, "..x...x...x...x.", "..5...4...5...4.")
-    score.bass(sub, 10u32, 13u32, "1..1..1.4..4..3.", "8..6..7.8..6..7.", 1, 0.0)
-    score.bass(sub, 14u32, 19u32, "1..1..1.6..6..7.", "8..6..7.8..6..7.", 1, 0.0)
-    score.pluck(glass, 10u32, 19u32, "1.5.8.5.3.8.5.3.", "5.3.4.3.5.3.4.3.", 4)
-    // The big landings.
-    let hits: [(f32, f32); 7] = [(ENTER, 0.95), (GO, 1.1), (21.0, 0.8), (WORDS + 8.0, 0.8), (WINDOW, 0.7), (FINISH, 1.0), (FINISH + 1.0, 0.8)]
-    for h in hits { score.boom(audio.BoomSpec { at_ns: at(h.0), midi: 26.0, vel: h.1 }) }
-    let swells: [f32; 4] = [ENTER, BLINK, WORDS, FINISH]
-    for s in swells { score.swell(audio.SwellCue { end_ns: at(s), len_ns: at(2.0), midi: 50.0, gain_db: -10.0 }) }
-    score.bass_note_ns(sub, at(FINISH), at(6.0), 26.0, 0.8, 0.0)
-    let bells: [f32; 4] = [62.0, 65.0, 69.0, 74.0]
-    for i in 0..4u64 { score.glass(audio.GlassSpec { at_ns: at(FINISH + 1.0 + i.to_f32() * 0.5), midi: bells[i], vel: 0.55, decay_mul: 2.5 }) }
-
+    let hits: [f32; 6] = [ENTER, MILLION, GO, REACHED, WINDOW, FINISH]
+    for h in hits { score.boom(audio.BoomSpec { at_ns: at(h), midi: 26.0, vel: 0.6 }) }
     let track = audio.sfx.Track.new(at(END), 48000u32)
-    track.mix_buffer(score.bounce_raw(audio.KitBank.empty()), 0, -4.0)
-    for i in 0..NAME.len { track.key_press(at(2.0 + i.to_f32() * NAME_KEY), -0.1 + 0.03 * i.to_f32(), .Accent) }
-    track.lock_hit(at(ENTER), 520.0, 0.0, .Accent)
-    // Formulas fill in for 0.05 seconds, so the tick run is that short too.
-    for i in 0..8u64 { track.cascade_tick(at(GO) + CALC_NS * i / 8, i, -0.6 + 0.17 * i.to_f32(), .Accent) }
-    track.key_press(at(TAP), -0.4, .Hero)
-    track.whoosh(at(PULSE), 480.0, 220.0, 900.0, -0.5, 0.5, .Shimmer)
-    track.lock_hit(at(REACHED), 660.0, 0.4, .Hero)
-    for i in 0..8u64 { track.proof_stamp(at(WORDS + i.to_f32()), .Accent) }
-    for i in 0..4u64 { track.lock_hit(at(FILES + 1.0 + i.to_f32() * 0.5), 440.0 + 60.0 * i.to_f64(), -0.5 + 0.33 * i.to_f32(), .Accent) }
-    for i in 0..(ASK.len / 2) { track.key_press(at(AGENT + 1.0 + 4.0 * i.to_f32() / ASK.len.to_f32()), 0.0, .Tactile) }
-    for i in 0..(READ.len / 2) { track.key_press(at(AGENT + 5.0 + 3.2 * i.to_f32() / READ.len.to_f32()), 0.0, .Tactile) }
-    track.verify_chime(at(AGENT + 7.0), .Accent)
-    track.key_press(at(WINDOW + 5.0), -0.1, .Hero)
-    track.key_press(at(WINDOW + 5.5), 0.1, .Hero)
-    track.lock_hit(at(WINDOW + 7.5), 660.0, 0.0, .Hero)
+    track.mix_buffer(score.bounce_raw(audio.KitBank.empty()), 0, -14.0)
+    for i in 0..LINES.len {
+        let line = bloodshot.read_wav("assets/redcell/voice/$i.wav")?
+        track.mix_buffer(line, at(LINES[i]), 0.0)
+    }
     track.master_clean(-16.0, -1.6)
 }
 
@@ -601,14 +571,14 @@ pub fn redcell_scene() -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.Te
         let _ = seq.beat(b.1)
     }
     seq.seek(at(END))
-    let cuts: Vec<u64> = [at(MILLION), at(BLINK), at(EDIT), at(26.0), at(FILES), at(AGENT), at(WINDOW), at(FINISH)]
+    let cuts: Vec<u64> = [at(MILLION), at(BLINK), at(EDIT), at(GRID), at(FILES), at(AGENT), at(WINDOW), at(FINISH)]
     for i in 0..9u64 { cuts.push(at(WORDS + i.to_f32())) }
     cuts.sort()
     let images: Vec<bloodshot.ImageSpec> = []
     for i in 0..5u32 { images.push(bloodshot.ImageSpec { slot: i + 1u32, path: "assets/redcell/app$i.png" }) }
-    for i in 0..24u32 { images.push(bloodshot.ImageSpec { slot: SMOKE + i, path: "assets/redcell/smoke/f${i * 120u32}.png" }) }
+    for i in 0..30u32 { images.push(bloodshot.ImageSpec { slot: SMOKE + i, path: "assets/redcell/smoke/f${i * 120u32}.png" }) }
     let wav = "target/redcell.wav"
-    bloodshot.write_wav_i16(wav, soundtrack())?
+    bloodshot.write_wav_i16(wav, soundtrack()?)?
     let serif = face(SERIF, SERIF_FILE)?
     let mono = face(MONO, MONO_FILE)?
     let sans = face(SANS, SANS_FILE)?

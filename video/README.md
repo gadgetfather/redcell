@@ -1,6 +1,6 @@
 # The launch film
 
-A 44 second film about Redcell, written in Blood with [Bloodshot](https://github.com/anomalyco/bloodshot).
+A 56 second film about Redcell, written in Blood with [Bloodshot](https://github.com/anomalyco/bloodshot).
 The picture and the sound both come from `redcell.blood`; nothing is edited by hand afterwards.
 
 ```sh
@@ -12,10 +12,10 @@ video/render.sh redcell.mp4  # the whole film, 1920x1080 at 60 frames a second
 
 | File | What it holds |
 |---|---|
-| `redcell.blood` | The nine scenes and the soundtrack, on one clock of 120 beats a minute |
+| `redcell.blood` | The nine scenes and the sound, on one clock of 120 beats a minute |
 | `ink.blood` | The smoke behind them, drawn once and reused |
 | `app_shots.blood` | A stand-in for `app/main.blood` that draws the real window in the five states the film shows |
-| `assets/` | Those five pictures, and the fonts with their licences |
+| `assets/` | Those five pictures, the fonts with their licences, and the narration, a WAV file for each line |
 
 ## What the film claims
 
@@ -25,6 +25,14 @@ video/render.sh redcell.mp4  # the whole film, 1920x1080 at 60 frames a second
 - **The window:** drawn by the app itself, not by the film.
 
 Measure again and change the film before publishing it if the engine, the command line or the window has changed.
+
+- **175 functions:** `calc.FUNCTIONS`, listed in `docs/functions.md`.
+
+## The narrator
+
+`voice.py` speaks each line with [Supertonic 3](https://github.com/supertone-inc/supertonic), a free voice model (OpenRAIL-M)
+that runs on this computer. The voice is synthetic. To change a line, edit it there and run it again; `LINES` in
+`redcell.blood` says when each one starts.
 
 ## Taking the window pictures again
 

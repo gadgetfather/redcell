@@ -16,9 +16,9 @@ impl bloodshot.Painter for Ink {
 pub fn redcell_ink_scene() -> bloodshot.Scene<Ink> fails { bloodshot.Error } {
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Smoke")
-    seq.seek(bloodshot.ms(47000))
+    seq.seek(bloodshot.ms(59000))
     bloodshot.Scene<Ink> {
-        title: "Redcell smoke", duration_ns: bloodshot.ms(47000), rig: Ink { wine: 0.5 }
+        title: "Redcell smoke", duration_ns: bloodshot.ms(59000), rig: Ink { wine: 0.5 }
         spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }

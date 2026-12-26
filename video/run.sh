@@ -6,8 +6,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 shot=${BLOODSHOT:?set BLOODSHOT to a bloodshot checkout}
 command=$1
 shift
-mkdir -p "$shot/assets/redcell" "$shot/target"
+mkdir -p "$shot/assets/redcell/voice" "$shot/target"
 cp "$here"/assets/*.ttf "$here"/assets/*.png "$shot/assets/redcell/"
+cp "$here"/assets/voice/*.wav "$shot/assets/redcell/voice/"
 cp "$here/redcell.blood" "$shot/src/examples/flagship/redcell.blood"
 cd "$shot"
 
@@ -20,9 +21,9 @@ cmp -s target/snap.new "$snap" || cp target/snap.new "$snap"
 
 # The smoke is drawn once, a picture every two seconds, and again only when ink.blood changes.
 ink=src/examples/flagship/redcell_ink.blood
-if ! cmp -s "$here/ink.blood" "$ink" || [ ! -f assets/redcell/smoke/f2760.png ]; then
+if ! cmp -s "$here/ink.blood" "$ink" || [ ! -f assets/redcell/smoke/f3480.png ]; then
     cp "$here/ink.blood" "$ink"
     ./scripts/bloodshot build redcell_ink
-    ./target/redcell_ink --stills assets/redcell/smoke --at "$(seq -s, -f 'f%g' 0 120 2760)"
+    ./target/redcell_ink --stills assets/redcell/smoke --at "$(seq -s, -f 'f%g' 0 120 3480)"
 fi
 exec ./scripts/bloodshot "$command" redcell "$@"
