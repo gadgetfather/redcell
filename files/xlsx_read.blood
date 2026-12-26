@@ -409,7 +409,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
             "sheetPr" => {
                 let n = r.node(t, 0)?
                 fits = n.at("pageSetUpPr").num("fitToPage") == .Some(1.0)
-                if n.kid("tabColor").is_some() { p.lose("Colors on sheet tabs") }
+                if n.kid("tabColor") is .Some(k) { s.color = p.color(k) }
             }
             "pageMargins" => { let n = r.node(t, 0)?; s.page.margins = margins_of(n.num("left") ?? 0.7, n.num("right") ?? 0.7, n.num("top") ?? 0.75, n.num("bottom") ?? 0.75) }
             "headerFooter" => {
@@ -430,7 +430,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
             "sheetViews" => {
                 let views = r.node(t, 0)?
                 s.zoom = percent(views.at("sheetView").num("zoomScale") ?? 100.0)
-                if !views.at("sheetView").flag("showGridLines", true) { p.lose("Hidden gridlines, which show") }
+                s.bare = !views.at("sheetView").flag("showGridLines", true)
                 let pane = views.at("sheetView/pane")
                 if pane.attr("state") == "frozen" || pane.attr("state") == "frozenSplit" {
                     s.frozen_cols = std.num.clamp(pane.num("xSplit") ?? 0.0, 0.0, 1000.0).to_u32()

@@ -196,6 +196,8 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         }
         .ShowTab(t) => { if s.doc.hide_tab(t, false) { go_to_tab(mut s, t) } }
         .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); s.open_field(ui.key("root").child("page").child("tabs").child("rename"), mut cmds); return }
+        .TabColor(rgb) => { let bare = s.sheet().bare; s.doc.dress_tab(tab, rgb, bare) }
+        .Gridlines => { let (color, bare) = (s.sheet().color, s.sheet().bare); s.doc.dress_tab(tab, color, !bare) }
         .TabLeft | .TabRight => {
             // It moves past the next tab that shows, and any hidden ones on the way.
             let shown = s.doc.visible_tabs()

@@ -8,6 +8,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 
 - Indented text, from the Align menu and from Excel, LibreOffice and older Excel files.
 - Rotated text keeps its angle in Excel files. The window shows it level.
+- Colors on sheet tabs, and sheets without gridlines, from the menus and in every file that has them.
 
 ## 0.1.0 - 2026-12-26
 

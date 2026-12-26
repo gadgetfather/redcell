@@ -10,6 +10,8 @@ priv struct Kit {
     sizes: Map<str, f32> = Map.new()
     /// Styles of hidden tabs.
     hidden: Set<str> = Set.new()
+    /// The colors of tabs, by style.
+    colors: Map<str, u32> = Map.new()
     /// How tabs go on paper, by the name of their master page and then of their style.
     pages: Map<str, calc.PageSetup> = Map.new()
     /// Input rules by name, in the shape Excel writes them.
@@ -120,6 +122,7 @@ priv fn read_looks(mut d: calc.Doc, mut p: Pack, mut kit: Kit, named: Map<str, N
             "table-row" => if length_of(e.1.at("table-row-properties").attr("row-height")) is .Some(h) { kit.sizes.insert("r $name", h.to_f32()) }
             "table" => {
                 if e.1.at("table-properties").attr("display") == "false" { let _ = kit.hidden.insert(name.clone()) }
+                if hash_color(e.1.at("table-properties").attr("tab-color")) is .Some(rgb) { kit.colors.insert(name.clone(), rgb) }
                 if kit.pages.lookup("master ${e.1.attr("master-page-name")}") is .Some(setup) { let copy = setup.clone(); kit.pages.insert("tab $name", copy) }
             }
             "table-cell" if !name.is_empty() => {
@@ -365,7 +368,7 @@ priv fn strip_run(n: Node, mut out: str) {
 /// Reads one tab, up to its end tag.
 priv fn read_table_part(mut d: calc.Doc, mut p: Pack, mut r: Reader, mut kit: Kit, tag: xml.Token, tab: u32) fails { Error } {
     if r.attr(tag, "protected") == .Some("true") { p.lose("Sheet protection") }
-    let s = calc.Sheet { hidden: kit.hidden.contains(r.attr(tag, "style-name") ?? ""), page: calc.PageSetup {} }
+    let s = calc.Sheet { hidden: kit.hidden.contains(r.attr(tag, "style-name") ?? ""), color: if kit.colors.lookup(r.attr(tag, "style-name") ?? "") is .Some(rgb) { .Some(rgb) } else { .None }, page: calc.PageSetup {} }
     if kit.pages.lookup("tab ${r.attr(tag, "style-name") ?? ""}") is .Some(setup) { s.page = setup.clone() }
     let prints = places_of(r.attr(tag, "print-ranges") ?? "")
     if prints.len() > 1 { p.lose("Print areas in several pieces, of which the first is kept") }
@@ -835,6 +838,7 @@ priv fn read_frozen(mut d: calc.Doc, n: Node) {
                 if setting(e, "ZoomValue") > 0.0 { s.zoom = percent(setting(e, "ZoomValue")) }
                 if setting(e, "HorizontalSplitMode") == 2.0 { s.frozen_cols = std.num.clamp(setting(e, "HorizontalSplitPosition"), 0.0, 1000.0).to_u32() }
                 if setting(e, "VerticalSplitMode") == 2.0 { s.frozen_rows = std.num.clamp(setting(e, "VerticalSplitPosition"), 0.0, 1000.0).to_u32() }
+                s.bare = e.kids.any({ i => i.attr("name") == "ShowGrid" && i.text == "false" })
                 d.load_sheet(tab, s)
             }
         } else { read_frozen(mut d, k) }

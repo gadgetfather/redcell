@@ -922,6 +922,15 @@ pub fn Doc.hide_tab(mut d: Doc, tab: u32, hidden: bool) -> bool {
     d.set_sheet(tab, s, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
 }
 
+/// Changes one thing about a tab as a whole, such as its color, as one step to undo.
+pub fn Doc.dress_tab(mut d: Doc, tab: u32, color: Option<u32>, bare: bool) {
+    let s = d.layout(tab)
+    if s.color == color && s.bare == bare { return }
+    s.color = color
+    s.bare = bare
+    let _ = d.set_sheet(tab, s, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
 pub fn Doc.rename_tab(mut d: Doc, tab: u32, name: str) -> bool {
     d.apply([.RenameTab { tab, name: name.clone() }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
 }

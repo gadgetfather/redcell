@@ -105,8 +105,10 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
     let ys: Vec<(u32, f32, f32)> = []
     for row in p.r0..=p.r1 { let h = s.row_h(row); if h > 0.0 { ys.push((row, s.y_of(row) - p.y, h)) } }
     rect_mark(mut v, 0.0, 0.0, p.w, p.h, c.page)
-    for l in xs { rect_mark(mut v, l.1 + l.2 - 1.0, 0.0, 1.0, p.h, c.line) }
-    for l in ys { rect_mark(mut v, 0.0, l.1 + l.2 - 1.0, p.w, 1.0, c.line) }
+    if !s.sheet().bare {
+        for l in xs { rect_mark(mut v, l.1 + l.2 - 1.0, 0.0, 1.0, p.h, c.line) }
+        for l in ys { rect_mark(mut v, 0.0, l.1 + l.2 - 1.0, p.w, 1.0, c.line) }
+    }
     // Fills, then the selection's tint over them, then borders, then text.
     let merges: Vec<calc.Area> = []
     for m in s.sheet().merges {

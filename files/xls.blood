@@ -705,7 +705,9 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
                 let (r0, r1, c0, c1) = (r.take(2), r.take(2), r.take(2), r.take(2))
                 if r1 >= r0 && c1 >= c0 && (r1 > r0 || c1 > c0) { s.merges.push(old_area(tab, r0, r1, c0, c1)) }
             }
-            0x23E => frozen = r.u16(0) & 8 != 0
+            0x23E => { frozen = r.u16(0) & 8 != 0; s.bare = r.u16(0) & 2 == 0 }
+            // The color of the tab, after the header that newer records share.
+            0x862 => s.color = old.color(r.u16(16) & 0x7F)
             0xA0 => { let (up, down) = (r.u16(0), r.u16(2)); if up > 0 && down > 0 { s.zoom = percent(up.to_f64() * 100.0 / down.to_f64()) } }
             0x41 => pane = (r.u16(0), r.u16(2))
             0x12 => if r.u16(0) != 0 { p.lose("Sheet protection") }

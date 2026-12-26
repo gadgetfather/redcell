@@ -21,7 +21,7 @@ Found by checking Redcell against what people dislike about other spreadsheets.
 
 - [x] Quick sorting, filters and pivot tables in long tables that have something beside them
 - [x] Arrow keys that pick cells while typing a formula
-- [x] Saying so when an Excel file has something Redcell drops: page breaks, tab colors, hidden gridlines, tables, raised text, double underlines and shrunk text
+- [x] Saying so when an Excel file has something Redcell drops: page breaks, tables, raised text, double underlines and shrunk text
 - [x] `.xlsm` files that Excel still opens after a save
 - [x] Errors that explain themselves, and every reference in a formula shown in its own color
 - [x] Sorting from the filter menu, and charts, pivot tables and highlights within reach of the toolbar
