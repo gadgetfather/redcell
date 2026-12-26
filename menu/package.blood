@@ -1,0 +1,17 @@
+/// The menu bar at the top of the Mac's screen, which Blood's own window library has no way to fill.
+Package {
+    name: "menu"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    ffi: Ffi {
+        symbols: ["redcell_menu_*"]
+        common: Link { include_dirs: ["."] }
+        macos: Link {
+            c_sources: ["menu_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit"]
+        }
+        linux: Link { c_sources: ["menu_none.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+    }
+}

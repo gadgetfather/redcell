@@ -1,0 +1,11 @@
+/// The menu bar at the top of the Mac's screen. `menu.h` says what each function takes.
+namespace menu
+
+pub extern service Bar {
+    @target(os = "macos", os = "linux")
+    fn install(spec: [u8]) -> i32 = "redcell_menu_install"
+    @target(os = "macos", os = "linux")
+    fn marks(marks: [u8]) = "redcell_menu_marks"
+    @target(os = "macos", os = "linux")
+    fn next() -> i32 = "redcell_menu_next"
+}
