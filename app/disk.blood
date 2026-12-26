@@ -37,12 +37,13 @@ fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
 
 /// Opens a file, or says why not and leaves the window as it was.
 fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
-    let data = std.sys.Fs.read(path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", ["$e"]); return } }
+    let data = std.sys.Fs.read(path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", [files.unread(path, "$e")]); return } }
     let d = files.open(data, path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", [e.text()]); return } }
     let losses = d.losses.clone()
     s.show_doc(move d, .Some(path.clone()))
     if !losses.is_empty() {
-        losses.push("If you save over the file, those parts are gone. Save as another file to keep the original.")
+        // Formats that only open never lose their file.
+        if s.can_save() { losses.push("If you save over the file, those parts are gone. Save as another file to keep the original.") }
         tell(mut s, "Redcell could not read all of ${file_name(path)}.", losses)
     }
 }
@@ -161,7 +162,7 @@ fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, 
         .Go(.New) => s.show_doc(calc.Doc.new(), .None)
         .Go(.Open) => {
             let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-                directory: folder_of(s.path), allowed_extensions: ["redcell", "xlsx", "xlsm", "xltx", "xls", "xlt", "ods", "ots", "csv", "tsv", "txt", "json"]
+                directory: folder_of(s.path), allowed_extensions: ["redcell", "xlsx", "xlsm", "xltx", "xls", "xlt", "ods", "ots", "numbers", "csv", "tsv", "txt", "json"]
             }) catch { e => { tell(mut s, "The open window didn't open.", [desk_text(e)]); return true } }
             if picked is .Some(list) && !list.is_empty() { open_path(mut s, list[0]) }
         }

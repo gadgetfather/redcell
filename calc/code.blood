@@ -323,7 +323,8 @@ priv fn push_by(mut out: str, x: f64, parts: Vec<Part>, signed: bool) {
                     // An optional digit shows only when it, or one after it, is not zero.
                     let rest = false
                     for k in at..digits.len() { if digits.byte(k) != '0' { rest = true } }
-                    if b == '0' || rest { out.push_byte(digits.byte(at) & 127) } else if b == '?' { out.push_byte(' ') }
+                    // More digits than a number holds are zeros.
+                    if b == '0' || rest { out.push_byte(if at < digits.len() { digits.byte(at) & 127 } else { '0' }) } else if b == '?' { out.push_byte(' ') }
                     dec += 1
                 } else {
                     if left_power == power { push_padded(mut out, exp.abs(), power) }

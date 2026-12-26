@@ -95,7 +95,7 @@ fn read_zip(data: [u8]) -> calc.Doc fails { Error } {
     let archive = zip.Archive.from_bytes_with(data, opts) catch { _ => fail Error.Broken("its container cannot be read") }
     let p = Pack { zip: archive, opts }
     if p.find("mimetype").is_some() { return read_ods(mut p)? }
-    if p.find("Index/Document.iwa").is_some() || p.find("Index.zip").is_some() { fail Error.Unknown }
+    if p.zip.entries().any({ e => e.path.ends_with(".iwa") || e.path.ends_with("Index.zip") }) { return read_numbers(mut p)? }
     read_xlsx(mut p)?
 }
 
@@ -134,7 +134,15 @@ priv fn read_xlsx(mut p: Pack) -> calc.Doc fails { Error } {
 /// Calculates a document that was just read, and lists what it could not take in.
 fn finish(mut d: calc.Doc, p: Pack) {
     let _ = d.book.recalc_all()
-    for tab in d.book.tabs() { d.refilter(tab) }
+    // Files leave out the height of a row that is just as tall as its text.
+    for tab in d.book.tabs() {
+        let old = d.layout(tab).rows
+        let s = d.fit_rows(tab, .None)
+        // Charts stay beside the cells they were beside.
+        for i in 0..s.charts.len() { let row = old.at(s.charts[i].y); s.charts[i].y += s.rows.start(row) - old.start(row) }
+        d.load_sheet(tab, s)
+        d.refilter(tab)
+    }
     if !p.missing.is_empty() {
         let list = joined(p.missing, ", ")
         d.losses.push("Some formulas use things Redcell can't calculate yet ($list). Those cells keep the values they came with.")
@@ -351,7 +359,7 @@ priv fn read_styles(mut d: calc.Doc, mut p: Pack, path: str) fails { Error } {
 /// Column widths count characters of the normal font, 7 points each here, and row heights count
 /// points of 1/72 inch.
 const CHAR_WIDTH: f64 = 7.0
-priv const PER_POINT: f64 = 4.0 / 3.0
+const PER_POINT: f64 = 4.0 / 3.0
 
 /// Which rows a file hides, and why is not said.
 priv struct Rows { lines: Vec<calc.Line> = [], looks: Vec<(u32, u32)> = [] }

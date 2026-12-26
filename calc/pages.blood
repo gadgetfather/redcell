@@ -32,6 +32,10 @@ priv const FULL: f32 = 0.8
 priv const LEAST: f32 = 0.5
 priv const FOOT: f32 = 18.0
 
+/// The normal text size, and the height of a line of text for each unit of its size.
+pub const TEXT_SIZE: f32 = 13.0
+pub const LINE: f32 = 1.3
+
 /// How wide the letters of Helvetica are, in thousandths of the text size, from the space to `~`.
 priv const PLAIN: [u16; 95] = [
     278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556
@@ -90,6 +94,54 @@ pub fn wrap_lines(t: str, size: f32, bold: bool, w: f32) -> Vec<str> {
     out
 }
 
+/// A style's text size in the units rows and columns are measured in: 96 to the inch, where a point
+/// is a 72nd.
+pub fn Style.px(s: Style) -> f32 { if s.size == 0 { TEXT_SIZE } else { s.size.to_f32() * 4.0 / 3.0 } }
+
+/// Rows at least this tall show their text at the top, unless its style says otherwise.
+priv const ROOMY: f32 = 34.0
+
+/// How far below the top of its cell some text starts. Text without room to spare sits in the middle.
+pub fn Style.text_top(s: Style, h: f32, lines: u64) -> f32 {
+    let slack = h - s.px() * LINE * lines.to_f32()
+    if slack < 6.0 { return if lines > 1 { 3.0 } else { slack / 2.0 } }
+    match s.valign {
+        .Top => 3.0
+        .Middle => slack / 2.0
+        .Bottom => slack - 3.0
+        .Auto => if h < ROOMY && lines == 1 { slack / 2.0 } else { 3.0 }
+    }
+}
+
+/// Makes rows tall enough for text that wraps, has several lines or is large. Rows with a size of
+/// their own stay, and none gets shorter.
+pub fn Doc.fit_rows(d: Doc, tab: u32, only: Option<Area>) -> Sheet {
+    let sheet = d.layout(tab)
+    let tall: Map<u32, f32> = Map.new()
+    d.book.each_used(only ?? Area.all(tab)) { p =>
+        let look = d.style(p)
+        if look.wrap || look.size > 9 || d.book.value(p) is .Text(_) {
+            let text = d.shown(p)
+            let one = !text.contains("\n")
+            if !(one && !look.wrap && look.size <= 9) && !text.is_empty() && d.merged(p).rows() == 1 {
+                let area = d.merged(p)
+                let w = (sheet.cols.start(area.c1 % MAX_COLS.to_u32() + 1) - sheet.cols.start(p.local_col())).to_f32() - 8.0
+                let lines = if look.wrap { wrap_lines(text, look.px(), look.bold, w).len() } else { text.split("\n").len() }
+                let need = look.px() * LINE * std.num.min(lines, 60).to_f32() + 6.0
+                if need > sheet.rows.normal && need > (tall.lookup(p.row) ?? 0.0) { tall.insert(p.row, need) }
+            }
+        }
+    }
+    let list: Vec<Line> = []
+    for e in tall.entries() {
+        let l = sheet.rows.line(e.0)
+        if l.size == 0.0 { list.push(Line { ix: e.0, size: e.1, ..l }) }
+    }
+    list.sort_by_key({ l => l.ix })
+    sheet.rows.put(list)
+    sheet
+}
+
 /// Lines of the sheet that go on one page, and those repeated before them.
 priv struct Span { from: u32, to: u32, lead: u32 }
 
@@ -140,7 +192,7 @@ priv fn tab_pages(d: Doc, paper: Paper, tab: u32, mut out: Vec<Page>) {
             if d.book.value(p) is .Text(t) {
                 let look = d.style(p)
                 if !look.wrap && !(look.align is .Right | .Center) && d.merged(p).cols() == 1 {
-                    let size = if look.size == 0 { 13.0 } else { look.size.to_f32() }
+                    let size = look.px()
                     right = std.num.max(right, s.cols.start(p.local_col()) + (print_width(t, size, look.bold) + 8.0).to_f64())
                 }
             }
@@ -298,15 +350,15 @@ priv fn draw_text(d: Doc, s: Sheet, k: Sketch, p: Pos, look: Style, r: (f32, f32
     }
     let text = d.book.show(value, look)
     if text.is_empty() { return }
-    let size = if look.size == 0 { 13.0 } else { look.size.to_f32() }
+    let size = look.px()
     let coded: Option<u32> = if look.format is .Code { code_ink(d.book.code_at(look.code), value) } else { .None }
     let ink = if coded is .Some(i) { i } else if look.ink is .Some(i) { i } else if look.fill is .Some(i) { ink_on(i) } else if value is .Err(_) { 0xc8102e } else { 0x1d1a1b }
     let side: Side = match look.align {
         .Left => .Left, .Center => .Center, .Right => .Right
         .Auto => match value { .Num(_) => .Right, .Bool(_) | .Err(_) => .Center, _ => .Left }
     }
-    let line = size * 1.3
-    let y = if r.3 < 34.0 { r.1 + (r.3 - line) / 2.0 } else { r.1 + 3.0 }
+    let line = size * LINE
+    let y = r.1 + look.text_top(r.3, 1)
     let (x, w) = (r.0 + 4.0, r.2 - 8.0)
     let wide = print_width(text, size, look.bold)
     let put = Mark.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, ink, text: text.clone() }
@@ -319,8 +371,9 @@ priv fn draw_text(d: Doc, s: Sheet, k: Sketch, p: Pos, look: Style, r: (f32, f32
     let box = Mark.Clip { x: k.x + r.0 * z, y: k.y + r.1 * z, w: r.2 * z, h: r.3 * z }
     if look.wrap || text.contains("\n") {
         out.push(box)
-        let at = r.1 + 3.0
-        for t in if look.wrap { wrap_lines(text, size, look.bold, w) } else { text.split("\n") } {
+        let parts: Vec<str> = if look.wrap { wrap_lines(text, size, look.bold, w) } else { let list: Vec<str> = []; for t in text.split("\n") { list.push(t.clone()) }; list }
+        let at = r.1 + look.text_top(r.3, parts.len())
+        for t in parts {
             if at > r.1 + r.3 { break }
             out.push(.Text { x: k.x + x * z, y: k.y + at * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, ink, text: t.clone() })
             at += line

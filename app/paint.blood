@@ -33,11 +33,9 @@ fn colors(dark: bool) -> Colors {
     }
 }
 
-fn text_size(s: calc.Style) -> f32 { if s.size == 0 { 13.0 } else { s.size.to_f32() } }
-
 fn cell_font(s: calc.Style, align: ui.TextAlign) -> ui.Font {
     let face = if s.italic { ui.FACE_USER } else if s.bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
-    ui.Font { size_pt: text_size(s), face, align, explicit_face: true, tabular_digits: true }
+    ui.Font { size_pt: s.px(), face, align, explicit_face: true, tabular_digits: true }
 }
 
 /// Part of the grid that scrolls together: the lines it shows, and where it sits.
@@ -222,7 +220,7 @@ priv fn draw_cell(
         }
     }
     if text.is_empty() { return }
-    let size = text_size(look)
+    let size = look.px()
     let align: ui.TextAlign = match look.align {
         .Left => .Left
         .Center => .Center
@@ -230,23 +228,26 @@ priv fn draw_cell(
         .Auto => match value { .Num(_) => .Right, .Bool(_) | .Err(_) => .Center, _ => .Left }
     }
     let font = cell_font(look, align)
-    let line = size * 1.3
-    let y = if r.h < ROOMY { r.y + (r.h - line) / 2.0 - 0.5 } else { r.y + 3.0 }
+    let line = size * calc.LINE
+    let y = r.y + look.text_top(r.h, 1) - 0.5
     let at = ui.Rect.new(r.x + 4.0, y, room - extra, line)
     let wide = calc.rough_width(text, size)
-    let fits = wide <= at.w || v.measure_text(text, font) <= at.w
+    let broken = text.contains("\n")
+    let fits = !broken && (wide <= at.w || v.measure_text(text, font) <= at.w)
     if look.underline || look.strike {
         let w = std.num.min(v.measure_text(text, font), at.w)
         let x = match align { .Left => at.x, .Center => at.x + (at.w - w) / 2.0, .Right => at.right() - w }
         if look.underline { rect_mark(mut v, x, y + size * 1.12, w, 1.0, ink) }
         if look.strike { rect_mark(mut v, x, y + size * 0.68, w, 1.0, ink) }
     }
-    if look.wrap && !fits {
-        longs.push(Long { x: r.x, y: r.y, w: r.w - 1.0, h: r.h - 1.0, text, at: ui.Rect.new(at.x, r.y + 3.0, at.w, std.num.max(r.h - 4.0, size * 2.3)), font, ink })
+    if (look.wrap || broken) && !fits {
+        let lines = if look.wrap { calc.wrap_lines(text, size, look.bold, at.w).len() } else { text.split("\n").len() }
+        let top = look.text_top(r.h, lines)
+        longs.push(Long { x: r.x, y: r.y, w: r.w - 1.0, h: r.h - 1.0, text, at: ui.Rect.new(at.x, r.y + top, at.w, std.num.max(r.h - top - 1.0, size * 2.3)), font, ink })
         return
     }
     if fits {
-        if r.y >= 0.0 || r.h < ROOMY || y + line > 0.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ink, font }) }
+        if y + line > 0.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ink, font }) }
         return
     }
     if value is .Num(x) {
@@ -284,9 +285,6 @@ priv fn draw_cell(
     }
     longs.push(Long { x: box.x, y: box.y, w: box.w, h: box.h, text, at: long_at, font, ink })
 }
-
-/// Rows at least this tall align their text to the top.
-priv const ROOMY: f32 = 34.0
 
 priv fn open_cell(s: State, row: u32, col: u32) -> bool {
     let p = calc.Pos.on(s.tab, row, col)
@@ -381,7 +379,7 @@ priv fn draw_heads(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
             let on = here && row >= s.area.r0 && row <= s.area.r1
             if on { rect_mark(mut v, 0.0, at, HEAD_W, size - 1.0, c.accent.with_alpha(0.14)) }
             rect_mark(mut v, 0.0, at + size - 1.0, HEAD_W, 1.0, c.edge)
-            let _ = v.paint_text("${row + 1}", ui.PaintText { at: ui.Rect.new(0.0, at + (std.num.min(size, ROOMY) - 15.0) / 2.0, HEAD_W, 15.0), color: if on { c.accent } else { c.muted }, font })
+            let _ = v.paint_text("${row + 1}", ui.PaintText { at: ui.Rect.new(0.0, at + (std.num.min(size, 34.0) - 15.0) / 2.0, HEAD_W, 15.0), color: if on { c.accent } else { c.muted }, font })
         }
         rect_mark(mut v, HEAD_W - 1.0, 0.0, 1.0, h, c.edge)
         v.end(move i)
@@ -407,8 +405,8 @@ priv fn draw_heads(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
 priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
     let r = s.rect_of(s.doc.merged(s.cursor))
     let look = s.doc.style(s.cursor)
-    let font = ui.Font { size_pt: text_size(look), face: if look.bold { ui.FACE_SEMIBOLD } else { 0 }, explicit_face: true }
-    let want = std.num.max(r.w + 1.0, calc.rough_width(s.field.value, text_size(look)) + 24.0)
+    let font = ui.Font { size_pt: look.px(), face: if look.bold { ui.FACE_SEMIBOLD } else { 0 }, explicit_face: true }
+    let want = std.num.max(r.w + 1.0, calc.rough_width(s.field.value, look.px()) + 24.0)
     let w = std.num.max(std.num.min(want, grid_w - r.x - 4.0), std.num.min(r.w, 60.0))
     let box = ui.Style { bg: .Some(c.page), border: .Some(c.accent), border_w: 2.0, font, color: .Some(c.text), pad: ui.Insets.xy(3.0, 0.0) }
     v.stack("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(r.x - 1.0, 0.0), top: std.num.max(r.y - 1.0, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>

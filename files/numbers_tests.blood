@@ -1,0 +1,128 @@
+namespace files
+
+/// Fields in the protobuf encoding, one after another.
+priv fn var_of(x: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let v = x
+    while v > 127 { out.push(((v & 127) | 128).to_u8()); v >>= 7 }
+    out.push(v.to_u8())
+    out
+}
+priv fn n(no: u64, x: u64) -> Vec<u8> { let out = var_of(no << 3); out.append_copy(var_of(x)); out }
+priv fn dbl(no: u64, x: f64) -> Vec<u8> { let out = var_of(no << 3 | 1); out.append_copy(low(std.f64.to_bits(x), 8)); out }
+priv fn flt(no: u64, x: f64) -> Vec<u8> { let out = var_of(no << 3 | 5); out.append_copy(low(std.f32.to_bits(x.to_f32()).to_u64(), 4)); out }
+priv fn msg(no: u64, parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let body = all_of(parts)
+    let out = var_of(no << 3 | 2)
+    out.append_copy(var_of(body.len()))
+    out.append_copy(body)
+    out
+}
+priv fn txt(no: u64, t: str) -> Vec<u8> { msg(no, [std.bytes.of_str(t)]) }
+priv fn ref_to(no: u64, id: u64) -> Vec<u8> { msg(no, [n(1, id)]) }
+priv fn all_of(parts: Vec<Vec<u8>>) -> Vec<u8> { let out: Vec<u8> = []; for p in parts { out.append_copy(p) }; out }
+
+/// A cell: its kind, its flags and what they announce.
+priv fn cell_of(kind: u64, flags: u64, rest: Vec<Vec<u8>>) -> Vec<u8> { all_of([[5u8, kind.to_u8(), 0, 0, 0, 0, 0, 0], low(flags, 4), all_of(rest)]) }
+
+/// A row of cells. An empty one is left out.
+priv fn row_of(ix: u64, cells: Vec<Vec<u8>>) -> Vec<u8> {
+    let places: Vec<u8> = []
+    let body: Vec<u8> = []
+    for c in cells {
+        places.append_copy(if c.is_empty() { low(0xFFFF, 2) } else { low(body.len() / 4, 2) })
+        body.append_copy(c)
+        while body.len() % 4 != 0 { body.push(0) }
+    }
+    msg(5, [n(1, ix), msg(6, [body]), msg(7, [places]), n(8, 1)])
+}
+
+priv fn number_step(x: f64) -> Vec<u8> { msg(1, [n(1, 17), dbl(4, x)]) }
+
+/// A whole file. One sheet has the table Costs and the table Rates; formulas in Costs use both.
+fn numbers_of() -> Vec<u8> fails { Error } {
+    let ref_step = msg(1, [n(1, 36), msg(26, [n(1, 1)]), msg(27, [n(1, 0)])])
+    let formulas: Vec<Vec<Vec<u8>>> = [
+        // =(B2+1)*2: the cell to the left, brackets, times two.
+        [ref_step, number_step(1.0), msg(1, [n(1, 1)]), msg(1, [n(1, 25), n(13, 1)]), number_step(2.0), msg(1, [n(1, 3)])]
+        // =SUM(B): a whole column, which means its body.
+        [msg(1, [n(1, 67), msg(40, [msg(1, [n(1, 0xFFFF_FFFF_FFFF_FFFF)]), msg(4, [n(1, 0x7FFFFFFF)])]), msg(33, [n(1, 0)])]), msg(1, [n(1, 16), n(2, 168), n(3, 1)])]
+        // =Rates!$A$1
+        [msg(1, [n(1, 36), msg(26, [n(1, 0), n(2, 1)]), msg(27, [n(1, 0), n(2, 1)]), msg(28, [msg(1, [n(2, 7), n(3, 0), n(4, 0), n(5, 0)])])])]
+    ]
+    let list: Vec<Vec<u8>> = []
+    for i in 0..3u64 { list.push(msg(3, [n(1, i + 1), msg(5, [msg(1, [all_of(formulas[i].clone())])])])) }
+    let money = msg(6, [n(1, 257), n(2, 2), txt(3, "EUR"), n(4, 0), n(5, 1)])
+    let day = msg(6, [n(1, 261), txt(14, "d MMM y")])
+    let ten_and_half = all_of([low(1050, 8), low((6176 - 2) << 49, 8)])
+    let costs = all_of([
+        row_of(0, [cell_of(3, 8, [low(1, 4)]), cell_of(3, 8, [low(2, 4)])])
+        row_of(1, [cell_of(5, 0x8004, [low(std.f64.to_bits(86400.0), 8), low(2, 4)]), cell_of(2, 0x2001, [ten_and_half, low(1, 4)]), cell_of(2, 0x202, [low(std.f64.to_bits(23.0), 8), low(1, 4)])])
+        row_of(2, [cell_of(6, 2, [low(std.f64.to_bits(1.0), 8)]), cell_of(2, 0xA2, [low(std.f64.to_bits(-4.0), 8), low(5, 4), low(9, 4)]), cell_of(2, 0x202, [low(std.f64.to_bits(7.0), 8), low(3, 4)])])
+        row_of(3, [[], cell_of(2, 0x202, [low(std.f64.to_bits(6.5), 8), low(2, 4)])])
+    ])
+    let less: Vec<Vec<u8>> = [msg(1, [n(1, 63)]), number_step(0.0), msg(1, [n(1, 9)])]
+    let merge = msg(47, [msg(2, [msg(3, [msg(2, [msg(1, [msg(1, [n(1, 67), msg(40, [msg(3, [n(1, 0), n(2, 1)]), msg(4, [n(1, 4)])])])])])])])])
+    let objects: Vec<(u64, u64, Vec<u8>)> = [
+        (1, 1, ref_to(1, 2))
+        (2, 2, all_of([txt(1, "Trip"), ref_to(2, 10), ref_to(2, 20), ref_to(2, 30)]))
+        (10, 6000, ref_to(2, 11)), (20, 6000, ref_to(2, 21)), (30, 3005, [])
+        (11, 6001, all_of([
+            msg(4, [msg(1, [ref_to(2, 13)]), ref_to(2, 14), msg(3, [msg(1, [n(1, 0), ref_to(2, 12)])]), ref_to(4, 15), ref_to(5, 16), ref_to(6, 17), ref_to(18, 18), ref_to(22, 19)])
+            n(6, 5), n(7, 3), txt(8, "Costs"), n(9, 1), n(10, 0), n(11, 1), n(12, 1), dbl(16, 20.0), dbl(17, 98.0), merge, ref_to(18, 40), ref_to(24, 41), ref_to(19, 42), ref_to(49, 45)
+        ]))
+        (12, 6002, costs), (13, 6006, msg(2, [n(1, 2), flt(2, 30.0)])), (14, 6006, msg(2, [n(1, 1), flt(2, 150.0), n(3, 1)]))
+        (15, 6005, all_of([msg(3, [n(1, 1), txt(3, "Day")]), msg(3, [n(1, 2), txt(3, "Paid\u{2028}out")])])), (16, 6005, msg(3, [n(1, 5), ref_to(4, 43)])), (17, 6005, all_of(list))
+        (18, 6005, msg(3, [n(1, 9), ref_to(4, 44)])), (19, 6005, all_of([msg(3, [n(1, 1), money]), msg(3, [n(1, 2), day])]))
+        (21, 6001, all_of([msg(4, [msg(3, [msg(1, [n(1, 0), ref_to(2, 22)])])]), txt(1, "00000000-0000-0000-0000-000000000007"), n(6, 1), n(7, 1), txt(8, "Rates")]))
+        (22, 6002, row_of(0, [cell_of(2, 2, [low(std.f64.to_bits(7.0), 8)])]))
+        (40, 6004, msg(11, [msg(1, [msg(1, [n(1, 1), flt(3, 1.0), flt(4, 1.0), flt(5, 1.0)])]), n(8, 0)])), (41, 2022, msg(11, [flt(3, 10.0), txt(5, "HelveticaNeue")]))
+        (42, 6004, all_of([msg(1, [ref_to(3, 40)]), msg(11, [msg(1, [msg(1, [n(1, 1), flt(3, 0.2), flt(4, 0.4), flt(5, 0.6)])])])]))
+        (43, 6004, all_of([msg(1, [ref_to(3, 40)]), msg(11, [n(8, 2)])]))
+        (44, 6010, msg(3, [msg(1, [msg(1, [msg(7, [msg(1, less)])]), ref_to(3, 46)])])), (45, 6305, ref_to(7, 47))
+        (46, 2022, msg(11, [msg(7, [n(1, 1), flt(3, 1.0), flt(4, 0.0), flt(5, 0.0)])]))
+        (47, 6306, all_of([n(1, 2), msg(2, [n(1, 0), n(2, 2), msg(3, [msg(1, [n(1, 1), flt(3, 0.0), flt(4, 0.0), flt(5, 1.0)]), flt(2, 1.0), msg(6, [n(1, 1)])]), n(4, 1)])]))
+    ]
+    let raw: Vec<u8> = []
+    for o in objects {
+        let head = all_of([n(1, o.0), msg(2, [n(1, o.1), n(3, o.2.len())])])
+        raw.append_copy(var_of(head.len()))
+        raw.append_copy(head)
+        raw.append_copy(o.2)
+    }
+    let packed = snappy.compress(raw[..]) catch { _ => fail Error.Unknown }
+    let part = all_of([[0u8], low(packed.len(), 3), packed])
+    let z = zip.Archive.new()
+    z.put("Index/Document.iwa", part[..], .Stored) catch { _ => fail Error.Unknown }
+    zip.Archive.to_bytes(z)
+}
+
+test "Apple Numbers files open with a tab for each table" {
+    let d = open(numbers_of()?, "a.numbers")?
+    assert d.book.tabs().len() == 2 && d.book.tab_name(0) == "Trip - Costs" && d.book.tab_name(1) == "Trip - Rates"
+    let formulas = [d.book.content(calc.Pos.new(1, 2)), d.book.content(calc.Pos.new(2, 2)), d.book.content(calc.Pos.new(3, 1))]
+    assert formulas == [.Formula("=(B2+1)*2"), .Formula("='Trip - Rates'!$$A$$1"), .Formula("=SUM(A2:A4)")]
+    assert [d.shown(calc.Pos.new(0, 1)), d.shown(calc.Pos.new(1, 0)), d.shown(calc.Pos.new(1, 1)), d.shown(calc.Pos.new(2, 0)), d.shown(calc.Pos.new(2, 2))] == ["Paid\nout", "2 Jan 2001", "€10.50", "TRUE", "7"]
+    let s = d.layout(0)
+    assert s.frozen_rows == 1 && s.rows.size(2) == 40.0 && s.cols.size(1) == 0.0 && s.cols.line(1).size == 200.0
+    assert s.merges.len() == 1 && d.area_text(s.merges[0], 0) == "A5:B5"
+    assert s.highlights.len() == 1 && s.highlights[0].when == .Less(0.0) && s.highlights[0].ink == .Some(0xFF0000)
+    assert d.style(calc.Pos.new(0, 2)).fill == .Some(0x336699) && d.style(calc.Pos.new(2, 1)).valign == .Bottom
+    assert d.style(calc.Pos.new(2, 0)).bottom == .Some(0x0000FF) && d.style(calc.Pos.new(2, 2)).bottom == .None
+    assert d.losses == ["Pictures.", "Sheets with several tables, which became one tab for each table."]
+}
+
+test "damaged Numbers files never stop the app" {
+    let good = numbers_of()?
+    // The part is stored as it is, so every byte in the middle of the file is one of its own.
+    for i in 60..good.len() - 120 {
+        for x in [0u8, 0x7F, 0xFF] {
+            let bad = good.clone()
+            bad[i] = x
+            let _ = try open(bad, "a.numbers")
+        }
+    }
+    assert (try open(good, "a.numbers")) is .Ok(_)
+    assert (try save(calc.Doc.new(), .Numbers, 0)) is .Err(.OnlyOpens)
+    assert unread("/a/b.numbers", "Is a directory").contains("Single File") && unread("/a/b.csv", "no") == "no"
+}

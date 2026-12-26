@@ -33,7 +33,7 @@ codesign --verify --strict "$app"
 # its answer is attached, so that it opens on other Macs without a warning, even offline.
 if [ -n "${REDCELL_PROFILE:-}" ]; then
   ditto -c -k --keepParent "$app" dist/check.zip
-  xcrun notarytool submit dist/check.zip --keychain-profile "$REDCELL_PROFILE" --wait --timeout 30m
+  xcrun notarytool submit dist/check.zip --keychain-profile "$REDCELL_PROFILE" --wait --timeout 2h
   rm dist/check.zip
   xcrun stapler staple "$app"
   spctl -a -vv "$app"

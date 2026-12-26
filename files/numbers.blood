@@ -1,0 +1,1243 @@
+/// Opens Apple Numbers files, `.numbers`.
+///
+/// Such a file is a zip archive of `.iwa` parts. A part is a run of compressed chunks, and holds
+/// objects: a number that names the object, its type, and its fields in the protobuf encoding. Object
+/// 1 is the document. It points at the sheets, which point at their tables. Apple does not document
+/// the format; what is known comes from the open source numbers-parser project.
+///
+/// A Numbers sheet is a canvas that holds any number of tables. Here each table becomes a tab.
+namespace files
+
+/// A stretch of the unpacked bytes: an object, or a message or text inside one.
+@derive(Copy)
+priv struct Part { from: u64 = 0, to: u64 = 0 }
+
+/// One field of a message. Numbers are in `value`, and text, bytes and messages in `part`.
+@derive(Copy)
+priv struct Field { no: u64, value: u64, part: Part, next: u64 }
+
+/// A file's objects.
+priv struct Iwa {
+    bytes: Vec<u8> = []
+    /// Type and place by object number.
+    objects: Map<u64, (u64, Part)> = Map.new()
+}
+
+/// `count` bytes, the lowest first. Bytes past the end read as zero, so that a damaged object gives
+/// a wrong cell and not a crash.
+priv fn Iwa.word(f: Iwa, at: u64, count: u64) -> u64 {
+    let x: u64 = 0
+    for i in 0..count { if at + i < f.bytes.len() { x |= f.bytes[at + i].to_u64() << (i * 8) } }
+    x
+}
+
+/// A number of up to ten bytes, seven bits in each, and where the next thing starts.
+priv fn Iwa.varint(f: Iwa, at: u64, end: u64) -> Option<(u64, u64)> {
+    let x: u64 = 0
+    for i in 0..10u64 {
+        if at + i >= end || at + i >= f.bytes.len() { return .None }
+        let b = f.bytes[at + i].to_u64()
+        x |= (b & 127) << (i * 7)
+        if b < 128 { return .Some((x, at + i + 1)) }
+    }
+    .None
+}
+
+priv fn Iwa.field(f: Iwa, at: u64, end: u64) -> Option<Field> {
+    let tag = f.varint(at, end)?
+    let no = tag.0 >> 3
+    match tag.0 & 7 {
+        0 => { let v = f.varint(tag.1, end)?; .Some(Field { no, value: v.0, part: Part {}, next: v.1 }) }
+        1 => if tag.1 + 8 <= end { .Some(Field { no, value: f.word(tag.1, 8), part: Part {}, next: tag.1 + 8 }) } else { .None }
+        2 => {
+            let size = f.varint(tag.1, end)?
+            if size.0 > end - size.1 { return .None }
+            .Some(Field { no, value: 0, part: Part { from: size.1, to: size.1 + size.0 }, next: size.1 + size.0 })
+        }
+        5 => if tag.1 + 4 <= end { .Some(Field { no, value: f.word(tag.1, 4), part: Part {}, next: tag.1 + 4 }) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn Iwa.find(f: Iwa, p: Part, no: u64) -> Option<Field> {
+    let at = p.from
+    while at < p.to && f.field(at, p.to) is .Some(x) {
+        if x.no == no { return .Some(x) }
+        at = x.next
+    }
+    .None
+}
+
+/// The messages in a field that repeats.
+priv fn Iwa.all(f: Iwa, p: Part, no: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let at = p.from
+    while at < p.to && f.field(at, p.to) is .Some(x) {
+        if x.no == no { out.push(x.part) }
+        at = x.next
+    }
+    out
+}
+
+priv fn Iwa.num(f: Iwa, p: Part, no: u64) -> u64 { if f.find(p, no) is .Some(x) { x.value } else { 0 } }
+priv fn Iwa.has(f: Iwa, p: Part, no: u64) -> bool { f.find(p, no).is_some() }
+priv fn Iwa.f32(f: Iwa, p: Part, no: u64) -> f64 { std.f32.from_bits((f.num(p, no) & 0xFFFFFFFF).to_u32()).to_f64() }
+priv fn Iwa.f64(f: Iwa, p: Part, no: u64) -> f64 { std.f64.from_bits(f.num(p, no)) }
+/// The message in a field, or an empty one.
+priv fn Iwa.sub(f: Iwa, p: Part, no: u64) -> Part { if f.find(p, no) is .Some(x) { x.part } else { Part {} } }
+priv fn Iwa.text_of(f: Iwa, p: Part) -> str { std.text.from_utf8_lossy(f.bytes[p.from..p.to]) }
+priv fn Iwa.text(f: Iwa, p: Part, no: u64) -> str { f.text_of(f.sub(p, no)) }
+
+/// The type and fields of an object. Type 0 is a missing one.
+priv fn Iwa.object(f: Iwa, id: u64) -> (u64, Part) { if f.objects.lookup(id) is .Some(x) { (x.0, x.1) } else { (0, Part {}) } }
+/// The object that a field refers to.
+priv fn Iwa.follow(f: Iwa, p: Part, no: u64) -> Part { f.object(f.num(f.sub(p, no), 1)).1 }
+
+priv const TABLE: u64 = 6000
+
+/// Unpacks one part and appends it.
+priv fn Iwa.unpack(mut f: Iwa, data: [u8]) fails { Error } {
+    let at: u64 = 0
+    while at + 4 <= data.len {
+        let size = data[at + 1].to_u64() | data[at + 2].to_u64() << 8 | data[at + 3].to_u64() << 16
+        if data[at] != 0 || at + 4 + size > data.len { fail Error.Broken("one of its parts is damaged") }
+        let _ = snappy.decompress_into(data[at + 4..at + 4 + size], 1 << 26, mut f.bytes) catch { _ => fail Error.Broken("one of its parts is damaged") }
+        at += 4 + size
+    }
+}
+
+/// Lists the objects in the bytes from `at` on.
+priv fn Iwa.list(mut f: Iwa, from: u64) {
+    let at = from
+    let end = f.bytes.len()
+    while at < end {
+        let Some(size) = f.varint(at, end) else { return }
+        if size.0 > end - size.1 { return }
+        let head = Part { from: size.1, to: size.1 + size.0 }
+        let id = f.num(head, 1)
+        at = head.to
+        let first = true
+        for m in f.all(head, 2) {
+            let n = f.num(m, 3)
+            if n > end - at { return }
+            if first { f.objects.insert(id, (f.num(m, 1), Part { from: at, to: at + n })) }
+            first = false
+            at += n
+        }
+    }
+}
+
+/// A table, and the tab it became.
+@derive(Copy)
+priv struct Table {
+    /// The number of the object that describes it.
+    id: u64
+    model: Part
+    tab: u32
+    /// What formulas call it.
+    key: (u64, u64)
+    rows: u64
+    cols: u64
+    /// Header rows, header columns and footer rows.
+    heads: u64
+    sides: u64
+    feet: u64
+}
+
+/// A document being read.
+priv struct Apple {
+    f: Iwa
+    tables: Vec<Table> = []
+    names: Vec<str> = []
+    functions: Map<u64, str> = Map.new()
+    customs: Map<(u64, u64), Part> = Map.new()
+    /// Owner numbers that merged cells are filed under in some versions.
+    owners: Map<u64, (u64, u64)> = Map.new()
+}
+
+/// A number of 16 bytes: a sign, a power of ten and up to 34 digits.
+priv fn tens(lo: u64, hi: u64) -> f64 {
+    let power = ((hi >> 49) & 0x3FFF).to_i64() - 6176
+    let top = hi & 0x1FFFFFFFFFFFF
+    let x: f64 = 0.0
+    if top == 0 && lo < 1 << 53 && power >= -22 && power <= 22 {
+        // Both parts are exact, so dividing or multiplying rounds once.
+        let ten: f64 = 1.0
+        for _ in 0..power.abs() { ten *= 10.0 }
+        x = if power < 0 { lo.to_f64() / ten } else { lo.to_f64() * ten }
+    } else {
+        let limbs: [u64; 4] = [top >> 32, top & 0xFFFFFFFF, lo >> 32, lo & 0xFFFFFFFF]
+        let digits: Vec<u8> = []
+        while limbs.any({ l => l != 0 }) {
+            let rest: u64 = 0
+            for i in 0u64..4 {
+                let v = rest << 32 | limbs[i]
+                limbs[i] = v / 10
+                rest = v % 10
+            }
+            digits.push('0' + rest.to_u8())
+        }
+        digits.reverse()
+        x = number_of("${std.text.from_utf8_lossy(digits)}e$power") ?? 0.0
+    }
+    if hi >> 63 == 1 { -x } else { x }
+}
+
+priv fn Iwa.uid(f: Iwa, p: Part) -> (u64, u64) { (f.num(p, 2), f.num(p, 1)) }
+/// The same kind of number, as four parts.
+priv fn Iwa.uid4(f: Iwa, p: Part) -> (u64, u64) { (f.num(p, 5) << 32 | f.num(p, 4), f.num(p, 3) << 32 | f.num(p, 2)) }
+
+/// A table's name in the shape `12345678-ABCD-...`, which older files use.
+priv fn uid_named(t: str) -> (u64, u64) {
+    let out: (u64, u64) = (0, 0)
+    for c in t.chars() {
+        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else { continue }
+        out = (out.0 << 4 | out.1 >> 60, out.1 << 4 | d)
+    }
+    out
+}
+
+/// The days from 1899-12-30, where a serial number starts, to 2001-01-01, where Numbers starts.
+priv const EPOCH: f64 = 36892.0
+
+fn read_numbers(mut p: Pack) -> calc.Doc fails { Error } {
+    let names = p.zip.entries()
+    let nested: Option<u64> = .None
+    for i in 0..names.len { if names[i].path.ends_with("Index.zip") { nested = .Some(i) } }
+    if nested is .Some(i) {
+        let inner = p.zip.bytes_at(i, p.opts) catch { _ => fail Error.Broken("its container cannot be read") }
+        p.zip = zip.Archive.from_bytes_with(inner[..], zip_options(inner.len())) catch { _ => fail Error.Broken("its container cannot be read") }
+    }
+    let f = Iwa {}
+    let parts: Vec<str> = []
+    let list = p.zip.entries()
+    for i in 0..list.len {
+        if list[i].path.ends_with(".iwph") { fail Error.Locked }
+        if list[i].path.ends_with(".iwa") { parts.push(list[i].path.clone()) }
+    }
+    for path in parts {
+        let from = f.bytes.len()
+        let packed = p.bytes(path)?
+        // The history of a shared document is packed another way, and holds nothing to show.
+        if packed.len() > 3 && packed[0] == 'b' && packed[1] == 'v' && packed[2] == 'x' { continue }
+        f.unpack(packed[..])?
+        f.list(from)
+    }
+    let a = Apple { f: move f }
+    for line in APPLE_FUNCTIONS { for item in line.split(",") {
+        let cut = item.find(" ") ?? 0
+        a.functions.insert((number_of(item[0..cut]) ?? 0.0).to_u64(), item[cut + 1..].clone())
+    } }
+    let root = a.f.object(1).1
+    let customs = a.f.follow(root, 9)
+    let bodies = a.f.all(customs, 2)
+    let ids = a.f.all(customs, 1)
+    for i in 0..std.num.min(ids.len(), bodies.len()) { a.customs.insert(a.f.uid(ids[i]), bodies[i]) }
+    let d = calc.Doc.new()
+    a.find_tables(mut d, mut p, root)?
+    for i in 0..a.tables.len() { a.read_table(mut d, mut p, a.tables[i]) }
+    finish(mut d, p)
+    d
+}
+
+/// Makes a tab for each table. All of them come before any cell, because formulas name them.
+priv fn Apple.find_tables(mut a: Apple, mut d: calc.Doc, mut p: Pack, root: Part) fails { Error } {
+    // Formulas know a table by the number of its owner's owner.
+    let bases: Map<(u64, u64), (u64, u64)> = Map.new()
+    for e in a.f.objects.entries() {
+        if e.1.0 == 4008 && a.f.num(e.1.1, 3) == 35 { bases.insert(a.f.uid(a.f.sub(e.1.1, 1)), a.f.uid(a.f.sub(e.1.1, 12))) }
+        if e.1.0 == 4000 {
+            for m in a.f.all(a.f.sub(a.f.sub(e.1.1, 2), 3), 1) { a.owners.insert(a.f.num(m, 1), a.f.uid4(a.f.sub(m, 2))) }
+        }
+    }
+    for s in a.f.all(root, 1) {
+        let sheet = a.f.object(a.f.num(s, 1)).1
+        let title = a.f.text(sheet, 1)
+        let found: Vec<(u64, Part)> = []
+        let queue: Vec<u64> = []
+        for r in a.f.all(sheet, 2) { queue.push(a.f.num(r, 1)) }
+        let i: u64 = 0
+        while i < queue.len() && queue.len() < 100_000 {
+            let (kind, body) = a.f.object(queue[i])
+            i += 1
+            match kind {
+                0 => {}
+                k if k == TABLE || k == 6007 => {
+                    let model = a.f.follow(body, 2)
+                    if model.to == model.from { continue }
+                    found.push((queue[i - 1], model))
+                    if a.f.num(body, 16) == 1 { p.lose("Pivot tables, which keep their values") }
+                }
+                5021 => p.lose("Charts")
+                3005 => p.lose("Pictures")
+                3007 => p.lose("Movies and sounds")
+                3008 => for r in a.f.all(body, 2) { queue.push(a.f.num(r, 1)) }
+                2011 => p.lose("Text boxes and shapes")
+                _ => p.lose("Other objects beside the tables")
+            }
+        }
+        if found.is_empty() { p.lose("Sheets without a table"); continue }
+        if a.f.num(sheet, 25) == 1 { p.lose("Hidden sheets, which show as ordinary tabs") }
+        for t in found {
+            let m = t.1
+            let own = a.f.text(m, 8)
+            let name = if found.len() == 1 { "$title" } else { "$title - $own" }
+            let tab = a.tables.len().to_u32()
+            if tab == 0 { d.book.rename_tab(0, name) } else if d.book.add_tab(name).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} tables") }
+            d.load_sheet(tab, calc.Sheet {})
+            a.names.push(calc.quote_tab(d.book.tab_name(tab)))
+            let owner = a.f.uid(a.f.sub(a.f.sub(m, 84), 1))
+            let rows = std.num.min(a.f.num(m, 6), calc.MAX_ROWS)
+            let cols = std.num.min(a.f.num(m, 7), calc.MAX_COLS)
+            a.tables.push(Table {
+                id: t.0, model: m, tab, rows, cols
+                key: if bases.lookup(owner) is .Some(k) { (k.0, k.1) } else { uid_named(a.f.text(m, 1)) }
+                heads: std.num.min(a.f.num(m, 9), rows), sides: std.num.min(a.f.num(m, 10), cols)
+                feet: std.num.min(a.f.num(m, 11), rows)
+            })
+        }
+        if found.len() > 1 { p.lose("Sheets with several tables, which became one tab for each table") }
+    }
+    if a.tables.is_empty() { fail Error.Broken("it has no tables") }
+}
+
+/// The entries of one of a table's lists, by key. Long lists come in segments.
+priv fn Iwa.entries(f: Iwa, p: Part, no: u64) -> Map<u64, Part> {
+    let out: Map<u64, Part> = Map.new()
+    let list = f.follow(p, no)
+    for e in f.all(list, 3) { out.insert(f.num(e, 1), e) }
+    for s in f.all(list, 4) { for e in f.all(f.object(f.num(s, 1)).1, 3) { out.insert(f.num(e, 1), e) } }
+    out
+}
+
+/// What decides how a cell looks: which part of the table it is in, its own cell and text styles, its
+/// format, and the digits to show where the format leaves that open.
+@derive(Copy, Eq, Hash)
+priv struct LookKey { place: u32, cell: u32, text: u32, format: u32, digits: u32 }
+
+/// Cells with the same thing, gathered into areas while the cells come row by row.
+priv struct Runs {
+    /// By column: what it is, and the rows it has so far.
+    open: Map<u32, (u32, u32, u32)> = Map.new()
+    done: Vec<(u32, u32, u32, u32)> = []
+}
+
+/// Notes that a cell has a thing, joining it to the cell above if that has the same one.
+priv fn Runs.mark(mut k: Runs, what: u32, row: u32, col: u32) {
+    if k.open.lookup(col) is .Some(o) {
+        if o.0 == what && o.2 + 1 == row { k.open.insert(col, (what, o.1, row)); return }
+        k.done.push((o.0, o.1, o.2, col))
+    }
+    k.open.insert(col, (what, row, row))
+}
+
+/// The areas, joining stretches of the same rows side by side.
+priv fn Runs.areas(k: Runs) -> Vec<(u32, calc.Area)> {
+    let list = k.done.clone()
+    for e in k.open.entries() { list.push((e.1.0, e.1.1, e.1.2, e.0)) }
+    list.sort_by_key({ r => r })
+    let out: Vec<(u32, calc.Area)> = []
+    for r in list {
+        let n = out.len()
+        if n > 0 && out[n - 1].0 == r.0 && out[n - 1].1.r0 == r.1 && out[n - 1].1.r1 == r.2 && out[n - 1].1.c1 + 1 == r.3 { out[n - 1].1.c1 = r.3; continue }
+        out.push((r.0, calc.Area { r0: r.1, c0: r.3, r1: r.2, c1: r.3 }))
+    }
+    out
+}
+
+/// A table's lists, and the looks worked out so far.
+priv struct Kinds {
+    strings: Map<u64, Part>
+    styles: Map<u64, Part>
+    formulas: Map<u64, Part>
+    formats: Map<u64, Part>
+    rich: Map<u64, Part>
+    controls: Map<u64, Part>
+    /// The styles of cells without one, by place in the table.
+    cells: Vec<Part>
+    texts: Vec<Part>
+    looks: Map<LookKey, u32> = Map.new()
+    /// The plain look of the table's body, which counts as no look at all.
+    base: calc.Style = calc.Style {}
+    base_size: f64 = 0.0
+    base_font: str = ""
+    /// Which cells have a control such as a check box, and which a set of highlighting rules.
+    controlled: Runs = Runs {}
+    ruled: Runs = Runs {}
+}
+
+/// Where in the table a cell is: body, header row, header column or footer row.
+priv fn Table.place(t: Table, row: u64, col: u64) -> u32 {
+    if row < t.heads { 1 } else if row + t.feet >= t.rows { 3 } else if col < t.sides { 2 } else { 0 }
+}
+
+priv fn Apple.read_table(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
+    let store = a.f.sub(t.model, 4)
+    let k = Kinds {
+        strings: a.f.entries(store, 4), styles: a.f.entries(store, 5), formulas: a.f.entries(store, 6)
+        formats: a.f.entries(store, if a.f.has(store, 22) { 22 } else { 11 }), rich: a.f.entries(store, 17), controls: a.f.entries(store, 21)
+        cells: [a.f.follow(t.model, 18), a.f.follow(t.model, 19), a.f.follow(t.model, 20), a.f.follow(t.model, 21)]
+        texts: [a.f.follow(t.model, 24), a.f.follow(t.model, 25), a.f.follow(t.model, 26), a.f.follow(t.model, 27)]
+    }
+    let plain = calc.Style {}
+    a.dress(mut p, mut plain, a.f.follow(t.model, 18))
+    a.dress_text(mut d.book, mut plain, a.f.follow(t.model, 24), mut k)
+    // Black on white is how the app looks anyway.
+    k.base = plain
+    if k.base.fill == .Some(0xFFFFFF) { k.base.fill = .None }
+    a.read_layout(mut d, mut p, t)
+    // Styles of the headers and footers reach their empty cells too.
+    for row in 0..t.rows {
+        let whole = row < t.heads || row + t.feet >= t.rows
+        for col in 0..if whole { t.cols } else { t.sides } {
+            let look = a.look(mut d.book, mut p, mut k, LookKey { place: t.place(row, col), cell: 0, text: 0, format: 0, digits: 0 })
+            if look != 0 { d.book.set_look(calc.Pos.on(t.tab, row.to_u32(), col.to_u32()), look) }
+        }
+    }
+    let tiles = a.f.sub(store, 3)
+    let size = if a.f.has(tiles, 2) { a.f.num(tiles, 2) } else { 256 }
+    for item in a.f.all(tiles, 1) {
+        let tile = a.f.follow(item, 2)
+        for r in a.f.all(tile, 5) {
+            let row = (a.f.num(item, 1) & 0xFFFFFF) * (size & 0xFFFFFF) + (a.f.num(r, 1) & 0xFFFFFF)
+            if row >= t.rows { continue }
+            let old = !a.f.has(r, 6)
+            let cells = a.f.sub(r, if old { 3 } else { 6 })
+            let places = a.f.sub(r, if old { 4 } else { 7 })
+            let wide: u64 = if a.f.num(r, 8) == 1 && !old { 4 } else { 1 }
+            for col in 0..std.num.min((places.to - places.from) / 2, t.cols) {
+                let at = a.f.word(places.from + col * 2, 2)
+                if at == 0xFFFF || at * wide + 12 > cells.to - cells.from { continue }
+                let cell = Part { from: cells.from + at * wide, to: cells.to }
+                let version = a.f.word(cell.from, 1)
+                if version > 5 || (version == 5) == old { p.lose("Cells in a form that is not known"); continue }
+                a.read_cell(mut d, mut p, t, mut k, if old { a.f.old_cell(cell) } else { a.f.new_cell(cell) }, row, col)
+            }
+        }
+    }
+    a.read_lines(mut d, mut p, t)
+    a.read_controls(mut d, mut p, t, k)
+    a.read_rules(mut d, mut p, t, mut k)
+}
+
+/// The numbers that follow a cell's head, one for each bit set in its flags.
+priv struct Slots { at: u64, flags: u64 }
+
+priv fn Slots.take(mut s: Slots, f: Iwa, bit: u64) -> u32 {
+    if s.flags & bit == 0 { return 0 }
+    s.at += 4
+    f.word(s.at - 4, 4).to_u32()
+}
+
+/// What a cell's bytes say: its kind, its number, and keys into the table's lists.
+@derive(Copy)
+priv struct Bytes {
+    kind: u64
+    number: f64 = 0.0
+    string: u32 = 0
+    rich: u32 = 0
+    cell_style: u32 = 0
+    text_style: u32 = 0
+    rules: u32 = 0
+    formula: u32 = 0
+    control: u32 = 0
+    format: u32 = 0
+    comment: bool = false
+}
+
+priv fn Iwa.new_cell(f: Iwa, c: Part) -> Bytes {
+    let b = Bytes { kind: f.word(c.from + 1, 1) }
+    let s = Slots { at: c.from + 12, flags: f.word(c.from + 8, 4) }
+    if s.flags & 1 != 0 { b.number = tens(f.word(s.at, 8), f.word(s.at + 8, 8)); s.at += 16 }
+    if s.flags & 2 != 0 { if s.flags & 1 == 0 { b.number = std.f64.from_bits(f.word(s.at, 8)) }; s.at += 8 }
+    if s.flags & 4 != 0 { if b.kind == 5 { b.number = std.f64.from_bits(f.word(s.at, 8)) }; s.at += 8 }
+    b.string = s.take(f, 0x8)
+    b.rich = s.take(f, 0x10)
+    b.cell_style = s.take(f, 0x20)
+    b.text_style = s.take(f, 0x40)
+    b.rules = s.take(f, 0x80)
+    let _ = s.take(f, 0x100)
+    b.formula = s.take(f, 0x200)
+    b.control = s.take(f, 0x400)
+    let _ = s.take(f, 0x800)
+    let _ = s.take(f, 0x1000)
+    // A cell can keep a format for each kind of value. Its own kind's is the one to use.
+    let as_number = s.take(f, 0x2000)
+    let as_money = s.take(f, 0x4000)
+    let as_date = s.take(f, 0x8000)
+    let as_span = s.take(f, 0x10000)
+    let as_text = s.take(f, 0x20000)
+    let as_bool = s.take(f, 0x40000)
+    b.comment = s.flags & 0x80000 != 0
+    b.format = match b.kind { 2 => if as_number != 0 { as_number } else { as_money }, 10 => as_money, 3 | 9 => as_text, 5 => as_date, 6 => as_bool, 7 => as_span, _ => 0 }
+    b
+}
+
+/// Cells as versions of Numbers before 2018 wrote them.
+priv fn Iwa.old_cell(f: Iwa, c: Part) -> Bytes {
+    let version = f.word(c.from, 1)
+    let b = Bytes { kind: f.word(c.from + if version > 3 { 1u64 } else { 2 }, 1) }
+    let s = Slots { at: c.from + if version > 1 { 12u64 } else { 8 }, flags: f.word(c.from + 4, 4) }
+    b.cell_style = s.take(f, 0x2)
+    b.text_style = s.take(f, 0x80)
+    b.rules = s.take(f, 0x400)
+    let _ = s.take(f, 0x800)
+    b.format = s.take(f, 0x4)
+    b.formula = s.take(f, 0x8)
+    let _ = s.take(f, 0x100)
+    b.rich = s.take(f, 0x200)
+    b.comment = s.take(f, 0x1000) != 0
+    let _ = s.take(f, 0x2000)
+    b.string = s.take(f, 0x10)
+    if s.flags & 0x20 != 0 { b.number = std.f64.from_bits(f.word(s.at, 8)); s.at += 8 }
+    if s.flags & 0x40 != 0 && b.kind == 5 { b.number = std.f64.from_bits(f.word(s.at, 8)) }
+    b
+}
+
+priv fn Apple.read_cell(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table, mut k: Kinds, b: Bytes, row: u64, col: u64) {
+    let pos = calc.Pos.on(t.tab, row.to_u32(), col.to_u32())
+    if b.rules != 0 { k.ruled.mark(b.rules, pos.row, pos.col) }
+    if b.comment { p.lose("Comments") }
+    let value: calc.Value = match b.kind {
+        2 | 10 => .Num(b.number)
+        3 => .Text(if k.strings.lookup(b.string.to_u64()) is .Some(e) { a.lines_of(a.f.sub(e, 3)) } else { "" })
+        5 => .Num(EPOCH + b.number / 86400.0)
+        6 => .Bool(b.number > 0.0)
+        7 => .Num(b.number / 86400.0)
+        8 => .Err(.Value)
+        9 => .Text(if k.rich.lookup(b.rich.to_u64()) is .Some(e) { a.rich_text(mut p, a.f.follow(e, 9)) } else { "" })
+        _ => .Empty
+    }
+    if !b.number.is_finite() { value = .Err(.Num) }
+    let shape = if k.formats.lookup(b.format.to_u64()) is .Some(e) { a.f.sub(e, 6) } else { Part {} }
+    let key = LookKey { place: t.place(row, col), cell: b.cell_style, text: b.text_style, format: b.format, digits: a.open_digits(shape, b.number) }
+    if shape.to == shape.from { key.digits = match b.kind { 5 => 100, 7 => 101, _ => 0 } }
+    d.book.set_look(pos, a.look(mut d.book, mut p, mut k, key))
+    if a.f.num(shape, 1) == 263 { k.controlled.mark(1, pos.row, pos.col) } else if b.control != 0 { k.controlled.mark((b.control & 0xFFFFFFF) + 1, pos.row, pos.col) }
+    if b.formula != 0 && k.formulas.lookup(b.formula.to_u64()) is .Some(e) {
+        if a.formula(a.f.sub(a.f.sub(e, 5), 1), t, row, col) is .Some(src) { put_value(mut d, mut p, pos, .Some("=$src"), value); return }
+        p.lose("Formulas in a form that is not known, whose cells keep their values")
+    }
+    put_value(mut d, mut p, pos, .None, value)
+}
+
+/// Text, with the marks Apple uses for a new line made plain.
+priv fn Apple.lines_of(a: Apple, part: Part) -> str {
+    a.f.text_of(part).replace("\u{2028}", "\n").replace("\u{2029}", "\n")
+}
+
+/// The text of a cell whose words differ in look.
+priv fn Apple.rich_text(a: Apple, mut p: Pack, payload: Part) -> str {
+    let body = a.f.follow(payload, 1)
+    let out: str = ""
+    for t in a.f.all(body, 3) { out.push(a.lines_of(t)) }
+    if a.f.all(a.f.sub(body, 8), 1).len() > 1 { p.lose("Mixed formatting inside a cell's text") }
+    for e in a.f.all(a.f.sub(body, 11), 1) { if a.f.object(a.f.num(a.f.sub(e, 2), 1)).0 == 2032 { p.lose("Links in a cell's text") } }
+    out
+}
+
+/// Check boxes, menus, sliders and steppers become rules for what the cells take.
+priv fn Apple.read_controls(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table, k: Kinds) {
+    let runs = k.controlled.areas()
+    if runs.is_empty() { return }
+    let s = d.layout(t.tab)
+    for r in runs {
+        let accept: calc.Accept = .Checkbox
+        if r.0 > 1 {
+            let Some(e) = k.controls.lookup(r.0.to_u64() - 1) else { continue }
+            let spec = a.f.sub(e, 12)
+            if a.f.has(spec, 6) {
+                let list: Vec<str> = []
+                let model = a.f.follow(spec, 6)
+                let items = a.f.all(model, 2)
+                if items.is_empty() { items = a.f.all(model, 1) }
+                for i in items {
+                    if a.f.has(i, 5) { list.push(a.f.text(a.f.sub(i, 5), 1)) }
+                    else if a.f.has(i, 4) {
+                        let n = a.f.sub(i, 4)
+                        list.push(calc.Content.Num(if a.f.has(n, 8) { tens(a.f.num(n, 7), a.f.num(n, 8)) } else { a.f.f64(n, 1) }).input())
+                    }
+                }
+                if list.is_empty() { continue }
+                accept = .OneOf(list)
+            } else if a.f.has(spec, 4) {
+                p.lose("Sliders and steppers, which became a lowest and highest value")
+                accept = .Number { min: .Some(a.f.f64(spec, 3)), max: .Some(a.f.f64(spec, 4)), whole: false }
+            } else { continue }
+        }
+        s.inputs.push(calc.InputRule { area: r.1, accept })
+    }
+    d.load_sheet(t.tab, s)
+}
+
+/// Highlighting: sets of rules, each a formula about the cell and the styles it brings.
+priv fn Apple.read_rules(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table, mut k: Kinds) {
+    let runs = k.ruled.areas()
+    if runs.is_empty() { return }
+    let sets = a.f.entries(a.f.sub(t.model, 4), 18)
+    let s = d.layout(t.tab)
+    for r in runs {
+        let Some(e) = sets.lookup(r.0.to_u64()) else { continue }
+        let body = a.f.follow(e, 4)
+        let rules = a.f.all(a.f.sub(body, 3), 1)
+        let old = rules.is_empty()
+        if old { rules = a.f.all(body, 2) }
+        // The first rule that fits wins there, and the last one here.
+        rules.reverse()
+        for rule in rules {
+            let Some(when) = a.condition(a.f.sub(a.f.sub(a.f.sub(rule, 1), if old { 1 } else { 7 }), 1)) else {
+                p.lose("Highlighting rules of kinds that Redcell does not have")
+                continue
+            }
+            let look = calc.Style {}
+            a.dress(mut p, mut look, a.f.follow(rule, 2))
+            a.dress_text(mut d.book, mut look, a.f.follow(rule, 3), mut k)
+            s.highlights.push(calc.Highlight { area: r.1, when, fill: if look.fill == k.base.fill || look.fill == .Some(0xFFFFFF) { .None } else { look.fill }, ink: look.ink, bold: look.bold && !k.base.bold })
+        }
+    }
+    d.load_sheet(t.tab, s)
+}
+
+/// What a rule's formula asks: the cell, a value and a comparison, or whether the cell is blank.
+priv fn Apple.condition(a: Apple, steps: Part) -> Option<calc.When> {
+    let n = a.f.all(steps, 1)
+    if n.is_empty() { return .None }
+    let first = a.f.num(n[0], 1)
+    if first != 63 && first != 36 && first != 27 { return .None }
+    if n.len() == 2 && a.f.num(n[1], 1) == 16 && a.f.num(n[1], 2) == 69 { return .Some(.Blank) }
+    if n.len() != 3 { return .None }
+    let sign = a.f.num(n[2], 1)
+    match a.f.num(n[1], 1) {
+        17 => {
+            let x = if a.f.has(n[1], 43) { tens(a.f.num(n[1], 42), a.f.num(n[1], 43)) } else { a.f.f64(n[1], 4) }
+            match sign {
+                7 => .Some(.Greater(x)), 8 => .Some(.AtLeast(x)), 9 => .Some(.Less(x)), 10 => .Some(.AtMost(x))
+                11 => .Some(.Equal(calc.Content.Num(x).input())), 12 => .Some(.NotEqual(calc.Content.Num(x).input()))
+                _ => .None
+            }
+        }
+        19 => match sign { 11 => .Some(.Equal(a.f.text(n[1], 6))), 12 => .Some(.NotEqual(a.f.text(n[1], 6))), _ => .None }
+        _ => .None
+    }
+}
+
+/// Sizes, hidden rows and columns, headers that stay in view, and merged cells.
+priv fn Apple.read_layout(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
+    let s = d.layout(t.tab)
+    let store = a.f.sub(t.model, 4)
+    let height = a.f.f64(t.model, 16) * PER_POINT
+    let width = a.f.f64(t.model, 17) * PER_POINT
+    if height >= 1.0 && height < 2000.0 { s.rows = calc.Axis.new(height.to_f32(), calc.MAX_ROWS) }
+    if width >= 1.0 && width < 5000.0 { s.cols = calc.Axis.new(width.to_f32(), calc.MAX_COLS) }
+    let rows: Vec<calc.Line> = []
+    for b in a.f.all(a.f.sub(store, 1), 2) { a.sizes(a.f.object(a.f.num(b, 1)).1, t.rows, mut rows) }
+    let cols: Vec<calc.Line> = []
+    a.sizes(a.f.follow(store, 2), t.cols, mut cols)
+    s.rows.put(rows)
+    s.cols.put(cols)
+    if a.f.num(t.model, 12) == 1 { s.frozen_rows = t.heads.to_u32() }
+    if a.f.num(t.model, 13) == 1 { s.frozen_cols = t.sides.to_u32() }
+    if a.f.num(t.model, 40) > 0 { p.lose("Filters, whose hidden rows stay hidden") }
+    for m in a.merges(t) {
+        if m.r0 > m.r1 || m.c0 > m.c1 || m.r1.to_u64() >= t.rows || m.c1.to_u64() >= t.cols || (m.r0 == m.r1 && m.c0 == m.c1) { continue }
+        let area = m.on_tab(t.tab)
+        if !s.merges.any({ o => o.overlaps(area) }) { s.merges.push(area) }
+    }
+    d.load_sheet(t.tab, s)
+}
+
+priv fn Apple.sizes(a: Apple, bucket: Part, most: u64, mut out: Vec<calc.Line>) {
+    for h in a.f.all(bucket, 2) {
+        let ix = a.f.num(h, 1)
+        let size = a.f.f32(h, 2) * PER_POINT
+        if !(size > 0.0 && size < 5000.0) { size = 0.0 }
+        let hidden = a.f.num(h, 3) != 0
+        if ix < most && (size > 0.0 || hidden) { out.push(calc.Line { ix: ix.to_u32(), size: size.to_f32(), hidden }) }
+    }
+    out.sort_by_key({ l => l.ix })
+    out.dedup_by({ x, y => x.ix == y.ix })
+}
+
+priv fn area_at(r0: u64, c0: u64, r1: u64, c1: u64) -> calc.Area {
+    calc.Area { r0: (r0 & 0xFFFFFF).to_u32(), c0: (c0 & 0xFFFFFF).to_u32(), r1: (r1 & 0xFFFFFF).to_u32(), c1: (c1 & 0xFFFFFF).to_u32() }
+}
+
+/// Merged cells, which each generation of files keeps somewhere else.
+priv fn Apple.merges(a: Apple, t: Table) -> Vec<calc.Area> {
+    let out: Vec<calc.Area> = []
+    for x in a.f.all(a.f.sub(a.f.sub(t.model, 47), 2), 3) {
+        let tract = a.f.sub(a.f.sub(a.f.sub(a.f.sub(x, 2), 1), 1), 40)
+        if tract.to == tract.from { continue }
+        let c = a.f.sub(tract, 3)
+        let r = a.f.sub(tract, 4)
+        out.push(area_at(a.f.num(r, 1), a.f.num(c, 1), a.f.num(r, if a.f.has(r, 2) { 2 } else { 1 }), a.f.num(c, if a.f.has(c, 2) { 2 } else { 1 })))
+    }
+    if !out.is_empty() { return out }
+    for e in a.f.objects.entries() {
+        if e.1.0 != 4008 || a.f.num(e.1.1, 3) != 5 { continue }
+        for b in a.f.all(a.f.sub(e.1.1, 5), 2) {
+            let r = a.f.sub(b, 4)
+            if a.owners.lookup(a.f.num(r, 1)) is .Some(o) && o.0 == t.key.0 && o.1 == t.key.1 {
+                let g = a.f.sub(r, 2)
+                out.push(area_at(a.f.num(g, 2), a.f.num(g, 1), a.f.num(g, 4), a.f.num(g, 3)))
+            }
+        }
+    }
+    if !out.is_empty() { return out }
+    for c in a.f.all(a.f.follow(a.f.sub(t.model, 4), 13), 1) {
+        let at = a.f.num(a.f.sub(c, 1), 1)
+        let size = a.f.num(a.f.sub(c, 2), 1)
+        if size >> 16 == 0 || size & 0xFFFF == 0 { continue }
+        out.push(area_at(at & 0xFFFF, at >> 16, (at & 0xFFFF) + (size & 0xFFFF) - 1, (at >> 16) + (size >> 16) - 1))
+    }
+    out
+}
+
+/// Borders. Each layer is one row or column, with runs of lines along it. Later lines cover earlier ones.
+priv fn Apple.read_lines(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
+    let side = a.f.follow(t.model, 49)
+    // Order, side, row or column, first cell, last cell and color.
+    let lines: Vec<(u64, u64, u64, u64, u64, Option<u32>)> = []
+    for no in 4u64..8 {
+        for l in a.f.all(side, no) {
+            let layer = a.f.object(a.f.num(l, 1)).1
+            for r in a.f.all(layer, 2) {
+                let origin = a.f.num(r, 1)
+                let count = a.f.num(r, 2)
+                // A run may start before the table.
+                if origin >> 63 == 1 {
+                    count -= std.num.min(count, 0xFFFF_FFFF_FFFF_FFFF - origin + 1)
+                    origin = 0
+                }
+                let most = if no < 6 { t.rows } else { t.cols }
+                if count == 0 || origin >= most { continue }
+                let s = a.f.sub(r, 3)
+                let kind = a.f.num(a.f.sub(s, 6), 1)
+                let width = a.f.f32(s, 2)
+                let seen = width > 0.0 && kind != 2
+                if seen && (width > 1.4 || kind == 0) { p.lose("Thick, double or dashed borders, which show as thin lines") }
+                lines.push((a.f.num(r, 4), no, a.f.num(layer, 1), origin, std.num.min(origin + count, most) - 1, if seen { .Some(a.f.color(a.f.sub(s, 1)) ?? 0) } else { .None }))
+            }
+        }
+    }
+    lines.sort_by_key({ l => l.0 })
+    let left: u64 = 4_000_000
+    for l in lines {
+        for i in l.3..=l.4 {
+            if left == 0 { return }
+            left -= 1
+            let (row, col) = if l.1 < 6 { (i, l.2) } else { (l.2, i) }
+            if row >= t.rows || col >= t.cols { continue }
+            line(mut d.book, calc.Pos.on(t.tab, row.to_u32(), col.to_u32()), l.1, l.5)
+            // The cell on the other side of the line has it too, in Apple's view. Here one is enough.
+            if (l.1 == 4 && col == 0) || (l.1 == 6 && row == 0) { continue }
+            let (r2, c2) = match l.1 { 4 => (row, col - 1), 5 => (row, col + 1), 6 => (row - 1, col), _ => (row + 1, col) }
+            if r2 < t.rows && c2 < t.cols { line(mut d.book, calc.Pos.on(t.tab, r2.to_u32(), c2.to_u32()), l.1 ^ 1, .None) }
+        }
+    }
+}
+
+priv fn line(mut b: calc.Book, at: calc.Pos, side: u64, color: Option<u32>) {
+    let s = b.style(at)
+    let old = s
+    match side { 4 => { s.left = color }, 5 => { s.right = color }, 6 => { s.top = color }, _ => { s.bottom = color } }
+    if s != old { b.set_look(at, b.look_of(s)) }
+}
+
+/// One channel of a color, from 0 to 1.
+priv fn shade(x: f64) -> u32 { (std.num.clamp(x, 0.0, 1.0) * 255.0).round().to_u32() }
+
+priv fn Iwa.color(f: Iwa, c: Part) -> Option<u32> {
+    if c.to == c.from || (f.has(c, 6) && f.f32(c, 6) < 0.05) { return .None }
+    match f.num(c, 1) {
+        2 => {
+            let k = 1.0 - f.f32(c, 10)
+            .Some(shade((1.0 - f.f32(c, 7)) * k) << 16 | shade((1.0 - f.f32(c, 8)) * k) << 8 | shade((1.0 - f.f32(c, 9)) * k))
+        }
+        3 => { let w = shade(f.f32(c, 11)); .Some(w << 16 | w << 8 | w) }
+        _ => .Some(shade(f.f32(c, 3)) << 16 | shade(f.f32(c, 4)) << 8 | shade(f.f32(c, 5)))
+    }
+}
+
+/// A style and those it is based on, the most general first.
+priv fn Iwa.chain(f: Iwa, style: Part) -> Vec<Part> {
+    let out = [style]
+    while out.len() < 20 {
+        let up = f.follow(f.sub(out[out.len() - 1], 1), 3)
+        if up.to == up.from { break }
+        out.push(up)
+    }
+    out.reverse()
+    out
+}
+
+/// Puts a cell style on: fill, wrapping and vertical place.
+priv fn Apple.dress(a: Apple, mut p: Pack, mut s: calc.Style, style: Part) {
+    for c in a.f.chain(style) {
+        let own = a.f.sub(c, 11)
+        if a.f.find(own, 1) is .Some(fill) {
+            s.fill = a.f.color(a.f.sub(fill.part, 1))
+            if a.f.has(fill.part, 2) {
+                let stops = a.f.all(a.f.sub(fill.part, 2), 2)
+                if !stops.is_empty() { s.fill = a.f.color(a.f.sub(stops[0], 1)) }
+                p.lose("Gradients behind cells, which show as one color")
+            }
+            if a.f.has(fill.part, 3) { p.lose("Pictures behind cells") }
+        }
+        if a.f.has(own, 3) { s.wrap = a.f.num(own, 3) == 1 }
+        if a.f.has(own, 8) { s.valign = match a.f.num(own, 8) { 1 => .Middle, 2 => .Bottom, _ => .Top } }
+    }
+}
+
+/// Puts a text style on: font, size, color and alignment.
+priv fn Apple.dress_text(a: Apple, mut book: calc.Book, mut s: calc.Style, style: Part, mut k: Kinds) {
+    let size: f64 = 0.0
+    let bold = false
+    let italic = false
+    let family: str = ""
+    for c in a.f.chain(style) {
+        let own = a.f.sub(c, 11)
+        if a.f.has(own, 5) {
+            // `HelveticaNeue-BoldItalic` is a family and a cut of it.
+            let font = a.f.text(own, 5)
+            let cut = font.find("-") ?? font.len()
+            let tail: str = font[cut..].clone()
+            family = family_named(font[0..cut].clone())
+            bold = tail.contains("Bold") || tail.contains("Heavy") || tail.contains("Black")
+            italic = tail.contains("Italic") || tail.contains("Oblique")
+        }
+        if a.f.has(own, 1) { bold = a.f.num(own, 1) == 1 }
+        if a.f.has(own, 2) { italic = a.f.num(own, 2) == 1 }
+        if a.f.has(own, 3) { size = a.f.f32(own, 3) }
+        if a.f.has(own, 7) { s.ink = a.f.color(a.f.sub(own, 7)) }
+        if a.f.has(own, 11) { s.underline = a.f.num(own, 11) != 0 }
+        if a.f.has(own, 12) { s.strike = a.f.num(own, 12) != 0 }
+        let lay = a.f.sub(c, 12)
+        if a.f.has(lay, 1) { s.align = match a.f.num(lay, 1) { 0 => .Left, 1 => .Right, 2 => .Center, _ => .Auto } }
+    }
+    if s.ink == .Some(0) { s.ink = .None }
+    s.bold = bold
+    s.italic = italic
+    if k.base_size == 0.0 { k.base_size = size; k.base_font = family.clone() }
+    s.size = if size == k.base_size || size < 1.0 { 0 } else { std.num.min(size.round(), 400.0).to_u32() }
+    s.font = if family == k.base_font || family.is_empty() { 0 } else { book.font_of(family) }
+}
+
+/// `TimesNewRomanPSMT` as people know it: `Times New Roman`.
+priv fn family_named(name: str) -> str {
+    let t = name.clone()
+    for end in ["PSMT", "PS", "MT"] { if t.ends_with(end) && t.len() > end.len() { t = t[0..t.len() - end.len()].clone() } }
+    let out: str = ""
+    let small = false
+    for c in t.chars() {
+        if c >= 'A' && c <= 'Z' && small { out.push(" ") }
+        small = c >= 'a' && c <= 'z'
+        out.push_scalar(c)
+    }
+    out
+}
+
+/// The slot of a look, worked out once for each kind of cell.
+priv fn Apple.look(a: Apple, mut book: calc.Book, mut p: Pack, mut k: Kinds, key: LookKey) -> u32 {
+    if k.looks.lookup(key) is .Some(slot) { return slot }
+    let s = calc.Style {}
+    let own = if k.styles.lookup(key.cell.to_u64()) is .Some(e) && key.cell != 0 { a.f.follow(e, 4) } else { k.cells[key.place.to_u64()] }
+    let text = if k.styles.lookup(key.text.to_u64()) is .Some(e) && key.text != 0 { a.f.follow(e, 4) } else { k.texts[key.place.to_u64()] }
+    a.dress(mut p, mut s, own)
+    a.dress_text(mut book, mut s, text, mut k)
+    if s.valign == k.base.valign { s.valign = .Auto }
+    if s.fill == .Some(0xFFFFFF) && k.base.fill.is_none() { s.fill = .None }
+    match key.digits {
+        100 => { s.format = .Date }
+        101 => apply_code(mut book, mut s, "[h]:mm:ss")
+        _ => if k.formats.lookup(key.format.to_u64()) is .Some(e) { apply_code(mut book, mut s, a.code(mut p, a.f.sub(e, 6), key.digits)) }
+    }
+    let slot = book.look_of(s)
+    k.looks.insert(key, slot)
+    slot
+}
+
+/// How many digits to show after the point, where the format leaves that to the number.
+priv fn Apple.open_digits(a: Apple, shape: Part, x: f64) -> u32 {
+    let kind = a.f.num(shape, 1)
+    if kind < 256 || kind > 258 || (a.f.has(shape, 2) && a.f.num(shape, 2) < 253) { return 0 }
+    let v = if kind == 258 { x * 100.0 } else { x }
+    let ten: f64 = 1.0
+    for n in 0u32..9 {
+        if ((v * ten) - (v * ten).round()).abs() <= 1e-9 * std.num.max(1.0, (v * ten).abs()) { return n }
+        ten *= 10.0
+    }
+    9
+}
+
+priv fn zeros(n: u64) -> str {
+    let out: str = ""
+    for _ in 0..std.num.min(n, 30) { out.push("0") }
+    out
+}
+
+/// A format as a code of the kind Excel uses, such as `#,##0.00`.
+priv fn Apple.code(a: Apple, mut p: Pack, shape: Part, open: u32) -> str {
+    if a.f.has(shape, 41) {
+        if a.customs.lookup(a.f.uid(a.f.sub(shape, 41))) is .Some(c) { return a.custom_code(mut p, c) }
+        return "General"
+    }
+    let kind = a.f.num(shape, 1)
+    let given = a.f.num(shape, 2)
+    let auto = !a.f.has(shape, 2) || given >= 253
+    let digits = zeros(if auto { open.to_u64() } else { given })
+    let point = if digits.is_empty() { "" } else { ".$digits" }
+    let whole = if a.f.num(shape, 5) == 1 { "#,##0" } else { "0" }
+    match kind {
+        256 => if auto && whole == "0" && a.f.num(shape, 4) == 0 { "General" } else { a.below_zero(shape, "", "$whole$point") }
+        257 => {
+            let sign = currency_sign(a.f.text(shape, 3))
+            if a.f.num(shape, 6) == 1 { return "$sign* $whole$point;$sign* ($whole$point)" }
+            a.below_zero(shape, sign, "$whole$point")
+        }
+        258 => a.below_zero(shape, "", "$whole$point%")
+        259 => if auto { "0.00E+00" } else { "0${point}E+00" }
+        260 => "@"
+        261 => {
+            let t = a.f.text(shape, 14)
+            if t.is_empty() { "yyyy-mm-dd" } else { date_code(t) }
+        }
+        262 => match a.f.num(shape, 11) & 0xFFFFFFFF {
+            0xFFFFFFFF => "# ?/?", 0xFFFFFFFE => "# ??/??", 0xFFFFFFFD => "# ???/???"
+            0 => "General"
+            n => "# ${if n < 10 { "?" } else { "??" }}/$n"
+        }
+        267 => { p.lose("Star ratings, which show as numbers"); "General" }
+        268 => a.span_code(shape)
+        269 => { p.lose("Numbers shown in another base, which show in base ten"); "General" }
+        _ => "General"
+    }
+}
+
+/// Adds what negative numbers look like: a minus, red, brackets, or red brackets.
+priv fn Apple.below_zero(a: Apple, shape: Part, sign: str, body: str) -> str {
+    match a.f.num(shape, 4) {
+        1 => "$sign$body;[Red]$sign$body"
+        2 => "$sign$body;($sign$body)"
+        3 => "$sign$body;[Red]($sign$body)"
+        _ => "$sign$body"
+    }
+}
+
+/// The sign for a currency's three letters, as format codes write it.
+priv fn currency_sign(code: str) -> str {
+    match code {
+        "USD" => "\"$$\"", "EUR" => "\"\u{20AC}\"", "GBP" => "\"\u{A3}\"", "JPY" => "\"\u{A5}\"", "INR" => "\"\u{20B9}\"", "KRW" => "\"\u{20A9}\""
+        "CNY" => "\"CN\u{A5}\"", "AUD" => "\"A$$\"", "CAD" => "\"CA$$\"", "NZD" => "\"NZ$$\"", "HKD" => "\"HK$$\"", "BRL" => "\"R$$\"", "MXN" => "\"MX$$\""
+        "" => "\"$$\""
+        _ => "\"${code.replace("\"", "")} \""
+    }
+}
+
+/// A date pattern, which Apple writes the Unicode way (`d MMM y, h:mm a`), as a format code.
+priv fn date_code(t: str) -> str {
+    let out: str = ""
+    let b = std.bytes.of_str(t)
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == '\'' {
+            // Words in quotes. Two quotes in a row are one.
+            let end = i + 1
+            while end < b.len() && b[end] != '\'' { end += 1 }
+            if end == i + 1 { out.push("\"'\"") } else { out.push("\"${t[i + 1..end].clone().replace("\"", "")}\"") }
+            i = end + 1
+            continue
+        }
+        let n: u64 = 1
+        while i + n < b.len() && b[i + n] == c { n += 1 }
+        match c {
+            'y' | 'Y' | 'u' => out.push(if n == 2 { "yy" } else { "yyyy" })
+            'M' | 'L' => for _ in 0..std.num.min(n, 5) { out.push("m") }
+            'd' => out.push(if n == 1 { "d" } else { "dd" })
+            'E' | 'c' => out.push(if n == 4 { "dddd" } else { "ddd" })
+            'h' | 'H' | 'k' | 'K' => out.push(if n == 1 { "h" } else { "hh" })
+            'm' => out.push(if n == 1 { "m" } else { "mm" })
+            's' => out.push(if n == 1 { "s" } else { "ss" })
+            'S' => out.push(zeros(std.num.min(n, 3)))
+            'a' => out.push("AM/PM")
+            x if (x >= 'A' && x <= 'Z') || (x >= 'a' && x <= 'z') => {}
+            ' ' | '/' | '-' | ':' | '.' | ',' => out.push(t[i..i + n])
+            _ => if c < 128 { out.push("\"${t[i..i + n].clone().replace("\"", "")}\"") } else {
+                n = 1
+                while i + n < b.len() && b[i + n] >= 128 { n += 1 }
+                out.push("\"${t[i..i + n]}\"")
+            }
+        }
+        i += n
+    }
+    if out.is_empty() { "General" } else { out }
+}
+
+/// A length of time. Weeks and days are counted in hours, which is as far as format codes go.
+priv fn Apple.span_code(a: Apple, shape: Part) -> str {
+    let large = a.f.num(shape, 15)
+    let small = a.f.num(shape, 16)
+    if a.f.num(shape, 40) == 1 || large == 0 || small == 0 { large = 4; small = 16 }
+    let from: u64 = if large <= 4 { 0 } else if large == 8 { 1 } else { 2 }
+    let to: u64 = if small <= 4 { 0 } else if small == 8 { 1 } else if small == 16 { 2 } else { 3 }
+    if to < from { to = from }
+    let style = a.f.num(shape, 7)
+    let out: str = ""
+    for i in from..=std.num.min(to, 2) {
+        let part = if i == from { ["[h]", "[m]", "[s]"][i].clone() } else { ["h", "mm", "ss"][i].clone() }
+        if i == 2 && to == 3 { part.push(".000") }
+        if i > from { out.push(if style == 0 { ":" } else { " " }) }
+        out.push(part)
+        if style == 1 { out.push(["\"h\"", "\"m\"", "\"s\""][i]) }
+        if style == 2 { out.push(["\" hours\"", "\" minutes\"", "\" seconds\""][i]) }
+    }
+    out
+}
+
+/// A format that someone made for this document.
+priv fn Apple.custom_code(a: Apple, mut p: Pack, c: Part) -> str {
+    let body = a.f.sub(c, 3)
+    let t = a.f.text(body, 18)
+    let kind = a.f.num(c, 5)
+    if a.f.all(c, 4).len() > 0 { p.lose("Number formats with rules of their own, which use their plain form") }
+    if kind == 272 { return date_code(t) }
+    // One character stands for the cell's own text.
+    if kind == 271 {
+        let parts: Vec<str> = []
+        for piece in t.split("\u{E421}") { parts.push(worded(piece)) }
+        return joined(parts, "@")
+    }
+    let scale = if a.f.has(body, 19) { a.f.f64(body, 19) } else { 1.0 }
+    if scale != 1.0 && !(scale == 100.0 && t.contains("%")) { p.lose("Number formats that multiply what they show"); return "General" }
+    number_code(t, a.f.text(body, 3))
+}
+
+/// Words in a format code. Apple's own quotes go.
+priv fn worded(t: str) -> str {
+    let plain = t.replace("''", "\u{1}").replace("'", "").replace("\u{1}", "'").replace("\"", "")
+    if plain.is_empty() { "" } else { "\"$plain\"" }
+}
+
+/// Words beside the digits. A percent sign counts, so it stays outside the quotes.
+priv fn beside(s: str, currency: str) -> str {
+    let out: str = ""
+    let parts = s.replace("\u{A4}", currency_sign(currency).replace("\"", "")).split("%")
+    for i in 0..parts.len() { if i > 0 { out.push("%") }; out.push(worded(parts[i])) }
+    out
+}
+
+/// `'about' ¤#,##0.00` as a format code: the first stretch of digits stays, and the rest is words.
+priv fn number_code(t: str, currency: str) -> str {
+    let b = std.bytes.of_str(t)
+    let from: u64 = 0
+    let quoted = false
+    while from < b.len() {
+        if b[from] == '\'' { quoted = !quoted }
+        else if !quoted && (b[from] == '#' || b[from] == '0' || (b[from] == '.' && from + 1 < b.len() && (b[from + 1] == '#' || b[from + 1] == '0'))) { break }
+        from += 1
+    }
+    let to = from
+    while to < b.len() && (b[to] == '#' || b[to] == '0' || b[to] == ',' || b[to] == '.' || b[to] == '?') { to += 1 }
+    if to + 1 < b.len() && to > from && b[to] == 'E' && b[to + 1] == '+' {
+        to += 2
+        while to < b.len() && b[to] == '0' { to += 1 }
+    }
+    let (left, right): (str, str) = (t[0..from].clone(), t[to..].clone())
+    "${beside(left, currency)}${t[from..to]}${beside(right, currency)}"
+}
+
+/// Functions by the numbers Numbers gives them, under the names used here.
+priv const APPLE_FUNCTIONS: [str; 25] = [
+    "1 ABS,2 ACCRINT,3 ACCRINTM,4 ACOS,5 ACOSH,6 ADDRESS,7 AND,8 AREAS,9 ASIN,10 ASINH,11 ATAN,12 ATAN2,13 ATANH,14 AVEDEV,15 AVERAGE,16 AVERAGEA,17 CEILING,18 CHAR,19 CHOOSE"
+    "20 CLEAN,21 CODE,22 COLUMN,23 COLUMNS,24 COMBIN,25 CONCATENATE,26 CONFIDENCE,27 CORREL,28 COS,29 COSH,30 COUNT,31 COUNTA,32 COUNTBLANK,33 COUNTIF,34 COUPDAYBS,35 COUPDAYS"
+    "36 COUPDAYSNC,37 COUPNUM,38 COVAR,39 DATE,40 DATEDIF,41 DAY,42 DB,43 DDB,44 DEGREES,45 DISC,46 DOLLAR,47 EDATE,48 EVEN,49 EXACT,50 EXP,51 FACT,52 FALSE,53 FIND,54 FIXED"
+    "55 FLOOR,56 FORECAST,57 FV,58 GCD,59 HLOOKUP,60 HOUR,61 HYPERLINK,62 IF,63 INDEX,64 INDIRECT,65 INT,66 INTERCEPT,67 IPMT,68 IRR,69 ISBLANK,70 ISERROR,71 ISEVEN,72 ISODD"
+    "73 ISPMT,74 LARGE,75 LCM,76 LEFT,77 LEN,78 LN,79 LOG,80 LOG10,81 LOOKUP,82 LOWER,83 MATCH,84 MAX,85 MAXA,86 MEDIAN,87 MID,88 MIN,89 MINA,90 MINUTE,91 MIRR,92 MOD,93 MODE"
+    "94 MONTH,95 MROUND,96 NOT,97 NOW,98 NPER,99 NPV,100 ODD,101 OFFSET,102 OR,103 PERCENTILE,104 PI,105 PMT,106 POISSON,107 POWER,108 PPMT,109 PRICE,110 PRICEDISC,111 PRICEMAT"
+    "112 PROB,113 PRODUCT,114 PROPER,115 PV,116 QUOTIENT,117 RADIANS,118 RAND,119 RANDBETWEEN,120 RANK,121 RATE,122 REPLACE,123 REPT,124 RIGHT,125 ROMAN,126 ROUND,127 ROUNDDOWN"
+    "128 ROUNDUP,129 ROW,130 ROWS,131 SEARCH,132 SECOND,133 SIGN,134 SIN,135 SINH,136 SLN,137 SLOPE,138 SMALL,139 SQRT,140 STDEV,141 STDEVA,142 STDEVP,143 STDEVPA"
+    "144 SUBSTITUTE,145 SUMIF,146 SUMPRODUCT,147 SUMSQ,148 SYD,149 T,150 TAN,151 TANH,152 TIME,153 TIMEVALUE,154 TODAY,155 TRIM,156 TRUE,157 TRUNC,158 UPPER,159 VALUE,160 VAR"
+    "161 VARA,162 VARP,163 VARPA,164 VDB,165 VLOOKUP,166 WEEKDAY,167 YEAR,168 SUM,185 EFFECT,186 NOMINAL,187 NORMDIST,188 NORMSDIST,189 NORMINV,190 NORMSINV,191 YIELD"
+    "192 YIELDDISC,193 YIELDMAT,194 DURATION,195 MDURATION,196 ERF,197 ERFC,198 STANDARDIZE,199 INTRATE,200 RECEIVED,201 CUMIPMT,202 CUMPRINC,203 EOMONTH,204 WORKDAY"
+    "205 MONTHNAME,206 WEEKNUM,207 DUR2HOURS,208 DUR2MINUTES,209 DUR2SECONDS,210 DUR2DAYS,211 DUR2WEEKS,212 DURATION.OF,213 EXPONDIST,214 YEARFRAC,215 ZTEST,216 SUMX2MY2"
+    "217 SUMX2PY2,218 SUMXMY2,219 SQRTPI,220 TRANSPOSE,221 DEVSQ,222 FREQUENCY,223 DELTA,224 FACTDOUBLE,225 GESTEP,226 PERCENTRANK,227 GAMMALN,228 DATEVALUE,229 GAMMADIST"
+    "230 GAMMAINV,231 SUMIFS,232 AVERAGEIFS,233 COUNTIFS,234 AVERAGEIF,235 IFERROR,236 DAYNAME,237 BESSELJ,238 BESSELY,239 LOGNORMDIST,240 LOGINV,241 TDIST,242 BINOMDIST"
+    "243 NEGBINOMDIST,244 FDIST,245 PERMUT,246 CHIDIST,247 CHITEST,248 TTEST,249 QUARTILE,250 MULTINOMIAL,251 CRITBINOM,252 DECIMAL,253 BASE,254 TINV,255 CONVERT,256 CHIINV"
+    "257 FINV,258 BETADIST,259 BETAINV,260 NETWORKDAYS,261 DAYS360,262 HARMEAN,263 GEOMEAN,264 DEC2HEX,265 DEC2BIN,266 DEC2OCT,267 BIN2HEX,268 BIN2DEC,269 BIN2OCT,270 OCT2BIN"
+    "271 OCT2DEC,272 OCT2HEX,273 HEX2BIN,274 HEX2DEC,275 HEX2OCT,276 LINEST,277 DUR2MILLISECONDS,278 STRIPDURATION,280 INTERSECT.RANGES,285 UNION.RANGES,286 SERIESSUM"
+    "287 POLYNOMIAL,288 WEIBULL,289 CONFIDENCE.T,290 COVARIANCE.S,291 MODE.MULT,292 PERCENTILE.EXC,293 PERCENTRANK.EXC,294 QUARTILE.EXC,295 RANK.AVG,296 FIND.CASEINSENSITIVE"
+    "297 PLAINTEXT,298 STOCK,299 STOCKH,300 CURRENCY,301 CURRENCYH,302 CURRENCYCONVERT,303 CURRENCYCODE,304 ISNUMBER,305 ISTEXT,306 ISDATE,309 MAXIFS,310 MINIFS,311 XIRR"
+    "312 XNPV,313 IFS,314 XLOOKUP,315 XMATCH,316 SUBTOTAL,317 COUNTMATCHES,318 TEXTBEFORE,319 TEXTBETWEEN,320 TEXTAFTER,321 REGEX,322 REFERENCE.NAME,323 FORMULATEXT"
+    "324 REGEX.EXTRACT,325 GETPIVOTDATA,328 TEXTJOIN,329 CONCAT,330 BITAND,331 BITOR,332 BITXOR,333 BITLSHIFT,334 BITRSHIFT,335 ISOWEEKNUM,336 SWITCH,338 SEQUENCE"
+    "341 ARRAYTOTEXT,342 FILTER,343 SORT,344 SORTBY,345 UNIQUE,346 RANDARRAY,347 TEXTSPLIT,348 TOCOL,349 TOROW,350 TAKE,351 DROP,352 EXPAND,353 CHOOSEROWS,354 CHOOSECOLS"
+    "355 HSTACK,356 VSTACK,357 WRAPCOLS,358 WRAPROWS,359 MDETERM,360 MINVERSE,361 MMULT,362 MUNIT,363 LET,364 LAMBDA,365 MAKEARRAY,366 MAP,367 REDUCE,368 SCAN,369 BYROW"
+    "370 BYCOL,371 ISOMITTED,372 LAMBDA.APPLY,373 ISNUMBER,374 ACOT,375 ACOTH,376 COT,377 COTH,378 CSC,379 CSCH,380 SEC,381 SECH,382 XOR,383 COMBINA,384 GAMMA,386 FISHER"
+    "387 FISHERINV,388 PERMUTATIONA,389 DAYS,390 PEARSON,391 RSQ"
+]
+
+priv fn two_sided(v: u64) -> i64 { if v >> 63 == 1 { -(0xFFFF_FFFF_FFFF_FFFF - v).to_i64() - 1 } else { v.to_i64() } }
+priv fn zigzag(v: u64) -> i64 { if v & 1 == 1 { -(v >> 1).to_i64() - 1 } else { (v >> 1).to_i64() } }
+
+/// `A1`, `$A$1`, or nothing if it is off the sheet.
+priv fn cell_text(row: i64, col: i64, fixed_row: bool, fixed_col: bool) -> Option<str> {
+    if row < 0 || col < 0 || row >= calc.MAX_ROWS.to_i64() || col >= calc.MAX_COLS.to_i64() { return .None }
+    let out: str = if fixed_col { "$$" } else { "" }
+    calc.push_col(mut out, col.to_u32())
+    if fixed_row { out.push("$$") }
+    out.push("${row + 1}")
+    .Some(out)
+}
+
+/// One end of an area along one axis, or nothing if it takes in everything. Fixed ends are in one
+/// list, and ends that move with the formula in the other, as steps from `base`.
+priv fn Iwa.edge(f: Iwa, tract: Part, axis: u64, fixed: bool, base: u64, last: bool) -> Option<i64> {
+    let list = f.sub(tract, axis + 2)
+    let moving = f.sub(tract, axis)
+    let part = if fixed || !f.has(tract, axis) { list } else { moving }
+    let v = two_sided(f.num(part, if last && f.has(part, 2) { 2 } else { 1 }))
+    if fixed || !f.has(tract, axis) { return if part.to == part.from && !f.has(tract, axis + 2) || v == if axis == 1 { 0x7FFF } else { 0x7FFFFFFF } { .None } else { .Some(v) } }
+    .Some(base.to_i64() + std.num.clamp(v, -(1 << 40), 1 << 40))
+}
+
+/// Where a reference points, from a cell: one cell, a whole row or column, or an area.
+priv fn Apple.reference(a: Apple, n: Part, home: Table, row: u64, col: u64) -> str {
+    let t = home
+    let prefix: str = ""
+    if a.f.find(n, 28) is .Some(far) {
+        let key = a.f.uid4(a.f.sub(far.part, 1))
+        let found = false
+        for i in 0..a.tables.len() { if a.tables[i].key == key { t = a.tables[i]; prefix = "${a.names[i]}!"; found = true; break } }
+        if !found { return "#REF!" }
+        if t.tab == home.tab { prefix = "" }
+    }
+    // A whole column means its body, without headers and footers, and a whole row likewise.
+    let (top, left) = (t.heads.to_i64(), t.sides.to_i64())
+    let (bottom, right) = (t.rows.to_i64() - t.feet.to_i64() - 1, t.cols.to_i64() - 1)
+    if bottom < top { top = 0; bottom = t.rows.to_i64() - 1 }
+    if right < left { left = 0 }
+    let (r0, r1, c0, c1): (i64, i64, i64, i64) = (0, 0, 0, 0)
+    let fixed = (false, false, false, false)
+    if a.f.find(n, 40) is .Some(tract) {
+        let bits = a.f.sub(n, 33)
+        fixed = (a.f.num(bits, 1) == 1, a.f.num(bits, 2) == 1, a.f.num(bits, 3) == 1, a.f.num(bits, 4) == 1)
+        let whole_row = a.f.edge(tract.part, 2, fixed.0, row, false)
+        let whole_col = a.f.edge(tract.part, 1, fixed.1, col, false)
+        r0 = whole_row ?? top
+        c0 = whole_col ?? left
+        r1 = if whole_row.is_none() { bottom } else { a.f.edge(tract.part, 2, fixed.2, row, true) ?? bottom }
+        c1 = if whole_col.is_none() { right } else { a.f.edge(tract.part, 1, fixed.3, col, true) ?? right }
+    } else {
+        let r = a.f.sub(n, 27)
+        let c = a.f.sub(n, 26)
+        let (has_row, has_col) = (a.f.has(n, 27), a.f.has(n, 26))
+        if !has_row && !has_col { return "#REF!" }
+        let (row_fixed, col_fixed) = (a.f.num(r, 2) == 1, a.f.num(c, 2) == 1)
+        let at_row = zigzag(a.f.num(r, 1)) + if row_fixed { 0 } else { row.to_i64() }
+        let at_col = zigzag(a.f.num(c, 1)) + if col_fixed { 0 } else { col.to_i64() }
+        if has_row && has_col { return if cell_text(at_row, at_col, row_fixed, col_fixed) is .Some(x) { "$prefix$x" } else { "#REF!" } }
+        fixed = (row_fixed, col_fixed, row_fixed, col_fixed)
+        r0 = if has_row { at_row } else { top }
+        r1 = if has_row { at_row } else { bottom }
+        c0 = if has_col { at_col } else { left }
+        c1 = if has_col { at_col } else { right }
+    }
+    let Some(from) = cell_text(r0, c0, fixed.0, fixed.1) else { return "#REF!" }
+    let Some(to) = cell_text(r1, c1, fixed.2, fixed.3) else { return "#REF!" }
+    if from == to { "$prefix$from" } else { "$prefix$from:$to" }
+}
+
+/// A formula's text, without its `=`. The file keeps it as steps for a stack machine, with brackets
+/// as steps of their own.
+priv fn Apple.formula(a: Apple, steps: Part, t: Table, row: u64, col: u64) -> Option<str> {
+    let stack: Vec<str> = []
+    for n in a.f.all(steps, 1) {
+        let kind = a.f.num(n, 1)
+        match kind {
+            k if k >= 1 && k <= 12 => {
+                let y = stack.try_pop() ?? return .None
+                let x = stack.try_pop() ?? return .None
+                let sign = ["+", "-", "*", "/", "^", "&", ">", ">=", "<", "<=", "=", "<>"][kind - 1].clone()
+                stack.push("$x$sign$y")
+            }
+            13 => { let x = stack.try_pop() ?? return .None; stack.push("-$x") }
+            14 | 26 | 32 | 33 | 34 | 35 => {}
+            15 => { let x = stack.try_pop() ?? return .None; stack.push("$x%") }
+            16 => {
+                let args = popped(mut stack, a.f.num(n, 3))?
+                stack.push(called(a.functions.lookup(a.f.num(n, 2))?, args))
+            }
+            17 => {
+                let x = if a.f.has(n, 43) { tens(a.f.num(n, 42), a.f.num(n, 43)) } else { a.f.f64(n, 4) }
+                stack.push(calc.Content.Num(x).input())
+            }
+            18 => stack.push(if a.f.num(n, 5) == 1 { "TRUE" } else { "FALSE" })
+            23 => stack.push(if a.f.num(n, 10) == 1 { "TRUE" } else { "FALSE" })
+            19 => stack.push("\"${a.f.text(n, 6).replace("\"", "\"\"")}\"")
+            20 => {
+                let serial = EPOCH + a.f.f64(n, 7) / 86400.0
+                if !(serial > 0.0 && serial < 3e6) { return .None }
+                let (y, m, day) = calc.serial_date(serial.floor().to_i64())
+                stack.push("DATE($y,$m,$day)")
+            }
+            21 => {
+                // Weeks, days, hours, minutes, seconds, thousandths.
+                let per: f64 = match a.f.num(n, 9) { 1 => 7.0, 2 => 1.0, 4 => 1.0 / 24.0, 8 => 1.0 / 1440.0, 16 => 1.0 / 86400.0, 32 => 1.0 / 86400000.0, _ => return .None }
+                stack.push(calc.Content.Num(a.f.f64(n, 8) * per).input())
+            }
+            22 => stack.push("")
+            24 => {
+                let across = a.f.num(n, 11)
+                let rows: Vec<str> = []
+                for _ in 0..std.num.min(a.f.num(n, 12), 100_000) { rows.push(joined(popped(mut stack, across)?, ",")) }
+                rows.reverse()
+                stack.push("{${joined(rows, ";")}}")
+            }
+            25 => { let args = popped(mut stack, a.f.num(n, 13))?; stack.push("(${joined(args, ",")})") }
+            27 | 28 | 36 | 63 | 64 | 65 | 67 => stack.push(a.reference(n, t, row, col))
+            29 | 45 => {
+                let y = stack.try_pop() ?? return .None
+                let x = stack.try_pop() ?? return .None
+                // `T!A1:T!B2` is written `T!A1:B2`.
+                if (try x.rfind("!")) is .Ok(i) && y.starts_with(x[0..i + 1]) { y = y[i + 1..].clone() }
+                stack.push("$x:$y")
+            }
+            30 | 46 => stack.push("#REF!")
+            _ => return .None
+        }
+    }
+    if stack.len() == 1 { stack.try_pop() } else { .None }
+}
+
+/// The last `n` things on the stack, in the order they went on.
+priv fn popped(mut stack: Vec<str>, n: u64) -> Option<Vec<str>> {
+    if n > stack.len() { return .None }
+    let out: Vec<str> = []
+    for _ in 0..n { out.push(stack.try_pop()?) }
+    out.reverse()
+    .Some(out)
+}
+
+/// A call. Lengths of time are days here, where Numbers has a type for them, so the functions that
+/// turn one into the other become sums.
+priv fn called(name: str, args: Vec<str>) -> str {
+    let one = args.len() == 1
+    match name {
+        "DUR2WEEKS" if one => "(${args[0]})/7"
+        "DUR2DAYS" | "STRIPDURATION" if one => "(${args[0]})"
+        "DUR2HOURS" if one => "(${args[0]})*24"
+        "DUR2MINUTES" if one => "(${args[0]})*1440"
+        "DUR2SECONDS" if one => "(${args[0]})*86400"
+        "DUR2MILLISECONDS" if one => "(${args[0]})*86400000"
+        "MONTHNAME" if one => "TEXT(DATE(2000,${args[0]},1),\"mmmm\")"
+        "DAYNAME" if one => "TEXT(${args[0]},\"dddd\")"
+        "DURATION.OF" => {
+            let terms: Vec<str> = []
+            for i in 0..std.num.min(args.len(), 6) {
+                if !args[i].is_empty() { terms.push("(${args[i]})${["*7", "", "/24", "/1440", "/86400", "/86400000"][i]}") }
+            }
+            "(${if terms.is_empty() { "0" } else { joined(terms, "+") }})"
+        }
+        _ => "$name(${joined(args, ",")})"
+    }
+}

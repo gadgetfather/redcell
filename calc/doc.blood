@@ -300,7 +300,7 @@ pub fn Doc.redo(mut d: Doc) -> Option<Area> {
 }
 
 /// Makes the last `n` edits undo as one.
-fn Doc.join(mut d: Doc, n: u64) {
+pub fn Doc.join(mut d: Doc, n: u64) {
     let steps: Vec<Step> = []
     let last = std.num.min(n, d.done.len())
     if last < 2 { return }
