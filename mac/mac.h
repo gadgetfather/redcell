@@ -26,6 +26,10 @@ uint64_t redcell_face_name(const uint8_t *family, uint64_t len, uint32_t look, u
 uint64_t redcell_face_load(const uint8_t *family, uint64_t len, uint32_t look);
 void redcell_face_take(uint8_t *out, uint64_t room);
 
+// Takes the lock file at `path`, making it if need be, until the app ends. Answers 1, or 0 when another
+// app has it or it can't be made.
+int32_t redcell_claim(const uint8_t *path, uint64_t len);
+
 // The number of a chosen line, or -1 when there are no more.
 int32_t redcell_menu_next(void);
 

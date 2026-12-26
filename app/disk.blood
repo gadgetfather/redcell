@@ -26,7 +26,8 @@ fn leave(mut s: State, next: Next) {
 /// Puts another document in the window.
 fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
     let now = s.doc.book.now
-    s = State { doc: move d, path: path.clone(), look: s.look, dark: s.dark, paper: s.paper, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
+    let keeper = std.mem.replace(mut s.keeper, Keeper {})
+    s = State { doc: move d, keeper: move keeper, path: path.clone(), look: s.look, dark: s.dark, paper: s.paper, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
     s.doc.tick(now)
     s.tab = s.doc.book.tabs()[0]
     let first = calc.Pos.on(s.tab, 0, 0)
@@ -164,6 +165,7 @@ fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, 
         }
         .Save { path, then } => { s.agreed = path.clone(); finish_save(mut s, path, then) }
         .SaveThen { then, elsewhere } => save(mut s, elsewhere, then)
+        .Recover(open) => recover(mut s, open)
         .Go(.New) => s.show_doc(calc.Doc.new(), .None)
         .Go(.Open) => {
             let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {

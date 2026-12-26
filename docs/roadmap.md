@@ -19,7 +19,7 @@
 
 Everyday things that people coming from Apple Numbers would miss first, in build order.
 
-- [ ] Saving by itself, so a crash loses nothing
+- [x] Copies of unsaved work every few seconds, so it comes back after a crash
 - [ ] Opening files from the Finder and the Dock, and a list of recent files
 - [ ] Hiding sheets
 - [ ] Comments on cells

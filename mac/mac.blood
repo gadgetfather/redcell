@@ -49,11 +49,19 @@ priv fn face_data(family: str, bold: bool, italic: bool) -> Vec<u8> needs { Face
 pub service Desk {
     fn print(pdf: [u8], title: [u8]) -> i32
     fn face(family: str, bold: bool, italic: bool) -> Vec<u8>
+    /// Takes a lock file for as long as the app runs, unless another app has it.
+    fn claim(path: str) -> bool
 }
 
-pub layer Desk.Live: Desk needs { Printer, Faces } {
+pub layer Desk.Live: Desk needs { Printer, Faces, Locks } {
+    fn claim(path: str) -> bool { Locks.claim(std.bytes.of_str(path)) == 1 }
     fn face(family: str, bold: bool, italic: bool) -> Vec<u8> { face_data(family, bold, italic) }
     fn print(pdf: [u8], title: [u8]) -> i32 { Printer.print_pdf(pdf, title) }
+}
+
+pub extern service Locks {
+    @target(os = "macos", os = "linux")
+    fn claim(path: [u8]) -> i32 = "redcell_claim"
 }
 
 pub extern service Printer {

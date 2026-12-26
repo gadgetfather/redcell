@@ -5,6 +5,7 @@ namespace redcell
 layer NoPrinter: mac.Desk {
     fn print(_pdf: [u8], _title: [u8]) -> i32 { -1 }
     fn face(_family: str, _bold: bool, _italic: bool) -> Vec<u8> { [] }
+    fn claim(_path: str) -> bool { true }
 }
 
 fn settle(mut s: State) -> bool needs { std.sys.Fs, ui.desktop.Host, mac.Desk } {

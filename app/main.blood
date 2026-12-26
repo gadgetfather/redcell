@@ -2,7 +2,7 @@
 namespace redcell
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.System, mac.Printer, mac.Faces, mac.Desk.Live } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.System, mac.Printer, mac.Faces, mac.Desk.Live, mac.Locks } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.
@@ -32,10 +32,12 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             if !s.still { shell.on_close(.CloseWindow) }
             if bar_fd >= 0 { shell.fd(bar_fd, .Wake) }
             shell.every("clock", std.time.seconds(20), .Wake)
+            if s.wants_copy() { shell.every("copy", std.time.seconds(5), .Wake) }
         }, { _w, s, mut v => draw(s, mut v) }, update) {
             if !started {
                 started = true
                 let _ = r.send(mut s, ui.app.MAIN, .Start, update)
+                if !s.still { let own = own_folder(std.sys.Env.var("HOME") ?? ""); if !own.is_empty() { start_keeping(mut s, "$own/Recovery") } }
                 if !s.still { bar_fd = mac.Bar.install(std.bytes.of_str(bar_menus(s).spec)) }
             }
             if bar_fd >= 0 {
@@ -53,6 +55,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             // Once a minute is as often as a spreadsheet shows the time change.
             if (now * 1440.0).floor() != (ticked * 1440.0).floor() { ticked = now; s.doc.tick(now); r.invalidate_all() }
             fit_faces(mut r, mut s, mut known, mut shown)
+            keep(mut s, now)
             if s.asks.is_empty() { continue }
             let asks = std.mem.replace(mut s.asks, [])
             for a in asks {

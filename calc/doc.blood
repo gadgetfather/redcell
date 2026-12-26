@@ -102,6 +102,12 @@ pub fn Doc.is_changed(d: Doc) -> bool { last_id(d) != d.saved_id }
 
 pub fn Doc.mark_saved(mut d: Doc) { d.saved_id = last_id(d) }
 
+/// Makes the document count as changed, though nothing was done to it here.
+pub fn Doc.mark_unsaved(mut d: Doc) { d.saved_id = u64.MAX }
+
+/// The number of the last change, which no other change to this document has.
+pub fn Doc.change(d: Doc) -> u64 { last_id(d) }
+
 priv fn last_id(d: Doc) -> u64 { if d.done.is_empty() { 0 } else { d.done[d.done.len() - 1].id } }
 
 priv fn put_cells(mut d: Doc, cells: Vec<Saved>) {
