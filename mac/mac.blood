@@ -17,6 +17,8 @@ pub extern service System {
     fn dark() -> i32 = "redcell_is_dark"
     @target(os = "macos", os = "linux")
     fn paper() -> u32 = "redcell_paper"
+    @target(os = "macos", os = "linux")
+    fn dates() -> u32 = "redcell_dates"
 }
 
 /// Files that the Finder or the Dock asks the app to open.

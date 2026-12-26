@@ -16,6 +16,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
         if file_argument(args) is .Some(path) { open_path(mut s, path) }
         if after(args, "--show") is .Some(name) { pose(mut s, name) }
         let started = false
+        let written = if s.still { 0 } else { mac.System.dates() }
+        let way = calc.DateWay { first: (written >> 8).to_u8(), mark: if written == 0 { '/' } else { (written & 127).to_u8() } }
         let ticked = clock_now()
         // The menu bar tells this file when someone chose a line, and holds a tick or grey for each.
         let bar_fd: i32 = -1
@@ -58,6 +60,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
                 if s.dialog.is_none() && s.asks.is_empty() && mac.next_file() is .Some(path) { s.coming = path; leave(mut s, .Coming); r.invalidate_all() }
             }
             if follow_mac(mut s) { r.invalidate_all() }
+            s.doc.way = way
             let now = clock_now()
             // Once a minute is as often as a spreadsheet shows the time change.
             if (now * 1440.0).floor() != (ticked * 1440.0).floor() { ticked = now; s.doc.tick(now); r.invalidate_all() }

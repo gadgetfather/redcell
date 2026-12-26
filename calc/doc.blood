@@ -63,6 +63,10 @@ pub struct Doc {
     priv saved_id: u64 = 0
     /// What an opened file had that this document cannot hold, in words for a person.
     pub losses: Vec<str> = []
+    /// How the person at the keyboard writes dates.
+    pub way: DateWay = DateWay {}
+    /// It came from a plain table, which gets its dates back the way they were written.
+    pub from_table: bool = false
 }
 
 pub fn Doc.new() -> Doc { Doc { book: Book.new() } }

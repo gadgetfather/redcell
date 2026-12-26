@@ -196,6 +196,23 @@ int32_t redcell_is_dark(void) {
     }
 }
 
+uint32_t redcell_dates(void) {
+    @autoreleasepool {
+        NSDateFormatter *short_date = [NSDateFormatter new];
+        short_date.dateStyle = NSDateFormatterShortStyle;
+        short_date.timeStyle = NSDateFormatterNoStyle;
+        uint32_t first = 0;
+        NSString *format = short_date.dateFormat;
+        for (NSUInteger i = 0; i < format.length; i++) {
+            unichar c = [format characterAtIndex:i];
+            if (c == 'M' || c == 'L') c = 'm';
+            if (c == 'y' || c == 'm' || c == 'd') { if (!first) first = c; }
+            else if (first) return first << 8 | (c == '-' || c == '.' ? c : '/');
+        }
+        return 0;
+    }
+}
+
 int32_t redcell_menu_next(void) {
     int32_t number = -1;
     if (g_pipe[0] < 0 || read(g_pipe[0], &number, sizeof number) != (ssize_t)sizeof number) return -1;

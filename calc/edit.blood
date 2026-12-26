@@ -35,14 +35,14 @@ pub fn Patch.on(p: Patch, s: Style) -> Style {
 
 /// Puts typed text in a cell. Answers why not, if the cell's input rule refuses it.
 pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
-    let t = parse_input(text)
+    let t = parse_input_as(text, d.way)
     // In a cell of percentages 15 is 15%, and 0.15 is too, as in Excel.
     if t.format.is_none() && t.content is .Num(x) && x.abs() >= 1.0 && d.style(p).format is .Percent { t.content = .Num(x / 100.0) }
     if d.refusal(p, t.content) is .Some(why) { return .Some(why) }
     if t.content == d.book.content(p) { return .None }
     let own = d.book.look(p)
     let style = d.style(p)
-    let new = if t.content is .Formula(src) { d.formula_style(p, src, style) } else { t.restyle(style) }
+    let new = if t.content is .Formula(src) { d.formula_style(p, src, style) } else { d.book.restyle(t, style) }
     let look = if new != style { d.book.look_of(new) } else { own }
     let _ = d.apply([.Cells([Saved { pos: p, content: t.content.clone(), look }])], Area.of(p, p))
     if d.book.spill_at(p) is .Some(a) && a.cols() > 1 && t.content is .Formula(src) {
@@ -463,9 +463,10 @@ pub fn Doc.paste_text(mut d: Doc, at: Pos, text: str) -> Option<Area> {
         for j in 0..rows[i].len() {
             if at.row.to_u64() + i >= MAX_ROWS || at.local_col().to_u64() + j >= MAX_COLS { return .None }
             let p = Pos.new(at.row + i.to_u32(), at.col + j.to_u32())
-            let t = parse_input(rows[i][j])
+            let t = parse_input_as(rows[i][j], d.way)
             let style = d.style(p)
-            let look = if t.restyle(style) != style { d.book.look_of(t.restyle(style)) } else { d.book.look(p) }
+            let new = d.book.restyle(t, style)
+            let look = if new != style { d.book.look_of(new) } else { d.book.look(p) }
             cells.push(Saved { pos: p, content: t.content, look })
             area = area.union(Area.of(p, p))
         }
@@ -630,7 +631,7 @@ pub fn Doc.replace(mut d: Doc, places: Vec<Pos>, q: Query, with: str) -> u64 {
         let text = old.input()
         let new = replaced(text, q, with)
         if new == text { continue }
-        cells.push(Saved { pos: p, content: parse_input(new).content, look: d.book.look(p) })
+        cells.push(Saved { pos: p, content: parse_input_as(new, d.way).content, look: d.book.look(p) })
         area = area.union(Area.of(p, p))
     }
     let n = cells.len()

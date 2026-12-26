@@ -21,6 +21,7 @@ uint64_t redcell_face_name(const uint8_t *family, uint64_t len, uint32_t look, u
 }
 int32_t redcell_is_dark(void) { return 0; }
 uint32_t redcell_paper(void) { return 0; }
+uint32_t redcell_dates(void) { return 0; }
 uint64_t redcell_face_load(const uint8_t *family, uint64_t len, uint32_t look) { (void)family; (void)len; (void)look; return 0; }
 void redcell_face_take(uint8_t *out, uint64_t room) { (void)out; (void)room; }
 void redcell_files_watch(void) {}

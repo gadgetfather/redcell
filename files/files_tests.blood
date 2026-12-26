@@ -142,6 +142,10 @@ test "filter rules hide rows, and come back from files" {
         if c.0.len() < 3 && !(c.0[0].1 is .Unique) && !(c.0[0].1 is .Equal(_)) { assert excel.sheet(0).filter == d.sheet(0).filter }
     }
     assert save_losses(d, .Xlsx).len() == 1
+    let sheet = d.layout(0)
+    sheet.charts.push(d.new_chart(area, .Bar))
+    let _ = d.set_sheet(0, sheet, area)
+    assert save_losses(d, .Csv) == ["Formatting is not saved.", "Charts are not saved.", "Filters are not saved."]
 }
 
 /// The first column of the rows that show, under the header.
@@ -149,4 +153,13 @@ fn left_in(d: calc.Doc) -> str {
     let out: Vec<str> = []
     for r in 1u32..7 { let l = d.sheet(0).rows.line(r); if !l.hidden && !l.filtered { out.push(d.shown(calc.Pos.new(r, 0))) } }
     std.text.join(out, " ")
+}
+
+test "dates in tables are read when the month is plain to see, and go back the same" {
+    let text = "a,b,c,d,e\r\n5/6/2026,5/6/2026,6/25/2026,26 Dec 2026,6:35 PM\r\n26/06/2026,7/8/2026,1/2/2026,1 Jan 2025,14:30\r\n"
+    let d = open(std.bytes.of_str(text), "a.csv")?
+    for name in ["A2", "A3", "C2", "C3", "D2", "D3", "E2", "E3"] { if calc.parse_pos(name) is .Some(p) { assert d.book.value(p) is .Num(_) } }
+    for name in ["B2", "B3"] { if calc.parse_pos(name) is .Some(p) { assert d.book.value(p) is .Text(_) } }
+    assert d.book.value(calc.Pos.new(2, 2)) == .Num(calc.date_serial(2026, 1, 2).to_f64())
+    assert std.text.from_utf8_lossy(save(d, .Csv, 0)?) == text
 }

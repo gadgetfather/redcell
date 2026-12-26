@@ -23,10 +23,10 @@ test "typed text stays text" {
 
 test "typed times and dates in words" {
     let cases: [(str, str); 13] = [
-        ("14:30", "14:30:00"), ("6:35 PM", "18:35:00"), ("6:35pm", "18:35:00"), ("12:05 am", "00:05:00"), ("12 PM", "12:00:00")
-        ("14:30:05", "14:30:05"), ("2026-12-26 14:30", "2026-12-26 14:30:00"), ("2026-12-26T09:05:01", "2026-12-26 09:05:01")
-        ("2026-12-26 6:35 PM", "2026-12-26 18:35:00"), ("26 Dec 2026", "2026-12-26"), ("December 26, 2026", "2026-12-26")
-        ("1-May-2026", "2026-05-01"), ("Sept 9, 2026", "2026-09-09")
+        ("14:30", "14:30"), ("6:35 PM", "6:35 PM"), ("6:35pm", "6:35 PM"), ("12:05 am", "12:05 AM"), ("12 PM", "12:00 PM")
+        ("14:30:05", "14:30:05"), ("2026-12-26 14:30", "2026-12-26 14:30"), ("2026-12-26T09:05:01", "2026-12-26 09:05:01")
+        ("2026-12-26 6:35 PM", "2026-12-26 6:35 PM"), ("26 Dec 2026", "26 Dec 2026"), ("December 26, 2026", "December 26, 2026")
+        ("1-May-2026", "1-May-2026"), ("Sept 9, 2026", "Sep 9, 2026")
     ]
     for c in cases { std.test.assert_eq(c.0, parse_input(c.0).shown(), c.1) }
     for s in ["24:00", "14:60", "14:5", "13 PM", "0:30 am", "1:2:3:4", "14:30 xm", "31 Feb 2026", "26 Dec 26", "Dec 2026", "Dec 326, 2026", "a 26, 2026", "5/6/2026", "2026-12-26 x"] {
@@ -89,5 +89,34 @@ test "every date to 9999 survives the round trip" {
     for n in 0i64..2958466 {
         let (y, m, d) = serial_date(n)
         assert date_serial(y, m, d) == n
+    }
+}
+
+test "dates in numbers follow the person's country" {
+    let x = date_serial(2026, 6, 5).to_f64()
+    let cases: [(str, u8, u8, f64, str); 11] = [
+        ("5/6/2026", 'd', '/', x, "5/6/2026"), ("6/5/2026", 'm', '/', x, "6/5/2026"), ("05/06/26", 'd', '/', x, "05/06/26"), ("5.6.2026", 'd', '.', x, "5.6.2026")
+        ("5-6-2026", 'd', '/', x, "5-6-2026"), ("2026/6/5", 0, '/', x, "2026/6/5"), ("2026/06/05", 'd', '/', x, "2026/06/05"), ("26/6/5", 'y', '/', x, "26/6/5")
+        ("5/6/2026 14:30", 'd', '/', x + 14.5 / 24.0, "5/6/2026 14:30"), ("6/5/2026 2:30 PM", 'm', '/', x + 14.5 / 24.0, "6/5/2026 2:30 PM"), ("26/12/85", 'd', '/', date_serial(1985, 12, 26).to_f64(), "26/12/85")
+    ]
+    for c in cases {
+        let t = parse_input_as(c.0, DateWay { first: c.1, mark: c.2 })
+        std.test.assert_eq(c.0, t.shown(), c.4)
+        assert t.content is .Num(n) && (n - c.3).abs() < 1e-6
+    }
+    for s in ["13/13/2026", "31/2/2026", "5/6", "5/6/202", "5//2026", "5.6.2026", "5/6-2026", "5/6/2026/1", "0/6/2026"] { assert parse_input_as(s, DateWay { first: 'd' }).content == .Text(s.clone()) }
+    // The cell keeps its look, and is edited in the same order.
+    let d = Doc.new()
+    d.way = DateWay { first: 'd' }
+    let p = Pos.new(0, 0)
+    for t in ["26/12/2026", "26 Dec 2026", "26/12/2026 14:30:00"] {
+        let _ = d.clear(Area.of(p, p))
+        let _ = d.style_area(Area.of(p, p), Patch { format: .Some(.General) })
+        let _ = d.type_in(p, t)
+        std.test.assert_eq(t, d.shown(p), t)
+        let edit = d.edit_text(p)
+        std.test.assert_eq(t, edit, if t.contains("14") { t } else { "26/12/2026" })
+        let _ = d.type_in(p, edit)
+        std.test.assert_eq(t, d.shown(p), t)
     }
 }
