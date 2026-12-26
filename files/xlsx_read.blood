@@ -1,0 +1,2 @@
+namespace files
+pub fn read_xlsx(data: [u8]) -> calc.Doc fails { Error } { fail Error.Unknown }

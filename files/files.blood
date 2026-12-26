@@ -1,0 +1,87 @@
+/// Documents to files and back. `open` and `save` pick the format; each format has its own file here.
+namespace files
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// Redcell's own format: JSON that keeps everything. See `docs/format.md`.
+    Redcell
+    Xlsx
+    Csv
+    Tsv
+    /// Tables in Markdown, for reading. It cannot be opened again.
+    Markdown
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    /// The bytes are in no format this package reads.
+    Unknown
+    /// The file says it is this format but breaks its rules: where, in words.
+    Broken(str)
+    /// The file needs a password.
+    Locked
+    /// The format can be written but not read, or the other way round.
+    OneWay
+}
+
+/// What went wrong, for a person.
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Unknown => "Redcell can't read this kind of file."
+        .Broken(where_) => "This file is damaged: $where_."
+        .Locked => "This file has a password. Remove the password in the app that made it, then open it here."
+        .OneWay => "Redcell can write this kind of file but not open it."
+    }
+}
+
+/// The format a file name asks for.
+pub fn kind_of(path: str) -> Option<Kind> {
+    let dot = path.rfind(".") ?? return .None
+    let ending = std.text.ascii_lower_str(path[dot + 1..].clone())
+    match ending {
+        "redcell" | "json" => .Some(.Redcell)
+        "xlsx" | "xlsm" | "xltx" => .Some(.Xlsx)
+        "csv" => .Some(.Csv)
+        "tsv" | "tab" | "txt" => .Some(.Tsv)
+        "md" | "markdown" => .Some(.Markdown)
+        _ => .None
+    }
+}
+
+/// Whether saving in a format keeps all of a document.
+pub fn Kind.is_lossless(k: Kind) -> bool { k is .Redcell }
+
+/// Reads a document. The bytes decide the format; the name settles only what they leave open.
+/// What the document cannot hold is listed in its `losses`.
+pub fn open(data: [u8], path: str) -> calc.Doc fails { Error } {
+    if starts(data, "PK\x03\x04") { return read_xlsx(data)? }
+    // The container of old Excel files, and of new ones with a password.
+    if data.len > 8 && data[0] == 0xD0 && data[1] == 0xCF && data[2] == 0x11 && data[3] == 0xE0 { fail Error.Unknown }
+    match kind_of(path) {
+        .Some(.Redcell) => read_json(data)?
+        .Some(.Tsv) => read_table(data, '\t')?
+        .Some(.Csv) => read_table(data, 0)?
+        .Some(.Xlsx) => fail Error.Broken("it is not a workbook inside")
+        .Some(.Markdown) => fail Error.OneWay
+        .None => {
+            if data.len > 0 && (data[0] == '{' || data[0] == '[') { return read_json(data)? }
+            fail Error.Unknown
+        }
+    }
+}
+
+priv fn starts(data: [u8], with: str) -> bool {
+    let w = std.bytes.of_str(with)
+    data.len >= w.len() && data[0..w.len()] == w[..]
+}
+
+/// Writes a document. Formats that hold a single table take the tab `tab`.
+pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> {
+    match kind {
+        .Redcell => write_json(d)
+        .Xlsx => write_xlsx(d)
+        .Csv => write_table(d, tab, ',')
+        .Tsv => write_table(d, tab, '\t')
+        .Markdown => write_markdown(d)
+    }
+}

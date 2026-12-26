@@ -1,0 +1,14 @@
+/// File formats: reading and writing documents. Pure Blood: bytes in, bytes out.
+Package {
+    name: "files"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "calc" }
+        Dep { name: "csv", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

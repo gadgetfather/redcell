@@ -1,0 +1,155 @@
+/// Plain tables: CSV, tab-separated text and Markdown.
+namespace files
+
+/// Reads separated text. A `delimiter` of 0 finds out which one the file uses.
+pub fn read_table(data: [u8], delimiter: u8) -> calc.Doc fails { Error } {
+    let bytes = to_utf8(data)
+    let body = bytes.view_of()[csv.bom_len(bytes.view_of())..]
+    let mark = if delimiter == 0 { guess_delimiter(body) } else { delimiter }
+    let d = calc.Doc.new()
+    let row: u64 = 0
+    let long = false
+    let opts = csv.Options { delimiter: mark, ..csv.Options.rfc4180() }
+    let looks: Map<calc.Style, u32> = Map.new()
+    csv.for_each_record(body, opts, { _at, rec =>
+        if row >= calc.MAX_ROWS || rec.len() > calc.MAX_COLS { long = true; return }
+        for i in 0..rec.len() {
+            let field = rec.field(i)
+            if field.len == 0 { continue }
+            let p = calc.Pos.new(row.to_u32(), i.to_u32())
+            let t = calc.parse_input(std.text.from_utf8_lossy(field))
+            d.book.put(p, t.content)
+            if t.format.is_some() {
+                let style = t.restyle(calc.Style {})
+                let known = looks.get(style) ?? 0
+                if known == 0 { known = d.book.look_of(style); looks.insert(style, known) }
+                d.book.set_look(p, known)
+            }
+        }
+        row += 1
+    }) catch { e => fail Error.Broken("a quoted value in it never ends, near byte ${csv_at(e)}") }
+    if long { d.losses.push("This file has more rows or columns than a sheet can hold. The rest is left out.") }
+    let _ = d.book.recalc_all()
+    d
+}
+
+priv fn csv_at(e: csv.Error) -> u64 {
+    match e {
+        .UnclosedQuote { offset, .. } | .BareQuote { offset, .. } | .TrailingAfterQuote { offset, .. }
+        | .FieldTooLarge { offset, .. } | .TooManyFields { offset, .. } => offset
+    }
+}
+
+/// Text from older Windows apps comes as UTF-16 or Windows-1252.
+priv fn to_utf8(data: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if data.len >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) || (data[0] == 0xFE && data[1] == 0xFF)) {
+        let little = data[0] == 0xFF
+        let i: u64 = 2
+        let high: u32 = 0
+        while i + 1 < data.len {
+            let u = if little { data[i].to_u32() | (data[i + 1].to_u32() << 8) } else { data[i + 1].to_u32() | (data[i].to_u32() << 8) }
+            i += 2
+            if u >= 0xD800 && u < 0xDC00 { high = u; continue }
+            if u >= 0xDC00 && u < 0xE000 {
+                if high != 0 { let _ = out.push_scalar(0x10000 + ((high - 0xD800) << 10) + (u - 0xDC00)) }
+                high = 0
+                continue
+            }
+            let _ = out.push_scalar(u)
+        }
+        return out
+    }
+    if std.bytes.is_valid_utf8(data) { out.push_bytes(data); return out }
+    for b in data { let _ = out.push_scalar(from_1252(b)) }
+    out
+}
+
+fn from_1252(b: u8) -> u32 {
+    if b < 0x80 || b >= 0xA0 { return b.to_u32() }
+    let high: [u32; 32] = [
+        0x20AC, 0x81, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160, 0x2039, 0x152, 0x8D, 0x17D, 0x8F
+        0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178
+    ]
+    high[(b - 0x80).to_u64()]
+}
+
+/// The separator that shows up most in the first lines, outside quotes.
+priv fn guess_delimiter(data: [u8]) -> u8 {
+    let counts: [u64; 4] = [0, 0, 0, 0]
+    let quoted = false
+    for i in 0..std.num.min(data.len, 8192) {
+        let b = data[i]
+        if b == '"' { quoted = !quoted }
+        if quoted { continue }
+        match b { ',' => { counts[0] += 1 }, ';' => { counts[1] += 1 }, '\t' => { counts[2] += 1 }, '|' => { counts[3] += 1 }, _ => {} }
+    }
+    let best: u64 = 0
+    for i in 1..4u64 { if counts[i] > counts[best] { best = i } }
+    match best { 1 => ';', 2 => '\t', 3 => '|', _ => ',' }
+}
+
+/// What a cell puts in a table for another program: whole numbers and dates in a form that reads
+/// back, never rounded to what the cell shows.
+fn plain(d: calc.Doc, p: calc.Pos) -> str {
+    match d.book.value(p) {
+        .Num(x) => {
+            let style = d.style(p)
+            if d.book.is_dated(style) && x >= 0.0 && x <= calc.LAST_DATE {
+                let f: calc.Format = if x == x.trunc() { .Date } else if x < 1.0 { .Time } else { .DateTime }
+                return calc.Value.Num(x).show_as(calc.Style { format: f })
+            }
+            let s: str = ""
+            calc.push_general(mut s, x)
+            s
+        }
+        .Empty => ""
+        v => v.show_as(calc.Style {})
+    }
+}
+
+/// Writes one tab's values. Text that a spreadsheet would run as a formula stays as it is.
+pub fn write_table(d: calc.Doc, tab: u32, delimiter: u8) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let opts = csv.Options { delimiter, ..csv.Options.rfc4180() }
+    if d.used(calc.Area.all(tab)) is .Some(a) {
+        for row in a.r0..=a.r1 {
+            for col in a.c0..=a.c1 {
+                if col > a.c0 { out.push_byte(delimiter) }
+                csv.write_field(mut out, std.bytes.of_str(plain(d, calc.Pos.new(row, col))), opts)
+            }
+            out.push_str("\r\n")
+        }
+    }
+    out.into_vec()
+}
+
+/// Writes every tab with content as a heading and a table, as the cells show.
+pub fn write_markdown(d: calc.Doc) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for tab in d.book.tabs() {
+        let Some(a) = d.used(calc.Area.all(tab)) else { continue }
+        if !out.is_empty() { out.push_byte('\n') }
+        out.push_str("## ${d.book.tab_name(tab)}\n\n")
+        let first = true
+        for row in a.r0..=a.r1 {
+            if d.sheet(tab).rows.line(row).filtered { continue }
+            for col in a.c0..=a.c1 {
+                out.push_str("| ")
+                out.push_str(cell_markdown(d.shown(calc.Pos.new(row, col))))
+                out.push_byte(' ')
+            }
+            out.push_str("|\n")
+            if !first { continue }
+            first = false
+            for col in a.c0..=a.c1 {
+                let numbers = row < a.r1 && d.book.value(calc.Pos.new(row + 1, col)) is .Num(_)
+                out.push_str(if numbers { "| ---: " } else { "| --- " })
+            }
+            out.push_str("|\n")
+        }
+    }
+    out.into_vec()
+}
+
+priv fn cell_markdown(t: str) -> str { t.replace("\\", "\\\\").replace("|", "\\|").replace("\r", "").replace("\n", "<br>") }

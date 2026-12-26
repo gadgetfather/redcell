@@ -1,0 +1,610 @@
+/// Redcell's own format: one JSON document that keeps everything and reads well in a text editor,
+/// a diff or a program. `docs/format.md` describes it.
+namespace files
+
+pub const VERSION: u64 = 1
+
+priv struct Out { b: std.bytes.Bytes = std.bytes.Bytes.new(), first: bool = true, depth: u64 = 0 }
+
+priv fn Out.line(mut o: Out) {
+    if o.depth == 0 { return }
+    o.b.push_byte('\n')
+    for _i in 0..o.depth { o.b.push_str("  ") }
+}
+
+/// Starts a member, on its own line, or an item when `name` is empty.
+priv fn Out.key(mut o: Out, name: str) {
+    if !o.first { o.b.push_byte(',') }
+    o.first = false
+    o.line()
+    if !name.is_empty() { std.json.push_str(mut o.b, name); o.b.push_str(": ") }
+}
+
+/// The same within a line.
+priv fn Out.near(mut o: Out, name: str) {
+    if !o.first { o.b.push_str(", ") }
+    o.first = false
+    if !name.is_empty() { std.json.push_str(mut o.b, name); o.b.push_str(": ") }
+}
+
+priv fn Out.open(mut o: Out, b: u8) { o.b.push_byte(b); o.first = true; o.depth += 1 }
+
+priv fn Out.shut(mut o: Out, b: u8) {
+    o.depth -= 1
+    if !o.first { if o.depth == 0 { o.b.push_byte('\n') } else { o.line() } }
+    o.b.push_byte(b)
+    o.first = false
+}
+
+priv fn Out.str(mut o: Out, name: str, v: str) { o.near(name); std.json.push_str(mut o.b, v) }
+priv fn Out.num(mut o: Out, name: str, v: f64) { o.near(name); push_num(mut o.b, v) }
+priv fn Out.yes(mut o: Out, name: str, v: bool) { if v { o.near(name); o.b.push_str("true") } }
+priv fn Out.color(mut o: Out, name: str, c: Option<u32>) { if c is .Some(rgb) { o.str(name, hex(rgb)) } }
+
+fn hex(rgb: u32) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('#')
+    b.push_hex(rgb.to_u64(), 6, .Lower)
+    b.into_str_lossy()
+}
+
+fn from_hex(s: str) -> Option<u32> {
+    if s.len() != 7 || s.byte(0) != '#' { return .None }
+    hex_value(s[1..])
+}
+
+/// Reads up to eight hex digits.
+fn hex_value(s: str) -> Option<u32> {
+    if s.is_empty() || s.len() > 8 { return .None }
+    let n: u32 = 0
+    for i in 0..s.len() {
+        let b = std.text.ascii_lower(s.byte(i))
+        let d = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
+        n = (n << 4) | d.to_u32()
+    }
+    .Some(n)
+}
+
+/// A number in the fewest digits that read back the same.
+fn push_num(mut out: std.bytes.Bytes, x: f64) {
+    if !x.is_finite() { out.push_byte('0'); return }
+    let s: str = ""
+    s.push_f64_shortest_compact(x)
+    out.push_str(s)
+}
+
+priv fn format_name(f: calc.Format) -> str {
+    match f {
+        .General => "general", .Number => "number", .Currency => "currency", .Percent => "percent"
+        .Date => "date", .Time => "time", .DateTime => "datetime", .Code => "code"
+    }
+}
+
+priv fn write_style(mut o: Out, d: calc.Doc, s: calc.Style) {
+    o.b.push_byte('{')
+    o.first = true
+    o.yes("bold", s.bold)
+    o.yes("italic", s.italic)
+    o.yes("underline", s.underline)
+    o.yes("strike", s.strike)
+    o.yes("wrap", s.wrap)
+    if s.size != 0 { o.num("size", s.size.to_f64()) }
+    if s.font != 0 { o.str("font", d.book.font_at(s.font)) }
+    match s.align { .Auto => {}, .Left => o.str("align", "left"), .Center => o.str("align", "center"), .Right => o.str("align", "right") }
+    match s.valign { .Auto => {}, .Top => o.str("valign", "top"), .Middle => o.str("valign", "middle"), .Bottom => o.str("valign", "bottom") }
+    if s.format is .Code { o.str("format", d.book.code_at(s.code)); o.yes("custom", true) } else if !(s.format is .General) { o.str("format", format_name(s.format)) }
+    if s.decimals != 2 { o.num("decimals", s.decimals.to_f64()) }
+    if s.currency != '$' { let c: str = ""; c.push_scalar(s.currency); o.str("currency", c) }
+    o.color("fill", s.fill)
+    o.color("color", s.ink)
+    o.color("borderTop", s.top)
+    o.color("borderRight", s.right)
+    o.color("borderBottom", s.bottom)
+    o.color("borderLeft", s.left)
+    o.b.push_byte('}')
+    o.first = false
+}
+
+priv fn write_axis(mut o: Out, a: calc.Axis, looks: Map<u32, u32>, rows: bool) {
+    let shown: Vec<calc.Line> = a.lines()
+    let listed: Set<u32> = Set.new()
+    for l in shown { let _ = listed.insert(l.ix) }
+    let more: Vec<u32> = []
+    for ix in looks.keys() { if !listed.contains(ix) { more.push(ix) } }
+    for ix in more { shown.push(calc.Line { ix }) }
+    shown.sort_by({ x, y => x.ix.cmp(y.ix) })
+    if !shown.any({ l => l.size > 0.0 || l.hidden || looks.contains(l.ix) }) { return }
+    o.key(if rows { "rows" } else { "columns" })
+    o.open('[')
+    for l in shown {
+        let look = looks.get(l.ix) ?? 0
+        // Rows a filter hides are worked out again from the filter.
+        if l.size == 0.0 && !l.hidden && look == 0 { continue }
+        o.key("")
+        o.b.push_byte('{')
+        o.first = true
+        if rows { o.num("row", l.ix.to_f64() + 1.0) } else { let c: str = ""; calc.push_col(mut c, l.ix); o.str("column", c) }
+        if l.size > 0.0 { o.num(if rows { "height" } else { "width" }, l.size.to_f64()) }
+        o.yes("hidden", l.hidden)
+        if look != 0 { o.num("style", look.to_f64()) }
+        o.b.push_byte('}')
+        o.first = false
+    }
+    o.shut(']')
+}
+
+priv fn strings(mut o: Out, name: str, list: Vec<str>) {
+    o.near(name)
+    o.b.push_byte('[')
+    for i in 0..list.len() { if i > 0 { o.b.push_str(", ") }; std.json.push_str(mut o.b, list[i]) }
+    o.b.push_byte(']')
+}
+
+priv fn write_value(mut b: std.bytes.Bytes, v: calc.Value) {
+    match v {
+        .Num(x) => push_num(mut b, x)
+        .Bool(x) => b.push_str(if x { "true" } else { "false" })
+        .Text(t) => std.json.push_str(mut b, t)
+        _ => b.push_str("null")
+    }
+}
+
+/// The document as text. The same document always gives the same bytes, with one cell to a line.
+pub fn write_json(d: calc.Doc) -> Vec<u8> {
+    let o = Out {}
+    // Only the styles in use, numbered from 1 in the order they appear.
+    let slots: Map<u32, u32> = Map.new()
+    let styles: Vec<u32> = []
+    for tab in d.book.tabs() {
+        for item in d.sheet(tab).col_looks { note_style(mut slots, mut styles, item.1) }
+        d.book.each_used(calc.Area.all(tab)) { p => note_style(mut slots, mut styles, d.book.look(p)) }
+    }
+    o.open('{')
+    o.key("format"); std.json.push_str(mut o.b, "redcell")
+    o.key("version"); o.b.push_u64(VERSION)
+    if !styles.is_empty() {
+        o.key("styles")
+        o.open('[')
+        for look in styles { o.key(""); write_style(mut o, d, d.book.style_at(look)) }
+        o.shut(']')
+    }
+    o.key("sheets")
+    o.open('[')
+    for tab in d.book.tabs() { o.key(""); write_sheet(mut o, d, tab, slots) }
+    o.shut(']')
+    o.shut('}')
+    o.b.push_byte('\n')
+    let out = move o.b
+    out.into_vec()
+}
+
+priv fn note_style(mut slots: Map<u32, u32>, mut styles: Vec<u32>, look: u32) {
+    if look == 0 || slots.contains(look) { return }
+    styles.push(look)
+    slots.insert(look, styles.len().to_u32())
+}
+
+priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
+    let s = d.layout(tab)
+    o.open('{')
+    o.key("name"); std.json.push_str(mut o.b, d.book.tab_name(tab))
+    if s.frozen_rows > 0 { o.key("frozenRows"); o.b.push_u64(s.frozen_rows.to_u64()) }
+    if s.frozen_cols > 0 { o.key("frozenColumns"); o.b.push_u64(s.frozen_cols.to_u64()) }
+    if s.rows.normal != calc.ROW_HEIGHT { o.key("rowHeight"); push_num(mut o.b, s.rows.normal.to_f64()) }
+    if s.cols.normal != calc.COL_WIDTH { o.key("columnWidth"); push_num(mut o.b, s.cols.normal.to_f64()) }
+    write_axis(mut o, s.rows, Map.new(), true)
+    let looks: Map<u32, u32> = Map.new()
+    for item in s.col_looks { looks.insert(item.0, slots.get(item.1) ?? 0) }
+    write_axis(mut o, s.cols, looks, false)
+    if !s.merges.is_empty() {
+        o.key("merged")
+        o.b.push_byte('[')
+        for i in 0..s.merges.len() { if i > 0 { o.b.push_str(", ") }; std.json.push_str(mut o.b, d.area_text(s.merges[i], tab)) }
+        o.b.push_byte(']')
+    }
+    if s.filter is .Some(f) {
+        o.key("filter")
+        o.b.push_byte('{')
+        o.first = true
+        o.str("area", d.area_text(f.area, tab))
+        o.near("hidden")
+        o.b.push_byte('{')
+        o.first = true
+        for item in f.hidden { strings(mut o, col_name(item.0), item.1) }
+        o.b.push_str("}}")
+        o.first = false
+    }
+    if !s.highlights.is_empty() {
+        o.key("highlights")
+        o.open('[')
+        for h in s.highlights { o.key(""); write_highlight(mut o, d, h, tab) }
+        o.shut(']')
+    }
+    if !s.inputs.is_empty() {
+        o.key("inputRules")
+        o.open('[')
+        for r in s.inputs { o.key(""); write_rule(mut o, d, r, tab) }
+        o.shut(']')
+    }
+    if !s.charts.is_empty() {
+        o.key("charts")
+        o.open('[')
+        for c in s.charts {
+            o.key("")
+            o.b.push_byte('{')
+            o.first = true
+            o.str("kind", chart_name(c.kind))
+            if !c.title.is_empty() { o.str("title", c.title) }
+            o.num("x", c.x); o.num("y", c.y); o.num("width", c.w); o.num("height", c.h)
+            o.yes("stacked", c.stacked)
+            if c.labels is .Some(a) { o.str("labels", d.area_text(a, tab)) }
+            o.near("series")
+            o.b.push_byte('[')
+            o.first = true
+            for s in c.series {
+                o.near("")
+                o.b.push_byte('{')
+                o.first = true
+                if s.name_at is .Some(a) { o.str("nameFrom", d.area_text(a, tab)) } else if !s.name.is_empty() { o.str("name", s.name) }
+                o.str("values", d.area_text(s.values, tab))
+                o.b.push_byte('}')
+                o.first = false
+            }
+            o.b.push_byte(']')
+            o.b.push_byte('}')
+            o.first = false
+        }
+        o.shut(']')
+    }
+    if s.pivot is .Some(p) {
+        o.key("pivot")
+        o.b.push_byte('{')
+        o.first = true
+        o.str("source", d.area_text(p.source, tab))
+        for part in [("rows", p.rows.clone()), ("columns", p.cols.clone())] {
+            let names: Vec<str> = []
+            for c in part.1 { names.push(col_name(p.source.c0 + c)) }
+            strings(mut o, part.0, names)
+        }
+        o.str("value", col_name(p.source.c0 + p.value))
+        o.str("summary", match p.summary { .Sum => "sum", .Count => "count", .Average => "average", .Min => "min", .Max => "max" })
+        o.b.push_byte('}')
+        o.first = false
+    }
+    o.key("cells")
+    o.open('{')
+    let (rows, _) = d.book.extent(tab)
+    let row: u64 = 0
+    // Row by row, a block at a time, so a tall sheet does not walk its columns once per row.
+    while row < rows {
+        let last = std.num.min(row + 1024, rows) - 1
+        let here: Vec<calc.Pos> = []
+        d.book.each_used(calc.Area { r0: row.to_u32(), r1: last.to_u32(), ..calc.Area.all(tab) }) { p => here.push(p) }
+        here.sort_by({ a, b => if a.row == b.row { a.col.cmp(b.col) } else { a.row.cmp(b.row) } })
+        for p in here { write_cell(mut o, d, p, slots.get(d.book.look(p)) ?? 0) }
+        row = last + 1
+    }
+    o.shut('}')
+    o.shut('}')
+}
+
+priv fn write_cell(mut o: Out, d: calc.Doc, p: calc.Pos, style: u32) {
+    let c = d.book.content(p)
+    if c is .Empty && style == 0 { return }
+    o.key(p.name())
+    if style == 0 && !(c is .Formula(_)) { write_value(mut o.b, d.book.value(p)); return }
+    o.b.push_byte('{')
+    o.first = true
+    if c is .Formula(src) { o.str("formula", src) }
+    let v = d.book.value(p)
+    match v {
+        .Empty | .Area(_) => {}
+        .Err(e) => o.str("error", e.text())
+        _ => { o.near("value"); write_value(mut o.b, v) }
+    }
+    if style != 0 { o.num("style", style.to_f64()) }
+    o.b.push_byte('}')
+    o.first = false
+}
+
+fn col_name(col: u32) -> str {
+    let s: str = ""
+    calc.push_col(mut s, col % calc.MAX_COLS.to_u32())
+    s
+}
+
+fn chart_name(k: calc.ChartKind) -> str {
+    match k { .Column => "column", .Bar => "bar", .Line => "line", .Area => "area", .Pie => "pie", .Scatter => "scatter" }
+}
+
+priv fn write_highlight(mut o: Out, d: calc.Doc, h: calc.Highlight, tab: u32) {
+    o.b.push_byte('{')
+    o.first = true
+    o.str("area", d.area_text(h.area, tab))
+    match h.when {
+        .Greater(x) => { o.str("when", "greater"); o.num("value", x) }
+        .Less(x) => { o.str("when", "less"); o.num("value", x) }
+        .AtLeast(x) => { o.str("when", "atLeast"); o.num("value", x) }
+        .AtMost(x) => { o.str("when", "atMost"); o.num("value", x) }
+        .Between(x, y) => { o.str("when", "between"); o.num("value", x); o.num("to", y) }
+        .Equal(t) => { o.str("when", "equal"); o.str("text", t) }
+        .NotEqual(t) => { o.str("when", "notEqual"); o.str("text", t) }
+        .Contains(t) => { o.str("when", "contains"); o.str("text", t) }
+        .Blank => o.str("when", "blank")
+        .NotBlank => o.str("when", "notBlank")
+        .Duplicate => o.str("when", "duplicate")
+        .Scale { low, high } => { o.str("when", "scale"); o.str("low", hex(low)); o.str("high", hex(high)) }
+    }
+    o.color("fill", h.fill)
+    o.color("color", h.ink)
+    o.yes("bold", h.bold)
+    o.b.push_byte('}')
+    o.first = false
+}
+
+priv fn write_rule(mut o: Out, d: calc.Doc, r: calc.InputRule, tab: u32) {
+    o.b.push_byte('{')
+    o.first = true
+    o.str("area", d.area_text(r.area, tab))
+    match r.accept {
+        .OneOf(list) => { o.str("accept", "list"); strings(mut o, "items", list) }
+        .OneIn(a) => { o.str("accept", "listFrom"); o.str("from", d.area_text(a, tab)) }
+        .Number { min, max, whole } => {
+            o.str("accept", if whole { "whole" } else { "number" })
+            if min is .Some(x) { o.num("min", x) }
+            if max is .Some(x) { o.num("max", x) }
+        }
+        .Date => o.str("accept", "date")
+        .Checkbox => o.str("accept", "checkbox")
+    }
+    if !r.message.is_empty() { o.str("message", r.message) }
+    o.b.push_byte('}')
+    o.first = false
+}
+
+// Reading. Anything missing takes its usual value; anything that cannot be right is refused.
+
+priv fn text(n: std.json.DocNode, key: str) -> str {
+    if n.get(key) is .Some(v) { v.as_str() ?? "" } else { "" }
+}
+
+priv fn number(n: std.json.DocNode, key: str) -> Option<f64> { if n.get(key) is .Some(v) { v.as_f64() } else { .None } }
+priv fn count(n: std.json.DocNode, key: str, limit: u64) -> u32 { std.num.clamp(number(n, key) ?? 0.0, 0.0, limit.to_f64()).to_u32() }
+priv fn yes(n: std.json.DocNode, key: str) -> bool { if n.get(key) is .Some(v) { v.as_bool() ?? false } else { false } }
+priv fn color(n: std.json.DocNode, key: str) -> Option<u32> { from_hex(text(n, key)) }
+
+/// Runs `f` over the items of an array member, if there is one.
+priv fn each<E>(n: std.json.DocNode, key: str, f: |std.json.DocNode| -> () fails E) fails E {
+    if n.get(key) is .Some(list) && list.is_array() {
+        let it = list.elems()
+        while it.next(list) is .Some(x) { f(x)? }
+    }
+}
+
+priv fn texts(n: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    if !n.is_array() { return out }
+    let it = n.elems()
+    while it.next(n) is .Some(x) { if x.as_str() is .Some(t) { out.push(t) } }
+    out
+}
+
+priv fn area(d: calc.Doc, n: std.json.DocNode, key: str, tab: u32) -> calc.Area fails { Error } {
+    let t = text(n, key)
+    d.area_from(t, tab) ?? fail Error.Broken("\"$t\" is not a range of cells")
+}
+
+/// Reads a document this package wrote. Any other JSON opens as a table: a list of objects becomes
+/// a row each, under the names of their members.
+pub fn read_json(data: [u8]) -> calc.Doc fails { Error } {
+    let doc = std.json.Doc.parse_bytes(data) catch { std.json.Bad { at, .. } => fail Error.Broken("its text breaks off or goes wrong at character $at") }
+    let root = doc.root()
+    let d = calc.Doc.new()
+    if !root.is_object() || text(root, "format") != "redcell" { read_records(mut d, root)?; return d }
+    if (number(root, "version") ?? 1.0) > VERSION.to_f64() {
+        d.losses.push("This file was made by a newer Redcell. Anything new in it is left out.")
+    }
+    let styles: Vec<u32> = [0]
+    each<Error>(root, "styles", { n => styles.push(d.book.look_of(read_style(mut d, n))) })
+    // Every tab first, because areas and formulas can point at tabs that come later.
+    let tabs: u32 = 0
+    each<Error>(root, "sheets", { n =>
+        if tabs.to_u64() >= calc.MAX_TABS { fail Error.Broken("it has more than ${calc.MAX_TABS} sheets") }
+        if tabs == 0 { d.book.rename_tab(0, text(n, "name")) } else { let _ = d.book.add_tab(text(n, "name")) }
+        d.load_sheet(tabs, calc.Sheet {})
+        tabs += 1
+    })?
+    if tabs == 0 { fail Error.Broken("it has no sheets") }
+    let tab: u32 = 0
+    each<Error>(root, "sheets", { n => read_sheet(mut d, n, tab, styles)?; tab += 1 })?
+    let _ = d.book.recalc_all()
+    for i in 0..tabs { d.refilter(i) }
+    d
+}
+
+priv fn read_style(mut d: calc.Doc, n: std.json.DocNode) -> calc.Style {
+    let s = calc.Style {
+        bold: yes(n, "bold"), italic: yes(n, "italic"), underline: yes(n, "underline"), strike: yes(n, "strike"), wrap: yes(n, "wrap")
+        size: count(n, "size", 400), decimals: if n.get("decimals").is_some() { count(n, "decimals", 9) } else { 2 }
+        fill: color(n, "fill"), ink: color(n, "color")
+        top: color(n, "borderTop"), right: color(n, "borderRight"), bottom: color(n, "borderBottom"), left: color(n, "borderLeft")
+    }
+    let font = text(n, "font")
+    if !font.is_empty() { s.font = d.book.font_of(font) }
+    match text(n, "align") { "left" => { s.align = .Left }, "center" => { s.align = .Center }, "right" => { s.align = .Right }, _ => {} }
+    match text(n, "valign") { "top" => { s.valign = .Top }, "middle" => { s.valign = .Middle }, "bottom" => { s.valign = .Bottom }, _ => {} }
+    let currency = text(n, "currency")
+    if !currency.is_empty() { s.currency = std.text.decode_char(currency, 0).c | 0 }
+    let format = text(n, "format")
+    if yes(n, "custom") {
+        s.format = .Code
+        s.code = d.book.code_of(format)
+    } else {
+        for f in [calc.Format.Number, .Currency, .Percent, .Date, .Time, .DateTime] { if format_name(f) == format { s.format = f } }
+    }
+    s
+}
+
+priv fn look(n: std.json.DocNode, styles: Vec<u32>) -> u32 {
+    let k = count(n, "style", styles.len()).to_u64()
+    if k < styles.len() { styles[k] } else { 0 }
+}
+
+priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u32>) fails { Error } {
+    let s = calc.Sheet { frozen_rows: count(n, "frozenRows", 1000), frozen_cols: count(n, "frozenColumns", 1000) }
+    if number(n, "rowHeight") is .Some(h) && h >= 1.0 && h < 5000.0 { s.rows.normal = h.to_f32() }
+    if number(n, "columnWidth") is .Some(w) && w >= 1.0 && w < 5000.0 { s.cols.normal = w.to_f32() }
+    let rows: Vec<calc.Line> = []
+    each<Error>(n, "rows", { x =>
+        let at = count(x, "row", calc.MAX_ROWS)
+        if at == 0 { fail Error.Broken("it sizes a row without saying which") }
+        rows.push(calc.Line { ix: at - 1, size: std.num.clamp(number(x, "height") ?? 0.0, 0.0, 5000.0).to_f32(), hidden: yes(x, "hidden") })
+    })?
+    rows.sort_by({ a, b => a.ix.cmp(b.ix) })
+    s.rows.put(rows)
+    let cols: Vec<calc.Line> = []
+    each<Error>(n, "columns", { x =>
+        let name = text(x, "column")
+        let Some(p) = calc.parse_pos("${name}1") else { fail Error.Broken("\"$name\" is not a column") }
+        cols.push(calc.Line { ix: p.col, size: std.num.clamp(number(x, "width") ?? 0.0, 0.0, 5000.0).to_f32(), hidden: yes(x, "hidden") })
+        if look(x, styles) != 0 { s.col_looks.push((p.col, look(x, styles))) }
+    })?
+    cols.sort_by({ a, b => a.ix.cmp(b.ix) })
+    s.cols.put(cols)
+    each<Error>(n, "merged", { x => if d.area_from(x.as_str() ?? "", tab) is .Some(a) { s.merges.push(a) } })
+    if n.get("filter") is .Some(f) && f.is_object() {
+        let filter = calc.Filter { area: area(d, f, "area", tab)? }
+        if f.get("hidden") is .Some(h) && h.is_object() {
+            let it = h.fields()
+            while it.next(h) is .Some(x) {
+                if calc.parse_pos("${x.key_str()}1") is .Some(p) { filter.hidden.push((calc.Pos.on(tab, 0, p.col).col, texts(x.value))) }
+            }
+        }
+        s.filter = .Some(filter)
+    }
+    each<Error>(n, "highlights", { x => if read_highlight(d, x, tab)? is .Some(h) { s.highlights.push(h) } })?
+    each<Error>(n, "inputRules", { x => if read_rule(d, x, tab)? is .Some(r) { s.inputs.push(r) } })?
+    each<Error>(n, "charts", { x =>
+        let kind: calc.ChartKind = .Column
+        for k in [calc.ChartKind.Bar, .Line, .Area, .Pie, .Scatter] { if chart_name(k) == text(x, "kind") { kind = k } }
+        let series: Vec<calc.Series> = []
+        each<Error>(x, "series", { r =>
+            let name_at: Option<calc.Area> = if r.get("nameFrom").is_some() { .Some(area(d, r, "nameFrom", tab)?) } else { .None }
+            series.push(calc.Series { name: text(r, "name"), name_at, values: area(d, r, "values", tab)? })
+        })?
+        s.charts.push(calc.Chart {
+            id: s.charts.len().to_u32() + 1, kind, title: text(x, "title"), series, stacked: yes(x, "stacked")
+            labels: if x.get("labels").is_some() { .Some(area(d, x, "labels", tab)?) } else { .None }
+            x: number(x, "x") ?? 0.0, y: number(x, "y") ?? 0.0
+            w: std.num.clamp(number(x, "width") ?? 480.0, 80.0, 5000.0), h: std.num.clamp(number(x, "height") ?? 300.0, 60.0, 5000.0)
+        })
+    })?
+    if n.get("pivot") is .Some(p) && p.is_object() { s.pivot = .Some(read_pivot(d, p, tab)?) }
+    d.load_sheet(tab, s)
+    if n.get("cells") is .Some(cells) && cells.is_object() {
+        let it = cells.fields()
+        while it.next(cells) is .Some(x) {
+            let name = x.key_str()
+            let Some(local) = calc.parse_pos(name) else { fail Error.Broken("\"$name\" is not a cell") }
+            let p = calc.Pos.on(tab, local.row, local.col)
+            if !x.value.is_object() { d.book.put(p, content_of(x.value)); continue }
+            let own = look(x.value, styles)
+            if own != 0 { d.book.set_look(p, own) }
+            let value: calc.Content = if x.value.get("value") is .Some(v) { content_of(v) } else { .Empty }
+            let src = text(x.value, "formula")
+            if src.is_empty() { d.book.put(p, value) } else {
+                let _ = d.book.put_imported(p, if src.starts_with("=") { src.clone() } else { "=$src" }, value_of(value))
+            }
+        }
+    }
+}
+
+fn value_of(c: calc.Content) -> calc.Value {
+    match c { .Num(x) => .Num(x), .Bool(b) => .Bool(b), .Text(t) => .Text(t.clone()), _ => .Empty }
+}
+
+priv fn content_of(n: std.json.DocNode) -> calc.Content {
+    if n.as_f64() is .Some(x) { return .Num(x) }
+    if n.as_bool() is .Some(b) { return .Bool(b) }
+    if n.as_str() is .Some(t) { return if t.is_empty() { .Empty } else { .Text(t) } }
+    if n.is_null() { .Empty } else { .Text(std.text.from_utf8_lossy(n.raw_bytes())) }
+}
+
+priv fn read_highlight(d: calc.Doc, n: std.json.DocNode, tab: u32) -> Option<calc.Highlight> fails { Error } {
+    let value = number(n, "value") ?? 0.0
+    let t = text(n, "text")
+    let when: calc.When = match text(n, "when") {
+        "greater" => .Greater(value), "less" => .Less(value), "atLeast" => .AtLeast(value), "atMost" => .AtMost(value), "between" => .Between(value, number(n, "to") ?? value)
+        "equal" => .Equal(t), "notEqual" => .NotEqual(t), "contains" => .Contains(t)
+        "blank" => .Blank, "notBlank" => .NotBlank, "duplicate" => .Duplicate
+        "scale" => .Scale { low: color(n, "low") ?? 0xFFFFFF, high: color(n, "high") ?? 0xC8102E }
+        _ => return .None
+    }
+    .Some(calc.Highlight { area: area(d, n, "area", tab)?, when, fill: color(n, "fill"), ink: color(n, "color"), bold: yes(n, "bold") })
+}
+
+priv fn read_rule(d: calc.Doc, n: std.json.DocNode, tab: u32) -> Option<calc.InputRule> fails { Error } {
+    let accept: calc.Accept = match text(n, "accept") {
+        "list" => .OneOf(if n.get("items") is .Some(list) { texts(list) } else { [] })
+        "listFrom" => .OneIn(area(d, n, "from", tab)?)
+        "number" => .Number { min: number(n, "min"), max: number(n, "max"), whole: false }
+        "whole" => .Number { min: number(n, "min"), max: number(n, "max"), whole: true }
+        "date" => .Date
+        "checkbox" => .Checkbox
+        _ => return .None
+    }
+    .Some(calc.InputRule { area: area(d, n, "area", tab)?, accept, message: text(n, "message") })
+}
+
+priv fn read_pivot(d: calc.Doc, n: std.json.DocNode, tab: u32) -> calc.Pivot fails { Error } {
+    let source = area(d, n, "source", tab)?
+    let first = source.c0 % calc.MAX_COLS.to_u32()
+    let rows: Vec<u32> = []
+    let cols: Vec<u32> = []
+    for part in [("rows", true), ("columns", false)] {
+        for t in (if n.get(part.0) is .Some(list) { texts(list) } else { [] }) {
+            let Some(p) = calc.parse_pos("${t}1") else { continue }
+            if p.col < first || (p.col - first).to_u64() >= source.cols() { continue }
+            if part.1 { rows.push(p.col - first) } else { cols.push(p.col - first) }
+        }
+    }
+    let value: u32 = 0
+    if calc.parse_pos("${text(n, "value")}1") is .Some(p) && p.col >= first && (p.col - first).to_u64() < source.cols() { value = p.col - first }
+    if rows.is_empty() { fail Error.Broken("its pivot table has no rows") }
+    let summary: calc.Summary = match text(n, "summary") { "count" => .Count, "average" => .Average, "min" => .Min, "max" => .Max, _ => .Sum }
+    calc.Pivot { source, rows, cols, value, summary }
+}
+
+/// Fills a table from JSON that some other program wrote.
+priv fn read_records(mut d: calc.Doc, root: std.json.DocNode) fails { Error } {
+    if !root.is_array() && !root.is_object() { fail Error.Unknown }
+    let columns: Vec<str> = []
+    let row: u32 = 1
+    if root.is_array() {
+        let it = root.elems()
+        while it.next(root) is .Some(x) {
+            if row.to_u64() >= calc.MAX_ROWS { fail Error.Broken("it has more rows than a sheet can hold") }
+            place(mut d, mut columns, x, row)
+            row += 1
+        }
+    } else { place(mut d, mut columns, root, row) }
+    let bold = d.book.look_of(calc.Style { bold: true })
+    for i in 0..columns.len() {
+        d.book.put(calc.Pos.new(0, i.to_u32()), .Text(columns[i].clone()))
+        d.book.set_look(calc.Pos.new(0, i.to_u32()), bold)
+    }
+}
+
+/// Puts one record in a row.
+priv fn place(mut d: calc.Doc, mut columns: Vec<str>, n: std.json.DocNode, row: u32) {
+    if !n.is_object() { d.book.put(calc.Pos.new(row, 0), content_of(n)); return }
+    let it = n.fields()
+    while it.next(n) is .Some(x) {
+        let key = x.key_str()
+        let col = columns.len()
+        for i in 0..columns.len() { if columns[i] == key { col = i; break } }
+        if col >= calc.MAX_COLS { continue }
+        if col == columns.len() { columns.push(key) }
+        d.book.put(calc.Pos.new(row, col.to_u32()), content_of(x.value))
+    }
+}

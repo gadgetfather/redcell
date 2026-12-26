@@ -1,0 +1,2 @@
+namespace files
+pub fn write_xlsx(d: calc.Doc) -> Vec<u8> { [] }

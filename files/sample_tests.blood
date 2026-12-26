@@ -1,0 +1,123 @@
+/// A document that uses every feature, for tests of what a format keeps.
+namespace files
+
+fn sample() -> calc.Doc {
+    let d = calc.Doc.new()
+    d.book.rename_tab(0, "Sales & costs")
+    let two = d.add_tab("Q1 'data'") ?? 0
+    for item in [
+        (0u32, 0u32, "Region"), (0, 1, "Month"), (0, 2, "Units"), (0, 3, "Price")
+        (1, 0, "North"), (1, 1, "2026-01-05"), (1, 2, "12"), (1, 3, "$$9.50")
+        (2, 0, "South <&> \"x\""), (2, 1, "2026-02-05"), (2, 2, "-3.25"), (2, 3, "\u{20AC}1,250.00")
+        (3, 0, "  spaces  "), (3, 1, "2026-03-05"), (3, 2, "1e-7"), (3, 3, "12.5%")
+        (4, 0, "line one\nline two"), (4, 1, "TRUE"), (4, 2, "'007"), (4, 3, "0.1")
+        (6, 2, "=SUM(C2:C5)"), (6, 3, "=C2*D2"), (7, 0, "=A2&\" / \"&A3"), (7, 1, "=1/0"), (7, 2, "=C2>3")
+        (8, 0, "='Q1 ''data'''!B2+1"), (8, 1, "=SUM(C:C)"), (8, 2, "=$$C$$2+C$$3")
+    ] {
+        let _ = d.type_in(calc.Pos.new(item.0, item.1), item.2)
+    }
+    let _ = d.type_in(calc.Pos.on(two, 1, 1), "41")
+    let _ = d.type_in(calc.Pos.on(two, 3, 0), "='Sales & costs'!C2")
+    let code = d.book.code_of("d mmm yyyy;@")
+    let font = d.book.font_of("Georgia")
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 3)), calc.Patch {
+        bold: .Some(true), italic: .Some(true), size: .Some(14), align: .Some(.Center), valign: .Some(.Top)
+        fill: .Some(.Some(0x1F4E79)), ink: .Some(.Some(0xFFFFFF)), font: .Some(font)
+    })
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(1, 1), calc.Pos.new(3, 1)), calc.Patch { format: .Some(.Code), code: .Some(code) })
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(4, 0), calc.Pos.new(4, 0)), calc.Patch { wrap: .Some(true), underline: .Some(true), strike: .Some(true) })
+    let _ = d.style_area(calc.Area.of(calc.Pos.new(6, 2), calc.Pos.new(6, 2)), calc.Patch { format: .Some(.Number), decimals: .Some(3), align: .Some(.Right) })
+    let _ = d.border(calc.Area.of(calc.Pos.new(1, 0), calc.Pos.new(4, 3)), .All, 0x336699)
+    let _ = d.style_area(calc.Area { r0: 0, c0: 5, r1: calc.MAX_ROWS.to_u32() - 1, c1: 5 }, calc.Patch { fill: .Some(.Some(0xFFF2CC)) })
+    let s = d.layout(0)
+    s.frozen_rows = 1
+    s.frozen_cols = 2
+    s.rows.resize(4, 4, 48.0)
+    s.rows.hide(9, 9, true)
+    s.cols.resize(0, 0, 140.0)
+    s.cols.hide(7, 8, true)
+    s.merges = [calc.Area.of(calc.Pos.new(10, 0), calc.Pos.new(11, 2))]
+    s.filter = .Some(calc.Filter { area: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), hidden: [(0, ["North"])] })
+    let col = calc.Area.of(calc.Pos.new(1, 2), calc.Pos.new(4, 2))
+    s.highlights = [
+        calc.Highlight { area: col, when: .Greater(10.0), fill: .Some(0xC6EFCE), ink: .Some(0x006100), bold: true }
+        calc.Highlight { area: col, when: .Between(-5.0, 0.5), fill: .Some(0xFFC7CE) }
+        calc.Highlight { area: col, when: .Contains("0"), ink: .Some(0x9C0006) }
+        calc.Highlight { area: col, when: .Equal("12"), bold: true }
+        calc.Highlight { area: col, when: .Duplicate, fill: .Some(0xFFEB9C) }
+        calc.Highlight { area: col, when: .Blank, fill: .Some(0xEEEEEE) }
+        calc.Highlight { area: calc.Area.of(calc.Pos.new(1, 3), calc.Pos.new(4, 3)), when: .Scale { low: 0xFFFFFF, high: 0x63BE7B } }
+    ]
+    s.inputs = [
+        calc.InputRule { area: calc.Area.of(calc.Pos.new(1, 0), calc.Pos.new(4, 0)), accept: .OneOf(["North", "South"]), message: "Pick a region" }
+        calc.InputRule { area: calc.Area.of(calc.Pos.new(1, 1), calc.Pos.new(4, 1)), accept: .Date }
+        calc.InputRule { area: col, accept: .Number { min: .Some(-10.0), max: .Some(99.5), whole: false } }
+        calc.InputRule { area: calc.Area.of(calc.Pos.new(1, 3), calc.Pos.new(4, 3)), accept: .Number { min: .Some(1.0), max: .None, whole: true } }
+        calc.InputRule { area: calc.Area.of(calc.Pos.new(12, 0), calc.Pos.new(12, 0)), accept: .OneIn(calc.Area.of(calc.Pos.on(two, 0, 1), calc.Pos.on(two, 9, 1))) }
+    ]
+    for item in [
+        (calc.ChartKind.Column, 0u32, 2u32, 500.0f64, 48.0f64), (.Pie, 0, 2, 500.0, 360.0), (.Line, 0, 3, 20.0, 400.0)
+        (.Scatter, 2, 3, 20.0, 800.0), (.Bar, 0, 2, 520.0, 800.0), (.Area, 0, 2, 1020.0, 800.0)
+    ] {
+        let chart = d.chart_of(calc.Area.of(calc.Pos.new(0, item.1), calc.Pos.new(4, item.2)), item.0)
+        s.charts.push(calc.Chart { id: s.charts.len().to_u32() + 1, x: item.3, y: item.4, w: 400.0, ..chart })
+    }
+    s.charts[0].title = "Units & more"
+    s.charts[0].stacked = true
+    s.charts[0].series[0].name_at = .None
+    s.charts[0].series[0].name = "Typed name"
+    d.load_sheet(0, s)
+    d.refilter(0)
+    let _ = d.add_pivot(calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), rows: [0], value: 2 })
+    d
+}
+
+/// A style without what its format does not use, and without slots, which differ between books.
+priv fn plain_style(s: calc.Style) -> calc.Style {
+    let counted = s.format is .Number | .Currency | .Percent
+    calc.Style { code: 0, font: 0, decimals: if counted { s.decimals } else { 2 }, currency: if s.format is .Currency { s.currency } else { '$' }, ..s }
+}
+
+priv fn col_styles(d: calc.Doc, s: calc.Sheet) -> Vec<(u32, calc.Style)> {
+    let out: Vec<(u32, calc.Style)> = []
+    for item in s.col_looks { out.push((item.0, plain_style(d.book.style_at(item.1)))) }
+    out
+}
+
+/// The first way in which two documents differ, or nothing.
+fn difference(a: calc.Doc, b: calc.Doc) -> Option<str> {
+    let ta = a.book.tabs()
+    let tb = b.book.tabs()
+    if ta.len() != tb.len() { return .Some("${ta.len()} tabs became ${tb.len()}") }
+    for i in 0..ta.len() {
+        if a.book.tab_name(ta[i]) != b.book.tab_name(tb[i]) { return .Some("tab ${a.book.tab_name(ta[i])} became ${b.book.tab_name(tb[i])}") }
+        let places: Vec<calc.Pos> = []
+        a.book.each_used(calc.Area.all(ta[i])) { p => places.push(calc.Pos.new(p.row, p.local_col())) }
+        b.book.each_used(calc.Area.all(tb[i])) { p => places.push(calc.Pos.new(p.row, p.local_col())) }
+        for p in places {
+            let x = calc.Pos.on(ta[i], p.row, p.col)
+            let y = calc.Pos.on(tb[i], p.row, p.col)
+            if a.book.content(x) != b.book.content(y) { return .Some("${p.name()}: ${a.book.content(x)} became ${b.book.content(y)}") }
+            if a.book.value(x) != b.book.value(y) { return .Some("${p.name()}: ${a.book.value(x)} became ${b.book.value(y)}") }
+            if a.shown(x) != b.shown(y) { return .Some("${p.name()}: \"${a.shown(x)}\" became \"${b.shown(y)}\"") }
+            let s = plain_style(a.style(x))
+            let t = plain_style(b.style(y))
+            if s != t { return .Some("${p.name()}: ${s} became ${t}") }
+            if a.book.font_at(a.style(x).font) != b.book.font_at(b.style(y).font) { return .Some("${p.name()}: its font changed") }
+        }
+        let s = a.layout(ta[i])
+        let t = b.layout(tb[i])
+        if col_styles(a, s) != col_styles(b, t) { return .Some("tab $i: its column styles changed") }
+        if s.rows != t.rows { return .Some("tab $i: ${s.rows} became ${t.rows}") }
+        if s.cols != t.cols { return .Some("tab $i: ${s.cols} became ${t.cols}") }
+        if (s.frozen_rows, s.frozen_cols) != (t.frozen_rows, t.frozen_cols) { return .Some("tab $i: its frozen panes changed") }
+        if s.merges != t.merges { return .Some("tab $i: ${s.merges} became ${t.merges}") }
+        if s.filter != t.filter { return .Some("tab $i: ${s.filter} became ${t.filter}") }
+        for k in 0..std.num.min(s.highlights.len(), t.highlights.len()) { if s.highlights[k] != t.highlights[k] { return .Some("${s.highlights[k]} became ${t.highlights[k]}") } }
+        for k in 0..std.num.min(s.inputs.len(), t.inputs.len()) { if s.inputs[k] != t.inputs[k] { return .Some("${s.inputs[k]} became ${t.inputs[k]}") } }
+        for k in 0..std.num.min(s.charts.len(), t.charts.len()) { if s.charts[k] != t.charts[k] { return .Some("${s.charts[k]} became ${t.charts[k]}") } }
+        if s.highlights.len() != t.highlights.len() || s.inputs.len() != t.inputs.len() || s.charts.len() != t.charts.len() { return .Some("tab $i: rules or charts went missing") }
+        if s.pivot != t.pivot { return .Some("tab $i: ${s.pivot} became ${t.pivot}") }
+    }
+    .None
+}
