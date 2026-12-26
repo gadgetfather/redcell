@@ -20,6 +20,23 @@ pub enum Func {
     Irr, Sln, EDate, EoMonth, Days, DateDif, NetworkDays, Workday, WeekNum, IsoWeekNum
     DateValue, Time, TextOf, TextJoin, Proper, Search, Replace, Exact, Char, CodeOf
     Clean, TextBefore, TextAfter
+    Erf, Erfc, Gamma, GammaLn, Fisher, FisherInv, SqrtPi, FactDouble, Asinh, Acosh
+    Atanh, Acot, Acoth, Cot, Coth, Csc, Csch, Sec, Sech, CombinA
+    PermutationA, Multinomial, Delta, GeStep, NormSDist, NormSCum, NormDist, LogNormDist, LogNormCum, NormSInv
+    NormInv, LogNormInv, ConfidenceNorm, ConfidenceT, Standardize, TDistOld, TDist, TDistRt, TDist2t, TInv
+    TInv2t, ChiDist, ChiDistRt, ChiInv, ChiInvRt, FDist, FDistRt, FInv, FInvRt, GammaDist
+    GammaInv, BetaDistOld, BetaDist, BetaInv, BinomDist, BinomInv, NegBinom, Poisson, ExponDist, Weibull
+    HypGeom, AverageA, MaxA, MinA, StdevA, VarA, StdevPA, VarPA, AveDev, DevSq
+    HarMean, TrimMean, Skew, SkewP, Kurt, Rsq, Steyx, CovarP, CovarS, SumX2mY2
+    SumX2pY2, SumXmY2, SeriesSum, PercentileExc, QuartileExc, PercentRank, PercentRankExc, RankAvg, Prob, TTest
+    ZTest, FTest, ChiTest, MDeterm, BitAnd, BitOr, BitXor, BitLShift, BitRShift, Bin2Dec
+    Oct2Dec, Hex2Dec, Decimal, Arabic, Convert, Effect, Nominal, Syd, Db, Ddb
+    Vdb, IsPmt, CumIPmt, CumPrinc, Mirr, Xnpv, Xirr, Disc, IntRate, PriceDisc
+    Received, Days360, YearFrac, TimeValue, TypeOf, ErrorType, NumberValue, Dec2Bin, Dec2Oct, Dec2Hex
+    Bin2Oct, Bin2Hex, Oct2Bin, Oct2Hex, Hex2Bin, Hex2Oct, Base, Roman, Fixed, Dollar
+    Address, Hyperlink, Offset, Indirect, Subtotal, Aggregate, IsFormula, FormulaText
+    Filter, Sort, SortBy, Unique, Transpose, Sequence, RandArray, Take, Drop, ChooseCols, ChooseRows
+    HStack, VStack, ToCol, ToRow, WrapRows, WrapCols, Expand, TextSplit, Frequency, MMult, MInverse
 }
 
 /// A function's name and how many arguments it takes.
@@ -27,7 +44,7 @@ pub struct Signature { pub name: str, pub func: Func, pub min: u32, pub max: u32
 
 priv const MANY: u32 = 255
 
-pub const FUNCTIONS: [Signature; 175] = [
+pub const FUNCTIONS: [Signature; 373] = [
     Signature { name: "SUM", func: .Sum, min: 1, max: MANY },
     Signature { name: "AVERAGE", func: .Average, min: 1, max: MANY },
     Signature { name: "MIN", func: .Min, min: 1, max: MANY },
@@ -203,6 +220,204 @@ pub const FUNCTIONS: [Signature; 175] = [
     Signature { name: "CLEAN", func: .Clean, min: 1, max: 1 },
     Signature { name: "TEXTBEFORE", func: .TextBefore, min: 2, max: 3 },
     Signature { name: "TEXTAFTER", func: .TextAfter, min: 2, max: 3 },
+    Signature { name: "ERF", func: .Erf, min: 1, max: 2 },
+    Signature { name: "ERFC", func: .Erfc, min: 1, max: 1 },
+    Signature { name: "GAMMA", func: .Gamma, min: 1, max: 1 },
+    Signature { name: "GAMMALN", func: .GammaLn, min: 1, max: 1 },
+    Signature { name: "GAMMALN.PRECISE", func: .GammaLn, min: 1, max: 1 },
+    Signature { name: "FISHER", func: .Fisher, min: 1, max: 1 },
+    Signature { name: "FISHERINV", func: .FisherInv, min: 1, max: 1 },
+    Signature { name: "SQRTPI", func: .SqrtPi, min: 1, max: 1 },
+    Signature { name: "FACTDOUBLE", func: .FactDouble, min: 1, max: 1 },
+    Signature { name: "ASINH", func: .Asinh, min: 1, max: 1 },
+    Signature { name: "ACOSH", func: .Acosh, min: 1, max: 1 },
+    Signature { name: "ATANH", func: .Atanh, min: 1, max: 1 },
+    Signature { name: "ACOT", func: .Acot, min: 1, max: 1 },
+    Signature { name: "ACOTH", func: .Acoth, min: 1, max: 1 },
+    Signature { name: "COT", func: .Cot, min: 1, max: 1 },
+    Signature { name: "COTH", func: .Coth, min: 1, max: 1 },
+    Signature { name: "CSC", func: .Csc, min: 1, max: 1 },
+    Signature { name: "CSCH", func: .Csch, min: 1, max: 1 },
+    Signature { name: "SEC", func: .Sec, min: 1, max: 1 },
+    Signature { name: "SECH", func: .Sech, min: 1, max: 1 },
+    Signature { name: "COMBINA", func: .CombinA, min: 2, max: 2 },
+    Signature { name: "PERMUTATIONA", func: .PermutationA, min: 2, max: 2 },
+    Signature { name: "MULTINOMIAL", func: .Multinomial, min: 1, max: MANY },
+    Signature { name: "DELTA", func: .Delta, min: 1, max: 2 },
+    Signature { name: "GESTEP", func: .GeStep, min: 1, max: 2 },
+    Signature { name: "NORMSDIST", func: .NormSDist, min: 1, max: 1 },
+    Signature { name: "NORM.S.DIST", func: .NormSCum, min: 2, max: 2 },
+    Signature { name: "NORMDIST", func: .NormDist, min: 4, max: 4 },
+    Signature { name: "NORM.DIST", func: .NormDist, min: 4, max: 4 },
+    Signature { name: "LOGNORMDIST", func: .LogNormDist, min: 1, max: 3 },
+    Signature { name: "LOGNORM.DIST", func: .LogNormCum, min: 4, max: 4 },
+    Signature { name: "NORMSINV", func: .NormSInv, min: 1, max: 1 },
+    Signature { name: "NORM.S.INV", func: .NormSInv, min: 1, max: 1 },
+    Signature { name: "NORMINV", func: .NormInv, min: 3, max: 3 },
+    Signature { name: "NORM.INV", func: .NormInv, min: 3, max: 3 },
+    Signature { name: "LOGINV", func: .LogNormInv, min: 1, max: 3 },
+    Signature { name: "LOGNORM.INV", func: .LogNormInv, min: 3, max: 3 },
+    Signature { name: "CONFIDENCE", func: .ConfidenceNorm, min: 3, max: 3 },
+    Signature { name: "CONFIDENCE.NORM", func: .ConfidenceNorm, min: 3, max: 3 },
+    Signature { name: "CONFIDENCE.T", func: .ConfidenceT, min: 3, max: 3 },
+    Signature { name: "STANDARDIZE", func: .Standardize, min: 3, max: 3 },
+    Signature { name: "TDIST", func: .TDistOld, min: 3, max: 3 },
+    Signature { name: "T.DIST", func: .TDist, min: 3, max: 3 },
+    Signature { name: "T.DIST.RT", func: .TDistRt, min: 2, max: 2 },
+    Signature { name: "T.DIST.2T", func: .TDist2t, min: 2, max: 2 },
+    Signature { name: "T.INV", func: .TInv, min: 2, max: 2 },
+    Signature { name: "TINV", func: .TInv2t, min: 2, max: 2 },
+    Signature { name: "T.INV.2T", func: .TInv2t, min: 2, max: 2 },
+    Signature { name: "CHISQ.DIST", func: .ChiDist, min: 3, max: 3 },
+    Signature { name: "CHIDIST", func: .ChiDistRt, min: 2, max: 2 },
+    Signature { name: "CHISQ.DIST.RT", func: .ChiDistRt, min: 2, max: 2 },
+    Signature { name: "CHISQ.INV", func: .ChiInv, min: 2, max: 2 },
+    Signature { name: "CHIINV", func: .ChiInvRt, min: 2, max: 2 },
+    Signature { name: "CHISQ.INV.RT", func: .ChiInvRt, min: 2, max: 2 },
+    Signature { name: "F.DIST", func: .FDist, min: 4, max: 4 },
+    Signature { name: "FDIST", func: .FDistRt, min: 3, max: 3 },
+    Signature { name: "F.DIST.RT", func: .FDistRt, min: 3, max: 3 },
+    Signature { name: "F.INV", func: .FInv, min: 3, max: 3 },
+    Signature { name: "FINV", func: .FInvRt, min: 3, max: 3 },
+    Signature { name: "F.INV.RT", func: .FInvRt, min: 3, max: 3 },
+    Signature { name: "GAMMADIST", func: .GammaDist, min: 4, max: 4 },
+    Signature { name: "GAMMA.DIST", func: .GammaDist, min: 4, max: 4 },
+    Signature { name: "GAMMAINV", func: .GammaInv, min: 3, max: 3 },
+    Signature { name: "GAMMA.INV", func: .GammaInv, min: 3, max: 3 },
+    Signature { name: "BETADIST", func: .BetaDistOld, min: 3, max: 5 },
+    Signature { name: "BETA.DIST", func: .BetaDist, min: 4, max: 6 },
+    Signature { name: "BETAINV", func: .BetaInv, min: 3, max: 5 },
+    Signature { name: "BETA.INV", func: .BetaInv, min: 3, max: 5 },
+    Signature { name: "BINOMDIST", func: .BinomDist, min: 4, max: 4 },
+    Signature { name: "BINOM.DIST", func: .BinomDist, min: 4, max: 4 },
+    Signature { name: "CRITBINOM", func: .BinomInv, min: 3, max: 3 },
+    Signature { name: "BINOM.INV", func: .BinomInv, min: 3, max: 3 },
+    Signature { name: "NEGBINOMDIST", func: .NegBinom, min: 3, max: 3 },
+    Signature { name: "NEGBINOM.DIST", func: .NegBinom, min: 4, max: 4 },
+    Signature { name: "POISSON", func: .Poisson, min: 3, max: 3 },
+    Signature { name: "POISSON.DIST", func: .Poisson, min: 3, max: 3 },
+    Signature { name: "EXPONDIST", func: .ExponDist, min: 3, max: 3 },
+    Signature { name: "EXPON.DIST", func: .ExponDist, min: 3, max: 3 },
+    Signature { name: "WEIBULL", func: .Weibull, min: 4, max: 4 },
+    Signature { name: "WEIBULL.DIST", func: .Weibull, min: 4, max: 4 },
+    Signature { name: "HYPGEOMDIST", func: .HypGeom, min: 4, max: 4 },
+    Signature { name: "HYPGEOM.DIST", func: .HypGeom, min: 5, max: 5 },
+    Signature { name: "AVERAGEA", func: .AverageA, min: 1, max: MANY },
+    Signature { name: "MAXA", func: .MaxA, min: 1, max: MANY },
+    Signature { name: "MINA", func: .MinA, min: 1, max: MANY },
+    Signature { name: "STDEVA", func: .StdevA, min: 1, max: MANY },
+    Signature { name: "VARA", func: .VarA, min: 1, max: MANY },
+    Signature { name: "STDEVPA", func: .StdevPA, min: 1, max: MANY },
+    Signature { name: "VARPA", func: .VarPA, min: 1, max: MANY },
+    Signature { name: "AVEDEV", func: .AveDev, min: 1, max: MANY },
+    Signature { name: "DEVSQ", func: .DevSq, min: 1, max: MANY },
+    Signature { name: "HARMEAN", func: .HarMean, min: 1, max: MANY },
+    Signature { name: "TRIMMEAN", func: .TrimMean, min: 2, max: 2 },
+    Signature { name: "SKEW", func: .Skew, min: 1, max: MANY },
+    Signature { name: "SKEW.P", func: .SkewP, min: 1, max: MANY },
+    Signature { name: "KURT", func: .Kurt, min: 1, max: MANY },
+    Signature { name: "RSQ", func: .Rsq, min: 2, max: 2 },
+    Signature { name: "PEARSON", func: .Correl, min: 2, max: 2 },
+    Signature { name: "STEYX", func: .Steyx, min: 2, max: 2 },
+    Signature { name: "COVAR", func: .CovarP, min: 2, max: 2 },
+    Signature { name: "COVARIANCE.P", func: .CovarP, min: 2, max: 2 },
+    Signature { name: "COVARIANCE.S", func: .CovarS, min: 2, max: 2 },
+    Signature { name: "SUMX2MY2", func: .SumX2mY2, min: 2, max: 2 },
+    Signature { name: "SUMX2PY2", func: .SumX2pY2, min: 2, max: 2 },
+    Signature { name: "SUMXMY2", func: .SumXmY2, min: 2, max: 2 },
+    Signature { name: "SERIESSUM", func: .SeriesSum, min: 4, max: 4 },
+    Signature { name: "PERCENTILE.EXC", func: .PercentileExc, min: 2, max: 2 },
+    Signature { name: "QUARTILE.EXC", func: .QuartileExc, min: 2, max: 2 },
+    Signature { name: "PERCENTRANK", func: .PercentRank, min: 2, max: 3 },
+    Signature { name: "PERCENTRANK.INC", func: .PercentRank, min: 2, max: 3 },
+    Signature { name: "PERCENTRANK.EXC", func: .PercentRankExc, min: 2, max: 3 },
+    Signature { name: "RANK.AVG", func: .RankAvg, min: 2, max: 3 },
+    Signature { name: "PROB", func: .Prob, min: 3, max: 4 },
+    Signature { name: "TTEST", func: .TTest, min: 4, max: 4 },
+    Signature { name: "T.TEST", func: .TTest, min: 4, max: 4 },
+    Signature { name: "ZTEST", func: .ZTest, min: 2, max: 3 },
+    Signature { name: "Z.TEST", func: .ZTest, min: 2, max: 3 },
+    Signature { name: "FTEST", func: .FTest, min: 2, max: 2 },
+    Signature { name: "F.TEST", func: .FTest, min: 2, max: 2 },
+    Signature { name: "CHITEST", func: .ChiTest, min: 2, max: 2 },
+    Signature { name: "CHISQ.TEST", func: .ChiTest, min: 2, max: 2 },
+    Signature { name: "MDETERM", func: .MDeterm, min: 1, max: 1 },
+    Signature { name: "BITAND", func: .BitAnd, min: 2, max: 2 },
+    Signature { name: "BITOR", func: .BitOr, min: 2, max: 2 },
+    Signature { name: "BITXOR", func: .BitXor, min: 2, max: 2 },
+    Signature { name: "BITLSHIFT", func: .BitLShift, min: 2, max: 2 },
+    Signature { name: "BITRSHIFT", func: .BitRShift, min: 2, max: 2 },
+    Signature { name: "BIN2DEC", func: .Bin2Dec, min: 1, max: 1 },
+    Signature { name: "OCT2DEC", func: .Oct2Dec, min: 1, max: 1 },
+    Signature { name: "HEX2DEC", func: .Hex2Dec, min: 1, max: 1 },
+    Signature { name: "DECIMAL", func: .Decimal, min: 2, max: 2 },
+    Signature { name: "ARABIC", func: .Arabic, min: 1, max: 1 },
+    Signature { name: "CONVERT", func: .Convert, min: 3, max: 3 },
+    Signature { name: "EFFECT", func: .Effect, min: 2, max: 2 },
+    Signature { name: "NOMINAL", func: .Nominal, min: 2, max: 2 },
+    Signature { name: "SYD", func: .Syd, min: 4, max: 4 },
+    Signature { name: "DB", func: .Db, min: 4, max: 5 },
+    Signature { name: "DDB", func: .Ddb, min: 4, max: 5 },
+    Signature { name: "VDB", func: .Vdb, min: 5, max: 7 },
+    Signature { name: "ISPMT", func: .IsPmt, min: 4, max: 4 },
+    Signature { name: "CUMIPMT", func: .CumIPmt, min: 6, max: 6 },
+    Signature { name: "CUMPRINC", func: .CumPrinc, min: 6, max: 6 },
+    Signature { name: "MIRR", func: .Mirr, min: 3, max: 3 },
+    Signature { name: "XNPV", func: .Xnpv, min: 3, max: 3 },
+    Signature { name: "XIRR", func: .Xirr, min: 2, max: 3 },
+    Signature { name: "DISC", func: .Disc, min: 4, max: 5 },
+    Signature { name: "INTRATE", func: .IntRate, min: 4, max: 5 },
+    Signature { name: "PRICEDISC", func: .PriceDisc, min: 4, max: 5 },
+    Signature { name: "RECEIVED", func: .Received, min: 4, max: 5 },
+    Signature { name: "DAYS360", func: .Days360, min: 2, max: 3 },
+    Signature { name: "YEARFRAC", func: .YearFrac, min: 2, max: 3 },
+    Signature { name: "TIMEVALUE", func: .TimeValue, min: 1, max: 1 },
+    Signature { name: "TYPE", func: .TypeOf, min: 1, max: 1 },
+    Signature { name: "ERROR.TYPE", func: .ErrorType, min: 1, max: 1 },
+    Signature { name: "NUMBERVALUE", func: .NumberValue, min: 1, max: 3 },
+    Signature { name: "DEC2BIN", func: .Dec2Bin, min: 1, max: 2 },
+    Signature { name: "DEC2OCT", func: .Dec2Oct, min: 1, max: 2 },
+    Signature { name: "DEC2HEX", func: .Dec2Hex, min: 1, max: 2 },
+    Signature { name: "BIN2OCT", func: .Bin2Oct, min: 1, max: 2 },
+    Signature { name: "BIN2HEX", func: .Bin2Hex, min: 1, max: 2 },
+    Signature { name: "OCT2BIN", func: .Oct2Bin, min: 1, max: 2 },
+    Signature { name: "OCT2HEX", func: .Oct2Hex, min: 1, max: 2 },
+    Signature { name: "HEX2BIN", func: .Hex2Bin, min: 1, max: 2 },
+    Signature { name: "HEX2OCT", func: .Hex2Oct, min: 1, max: 2 },
+    Signature { name: "BASE", func: .Base, min: 2, max: 3 },
+    Signature { name: "ROMAN", func: .Roman, min: 1, max: 2 },
+    Signature { name: "FIXED", func: .Fixed, min: 1, max: 3 },
+    Signature { name: "DOLLAR", func: .Dollar, min: 1, max: 2 },
+    Signature { name: "ADDRESS", func: .Address, min: 2, max: 5 },
+    Signature { name: "HYPERLINK", func: .Hyperlink, min: 1, max: 2 },
+    Signature { name: "OFFSET", func: .Offset, min: 3, max: 5 },
+    Signature { name: "INDIRECT", func: .Indirect, min: 1, max: 2 },
+    Signature { name: "SUBTOTAL", func: .Subtotal, min: 2, max: MANY },
+    Signature { name: "AGGREGATE", func: .Aggregate, min: 3, max: MANY },
+    Signature { name: "ISFORMULA", func: .IsFormula, min: 1, max: 1 },
+    Signature { name: "FORMULATEXT", func: .FormulaText, min: 1, max: 1 },
+    Signature { name: "FILTER", func: .Filter, min: 2, max: 3 },
+    Signature { name: "SORT", func: .Sort, min: 1, max: 4 },
+    Signature { name: "SORTBY", func: .SortBy, min: 2, max: MANY },
+    Signature { name: "UNIQUE", func: .Unique, min: 1, max: 3 },
+    Signature { name: "TRANSPOSE", func: .Transpose, min: 1, max: 1 },
+    Signature { name: "SEQUENCE", func: .Sequence, min: 1, max: 4 },
+    Signature { name: "RANDARRAY", func: .RandArray, min: 0, max: 5 },
+    Signature { name: "TAKE", func: .Take, min: 2, max: 3 },
+    Signature { name: "DROP", func: .Drop, min: 2, max: 3 },
+    Signature { name: "CHOOSECOLS", func: .ChooseCols, min: 2, max: MANY },
+    Signature { name: "CHOOSEROWS", func: .ChooseRows, min: 2, max: MANY },
+    Signature { name: "HSTACK", func: .HStack, min: 1, max: MANY },
+    Signature { name: "VSTACK", func: .VStack, min: 1, max: MANY },
+    Signature { name: "TOCOL", func: .ToCol, min: 1, max: 3 },
+    Signature { name: "TOROW", func: .ToRow, min: 1, max: 3 },
+    Signature { name: "WRAPROWS", func: .WrapRows, min: 2, max: 3 },
+    Signature { name: "WRAPCOLS", func: .WrapCols, min: 2, max: 3 },
+    Signature { name: "EXPAND", func: .Expand, min: 2, max: 4 },
+    Signature { name: "TEXTSPLIT", func: .TextSplit, min: 2, max: 6 },
+    Signature { name: "FREQUENCY", func: .Frequency, min: 2, max: 2 },
+    Signature { name: "MMULT", func: .MMult, min: 2, max: 2 },
+    Signature { name: "MINVERSE", func: .MInverse, min: 1, max: 1 },
 ]
 
 @derive(Copy, Eq, Show)
@@ -220,17 +435,36 @@ pub enum Op {
     Missing
     Cell(Pos)
     Area(Area)
+    /// Cells a formula names without reading what is in them, as in `ROW(B7)`.
+    Place(Area)
+    /// The area from one reference to another, when one of them has to be worked out first: `B2:OFFSET(B9,-1,0)`.
+    Span
     Negate
     Percent
     Binary(BinaryOp)
     Call { func: Func, argc: u32 }
+    /// A table written out in the formula, such as `{1,2;3,4}`: index into `Program.grids`.
+    Grid(u32)
+    /// Takes the last answer away under a number, for a name that `LET` gives.
+    Keep(u32)
+    Kept(u32)
 }
+
+/// A rectangle of values, row by row.
+pub struct Grid { pub cols: u64, pub cells: Vec<Value> }
 
 pub struct Program {
     pub ops: Vec<Op> = []
     pub texts: Vec<str> = []
+    pub grids: Vec<Grid> = []
     /// Why the source did not compile.
     pub refused: Option<Error> = .None
+    /// Which cells it reads is only known once it runs.
+    pub roves: bool = false
+    /// Its result depends on which rows are hidden.
+    pub sees_rows: bool = false
+    /// Some step works on many values at once, so it runs with paper to put them on.
+    pub spreads: bool = false
 }
 
 priv const NO_TAB: u32 = 0xffff_ffff
@@ -244,6 +478,10 @@ priv struct Parser {
     home: u32
     at: u64 = 0
     depth: u32 = 0
+    /// The names `LET` gave, with their numbers.
+    names: Vec<(str, u32)> = []
+    kept: u32 = 0
+    given: Vec<str> = []
     out: Program = Program {}
 }
 
@@ -259,7 +497,17 @@ pub fn compile(src: str, tabs: Vec<str>, home: u32) -> Program {
         if p.at != p.s.len() { fail Error.Syntax }
     } catch { e => failed = .Some(e) }
     if failed is .Some(e) { return Program { ops: [Op.Err(e)], refused: .Some(e) } }
+    p.out.spreads = spreads(p.out)
     move p.out
+}
+
+/// The names that `LET` gives anywhere in a formula, in upper case.
+pub fn names_given(src: str) -> Vec<str> {
+    if !std.text.ascii_upper_str(src).contains("LET(") { return [] }
+    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: [], home: 0 }
+    // A formula that does not parse has none worth marking.
+    if try_parse(mut p) is .Err(_) { return [] }
+    p.given.clone()
 }
 
 priv fn skip_space(mut p: Parser) {
@@ -273,6 +521,8 @@ priv fn peek(mut p: Parser) -> u8 {
 }
 
 priv fn byte_after(p: Parser) -> u8 { if p.at + 1 < p.s.len() { p.s[p.at + 1] } else { 0 } }
+
+priv fn try_parse(mut p: Parser) -> Result<(), Error> { try parse_compare(mut p) }
 
 priv fn parse_compare(mut p: Parser) fails { Error } {
     p.depth += 1
@@ -338,9 +588,10 @@ priv fn parse_power(mut p: Parser) fails { Error } {
 /// A sign binds tighter than `^`, as in Excel: `-2^2` is 4.
 priv fn parse_unary(mut p: Parser) fails { Error } {
     let negate = false
+    let signs = false
     loop {
         let b = peek(mut p)
-        if b == '-' { negate = !negate } else if b != '+' { break }
+        if b == '-' { negate = !negate; signs = true } else if b != '+' { break }
         p.at += 1
     }
     parse_primary(mut p)?
@@ -348,7 +599,9 @@ priv fn parse_unary(mut p: Parser) fails { Error } {
         p.at += 1
         p.out.ops.push(.Percent)
     }
-    if negate { p.out.ops.push(.Negate) }
+    // Two signs still turn TRUE into 1.
+    if signs && !negate { p.out.ops.push(.Negate) }
+    if signs { p.out.ops.push(.Negate) }
 }
 
 priv fn parse_primary(mut p: Parser) fails { Error } {
@@ -362,12 +615,31 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
         parse_text(mut p)?
     } else if is_digit(b) || b == '.' {
         parse_number(mut p)?
+    } else if b == '{' {
+        parse_grid(mut p)?
     } else if b == '#' {
         parse_error(mut p)?
     } else if is_letter(b) || b == '$' || b == '\'' || b >= 128 {
         parse_name(mut p)?
+        if peek(mut p) == ':' {
+            p.at += 1
+            as_place(mut p.out.ops, p.out.ops.len() - 1)
+            parse_primary(mut p)?
+            as_place(mut p.out.ops, p.out.ops.len() - 1)
+            p.out.ops.push(.Span)
+            p.out.roves = true
+        }
     } else {
         fail .Syntax
+    }
+}
+
+/// Makes a step that reads cells one that only names them.
+priv fn as_place(mut ops: Vec<Op>, i: u64) {
+    match ops[i] {
+        .Cell(c) => ops[i] = .Place(Area.of(c, c))
+        .Area(a) => ops[i] = .Place(a)
+        _ => {}
     }
 }
 
@@ -401,7 +673,7 @@ priv fn parse_number(mut p: Parser) fails { Error } {
 }
 
 priv fn parse_error(mut p: Parser) fails { Error } {
-    for code in 0u32..8 {
+    for code in 0u32..10 {
         let e = error_from(code)
         let name = e.text()
         let end = p.at + name.len()
@@ -412,6 +684,68 @@ priv fn parse_error(mut p: Parser) fails { Error } {
         }
     }
     fail .Syntax
+}
+
+/// A table of plain values: commas between columns, semicolons between rows.
+priv fn parse_grid(mut p: Parser) fails { Error } {
+    let g = Grid { cols: 0, cells: [] }
+    p.at += 1
+    let row: u64 = 0
+    loop {
+        let from = p.out.ops.len()
+        let word = peek(mut p)
+        if is_letter(word) { parse_name(mut p)? } else if word == '"' { parse_text(mut p)? } else if word == '#' { parse_error(mut p)? } else {
+            if word == '-' || word == '+' { p.at += 1 }
+            if !(is_digit(peek(mut p)) || peek(mut p) == '.') { fail .Syntax }
+            parse_number(mut p)?
+            if word == '-' { p.out.ops.push(.Negate) }
+        }
+        g.cells.push(match p.out.ops[from] {
+            .Num(x) => .Num(if word == '-' { -x } else { x })
+            .Bool(b) => .Bool(b)
+            .Err(e) => .Err(e)
+            .Text(i) => .Text(p.out.texts[i.to_u64()].clone())
+            _ => fail .Syntax
+        })
+        p.out.ops.truncate(from)
+        row += 1
+        let next = peek(mut p)
+        p.at += 1
+        if next == ',' { continue }
+        if next != ';' && next != '}' { fail .Syntax }
+        if g.cols == 0 { g.cols = row }
+        if row != g.cols { fail .Syntax }
+        row = 0
+        if next == '}' { break }
+    }
+    p.out.ops.push(.Grid(p.out.grids.len().to_u32()))
+    p.out.grids.push(g)
+}
+
+/// The rest of `LET(name, value, ..., answer)`, from after its bracket.
+priv fn parse_let(mut p: Parser) fails { Error } {
+    let outside = p.names.len()
+    loop {
+        let b = peek(mut p)
+        let to = p.at
+        while to < p.s.len() && is_word(p.s[to]) { to += 1 }
+        let name = std.text.ascii_upper_str(std.bytes.to_str(p.s.view_of()[p.at..to]) ?? "")
+        while to < p.s.len() && (p.s[to] == ' ' || p.s[to] == '\n') { to += 1 }
+        if !(is_letter(b) || b == '_') || to >= p.s.len() || p.s[to] != ',' { break }
+        p.at = to + 1
+        parse_compare(mut p)?
+        if peek(mut p) != ',' { fail .Syntax }
+        p.at += 1
+        p.out.ops.push(.Keep(p.kept))
+        p.names.push((name.clone(), p.kept))
+        p.given.push(name)
+        p.kept += 1
+    }
+    if p.names.len() == outside { fail .Syntax }
+    parse_compare(mut p)?
+    if peek(mut p) != ')' { fail .Syntax }
+    p.at += 1
+    p.names.truncate(outside)
 }
 
 priv fn parse_name(mut p: Parser) fails { Error } {
@@ -426,8 +760,9 @@ priv fn parse_name(mut p: Parser) fails { Error } {
     }
     if scan_ref(p.s, p.at, true) is .Some(a) {
         let ranged = a.end < p.s.len() && p.s[a.end] == ':'
-        if ranged {
-            let .Some(b) = scan_ref(p.s, a.end + 1, true) else { fail .Syntax }
+        let to: Option<RefToken> = if ranged { scan_ref(p.s, a.end + 1, true) } else { .None }
+        if ranged && to.is_none() && a.row.is_none() { fail .Syntax }
+        if to is .Some(b) {
             if a.row.is_some() != b.row.is_some() { fail .Syntax }
             p.at = b.end
             let last = (MAX_ROWS - 1).to_u32()
@@ -450,10 +785,17 @@ priv fn parse_name(mut p: Parser) fails { Error } {
             p.out.ops.push(.Bool(name == "TRUE"))
             return
         }
+        for k in 0..p.names.len() {
+            let known = p.names[p.names.len() - 1 - k].clone()
+            if known.0 == name { p.out.ops.push(.Kept(known.1)); return }
+        }
         fail .Name
     }
     p.at += 1
+    if name == "LET" { return parse_let(mut p)? }
     let argc: u32 = 0
+    let start = p.out.ops.len()
+    let first_end = start
     if peek(mut p) == ')' {
         p.at += 1
     } else {
@@ -470,6 +812,7 @@ priv fn parse_name(mut p: Parser) fails { Error } {
                 }
             }
             argc += 1
+            if argc == 1 { first_end = p.out.ops.len() }
             let next = peek(mut p)
             p.at += 1
             if next == ')' { break }
@@ -479,6 +822,9 @@ priv fn parse_name(mut p: Parser) fails { Error } {
     for f in FUNCTIONS {
         if f.name == name {
             if argc < f.min || argc > f.max { fail .Syntax }
+            if first_end == start + 1 && (f.func is .Row | .Column | .Rows | .Columns | .Offset) { as_place(mut p.out.ops, start) }
+            if f.func is .Offset | .Indirect { p.out.roves = true }
+            if f.func is .Subtotal | .Aggregate { p.out.sees_rows = true }
             p.out.ops.push(.Call { func: f.func, argc })
             return
         }

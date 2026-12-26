@@ -63,6 +63,10 @@ pub enum Accept {
 @derive(Eq, Show)
 pub struct InputRule { pub area: Area, pub accept: Accept, pub message: str = "" }
 
+/// A remark on a cell. Replies are more lines of the same text, each with its writer in front.
+@derive(Eq, Show)
+pub struct Comment { pub at: Pos, pub text: str, pub author: str = "" }
+
 @derive(Copy, Eq, Show)
 pub enum ChartKind { Column, Bar, Line, Area, Pie, Scatter }
 

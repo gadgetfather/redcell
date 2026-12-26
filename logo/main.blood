@@ -1,0 +1,20 @@
+/// `logo OUT.icns` writes the Mac icon. `logo OUT.png SIZE` writes one picture.
+namespace logo
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0].ends_with(".icns") {
+        let pictures: Vec<image.Image> = []
+        for size in ICON_SIZES { pictures.push(provide { std.tasks.PoolTasks } { draw(size) }) }
+        std.sys.Fs.write(args[0], icns(pictures)?)?
+        return 0
+    }
+    let size = if args.len() == 2 { std.num.parse_u64(args[1]) catch { Malformed { .. } => 0, std.Overflow { .. } => 0 } } else { 0u64 }
+    if size == 0 || size > 2048 {
+        std.sys.Stdio.eprintln("usage: logo OUT.icns, or logo OUT.png SIZE with a size up to 2048")
+        return 2
+    }
+    let picture = provide { std.tasks.PoolTasks } { draw(size.to_u32()) }
+    std.sys.Fs.write(args[0], image.png_encode(picture)?)?
+    0
+}

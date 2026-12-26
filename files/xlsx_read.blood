@@ -20,6 +20,8 @@ struct Pack {
     theme: Vec<u32> = []
     names: Map<str, str> = Map.new()
     since_1904: bool = false
+    /// Cells that show results of the formula in the first of them, on the sheet being read.
+    filled: Vec<calc.Area> = []
     /// What the document cannot hold, with how many times it came up.
     lost: Vec<(str, u64)> = []
     /// Functions this engine lacks.
@@ -114,12 +116,13 @@ priv fn read_xlsx(mut p: Pack) -> calc.Doc fails { Error } {
     if link_to(links, "sharedStrings") is .Some(path) && p.find(path).is_some() { read_strings(mut p, path)? }
     // Tabs first: formulas may name any of them.
     let parts: Vec<str> = []
+    let hidden: Vec<u32> = []
     for n in book.at("sheets").kids {
         let path: str = ""
         let sheet = false
         for l in links { if l.id == n.attr("id") { path = l.path.clone(); sheet = l.kind == "worksheet" } }
         if !sheet { p.lose(if path.is_empty() { "Sheets whose contents are missing" } else { "Chart, dialog or macro sheets" }); continue }
-        if n.attr("state") == "hidden" || n.attr("state") == "veryHidden" { p.lose("Hidden sheets, which show as ordinary tabs") }
+        if n.attr("state") == "hidden" || n.attr("state") == "veryHidden" { hidden.push(parts.len().to_u32()) }
         if parts.is_empty() { d.book.rename_tab(0, n.attr("name")) } else if d.book.add_tab(n.attr("name")).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} sheets") }
         parts.push(path)
     }
@@ -127,8 +130,15 @@ priv fn read_xlsx(mut p: Pack) -> calc.Doc fails { Error } {
     read_names(mut p, book)
     for tab in 0..parts.len() { d.load_sheet(tab.to_u32(), calc.Sheet {}) }
     for tab in 0..parts.len() { read_sheet_part(mut d, mut p, parts[tab].clone(), tab.to_u32())? }
+    for tab in hidden { hide(mut d, tab) }
     finish(mut d, p)
     d
+}
+
+fn hide(mut d: calc.Doc, tab: u32) {
+    let s = d.layout(tab)
+    s.hidden = true
+    d.load_sheet(tab, s)
 }
 
 /// Calculates a document that was just read, and lists what it could not take in.
@@ -136,10 +146,8 @@ fn finish(mut d: calc.Doc, p: Pack) {
     let _ = d.book.recalc_all()
     // Files leave out the height of a row that is just as tall as its text.
     for tab in d.book.tabs() {
-        let old = d.layout(tab).rows
         let s = d.fit_rows(tab, .None)
-        // Charts stay beside the cells they were beside.
-        for i in 0..s.charts.len() { let row = old.at(s.charts[i].y); s.charts[i].y += s.rows.start(row) - old.start(row) }
+        s.carry_charts(d.sheet(tab))
         d.load_sheet(tab, s)
         d.refilter(tab)
     }
@@ -374,6 +382,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     let marks: Vec<(f64, Node)> = []
     let drawings: Vec<str> = []
     let links = p.links(path)?
+    let fits = false
     // The first tag is the sheet itself.
     let _ = r.next()?
     while r.next()? is .Some(t) {
@@ -381,8 +390,18 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
         match r.name(t) {
             "worksheet" => {}
             "sheetData" => if t.kind is .StartTag { read_cells(mut d, mut p, mut r, mut rows, tab, s.rows.normal)? }
+            // Fitting to a number of pages is off unless the first of these says so.
+            "sheetPr" => fits = r.node(t, 0)?.at("pageSetUpPr").num("fitToPage") == .Some(1.0)
+            "pageSetup" => {
+                let n = r.node(t, 0)?
+                for p in calc.PAPERS { if n.num("paperSize") == .Some(p.excel.to_f64()) { s.page.paper = p.kind } }
+                s.page.turn = match n.attr("orientation") { "landscape" => .Sideways, "portrait" => .Upright, _ => .Auto }
+                s.page.fit = fits && (n.num("fitToWidth") ?? 1.0) == 1.0
+            }
             "sheetViews" => {
-                let pane = r.node(t, 0)?.at("sheetView/pane")
+                let views = r.node(t, 0)?
+                s.zoom = percent(views.at("sheetView").num("zoomScale") ?? 100.0)
+                let pane = views.at("sheetView/pane")
                 if pane.attr("state") == "frozen" || pane.attr("state") == "frozenSplit" {
                     s.frozen_cols = std.num.clamp(pane.num("xSplit") ?? 0.0, 0.0, 1000.0).to_u32()
                     s.frozen_rows = std.num.clamp(pane.num("ySplit") ?? 0.0, 0.0, 1000.0).to_u32()
@@ -441,10 +460,15 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     }
     for l in links {
         match l.kind {
-            "comments" => p.lose("Comments")
+            "comments" => if s.comments.is_empty() { read_notes(mut s, p.tree(l.path)?, tab) }
             "table" => p.lose("Table styles")
             "pivotTable" => p.lose("Pivot tables, which keep their values")
-            "threadedComment" | "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
+            "threadedComment" => {
+                let people: Option<Node> = .None
+                for path in ["xl/persons/person.xml", "xl/persons/person1.xml", "xl/persons/person0.xml"] { if people.is_none() && p.find(path).is_some() { people = .Some(p.tree(path)?) } }
+                read_threads(mut s, p.tree(l.path)?, people, tab)
+            }
+            "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
             _ => p.lose("Embedded objects")
         }
     }
@@ -534,6 +558,7 @@ priv fn read_cell(
     let raw: str = ""
     let text: Option<str> = .None
     let formula: Option<str> = .None
+    let fills: Option<calc.Area> = .None
     while r.next()? is .Some(t) {
         if t.kind is .EndTag { break }
         if !(t.kind is .StartTag | .EmptyTag) { continue }
@@ -548,8 +573,9 @@ priv fn read_cell(
             let how = r.attr(t, "t") ?? ""
             let group = (number_of(r.attr(t, "si") ?? "") ?? 0.0).max(0.0).to_u64()
             let src = r.text(t)?
-            if how == "array" || how == "dataTable" {
-                p.lose("Array formulas, which keep their values")
+            if how == "array" { fills = d.area_from(r.attr(t, "ref") ?? "", pos.tab()) }
+            if how == "dataTable" {
+                p.lose("What-if tables, which keep their values")
             } else if !src.trim().is_empty() {
                 let full = from_file(src, p.names)
                 if how == "shared" { shared.insert(group, (pos, full.clone())) }
@@ -570,8 +596,19 @@ priv fn read_cell(
         "d" => { let t = calc.parse_input(raw.trim().replace("Z", "")); if t.content is .Num(x) { .Num(x) } else { .Text(raw.clone()) } }
         _ => if number_of(raw) is .Some(x) { .Num(if dated && p.since_1904 { x + 1462.0 } else { x }) } else { .Empty }
     }
+    if formula.is_none() && p.is_filled(pos) { return }
     put_value(mut d, mut p, pos, formula, value)
+    if fills is .Some(a) { p.note_filled(d, pos, a) }
 }
+
+/// Notes the cells an array formula fills. If it can't run here, they keep their values instead.
+fn Pack.note_filled(mut p: Pack, d: calc.Doc, pos: calc.Pos, a: calc.Area) {
+    if a.rows() * a.cols() < 2 { return }
+    if d.book.is_imported(pos) { p.lose("Array formulas, which keep their values") } else { p.filled.push(a) }
+}
+
+/// Whether a cell shows a result of a formula in another cell, so its value needs no place of its own.
+fn Pack.is_filled(p: Pack, pos: calc.Pos) -> bool { !p.filled.is_empty() && p.filled.any({ a => a.contains(pos) && a.first() != pos }) }
 
 /// Puts what a file holds for a cell: its formula, if it has one, and its last value.
 fn put_value(mut d: calc.Doc, mut p: Pack, pos: calc.Pos, formula: Option<str>, value: calc.Value) {

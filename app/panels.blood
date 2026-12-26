@@ -8,6 +8,8 @@ pub struct Form {
     pub when: u64 = 0
     pub accept: u64 = 0
     pub a: str = ""
+    /// The cell whose comment is open.
+    pub at: Option<calc.Pos> = .None
     pub b: str = ""
     pub message: str = ""
     pub whole: bool = false
@@ -20,6 +22,7 @@ pub struct Form {
 pub enum FormMsg {
     When(u64), Accept(u64), A(str), B(str), Message(str), Whole, Tint(u64)
     AddHighlight, DropHighlight(u64), AddInput, DropInput(u64), Show(calc.Area)
+    AddComment, DropComment
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
 
@@ -32,19 +35,33 @@ priv const DEEP: [u32; 7] = [0xf08a8a, 0xf5b06a, 0xf5d547, 0x7fcf90, 0x6fcabf, 0
 /// Fills in the form for a panel that opens.
 fn open_form(mut s: State) {
     s.form = Form {}
+    if s.panel is .Comment {
+        // One line can be changed in place. Longer ones only get more lines.
+        s.form.at = .Some(s.cursor)
+        if s.doc.comment_at(s.cursor) is .Some(c) && !c.text.contains("\n") { s.form.a = c.text }
+    }
     if !(s.panel is .Pivot) { return }
     if s.sheet().pivot.clone() is .Some(p) { s.form = Form { pivot: p, ..Form {} } }
     else { s.form = Form { pivot: guess_pivot(s.doc, records_at(s)), ..Form {} } }
 }
 
-/// Rows from the first column that isn't numbers, and the sum of the last one that is.
+/// Rows from the first column whose words come back, such as a category, and the sum of the last
+/// column of numbers.
 priv fn guess_pivot(d: calc.Doc, a: calc.Area) -> calc.Pivot {
     let row: Option<u32> = .None
+    let words = false
     let value: Option<u32> = .None
     if a.rows() > 1 {
         for c in 0..std.num.min(a.cols(), 200).to_u32() {
             let p = calc.Pos.new(a.r0 + 1, a.c0 + c)
-            if d.book.value(p) is .Num(_) && !d.book.is_dated(d.style(p)) { value = .Some(c) } else if row.is_none() { row = .Some(c) }
+            if d.book.value(p) is .Num(_) && !d.book.is_dated(d.style(p)) { value = .Some(c); continue }
+            if row.is_none() { row = .Some(c) }
+            if words { continue }
+            let seen: Set<str> = Set.new()
+            for r in a.r0 + 1..std.num.min(a.r1, a.r0 + 200) + 1 {
+                let q = calc.Pos.new(r, a.c0 + c)
+                if d.book.value(q) is .Text(t) && !t.is_empty() && !seen.insert(t.clone()) { words = true; row = .Some(c); break }
+            }
         }
     }
     calc.Pivot { source: a, rows: [row ?? 0], value: value ?? (a.cols() - 1).to_u32(), summary: if value.is_none() { .Count } else { .Sum } }
@@ -101,11 +118,20 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         .Message(t) => s.form.message = t
         .Whole => s.form.whole = !s.form.whole
         .Tint(i) => s.form.tint = i
+        .AddComment => {
+            let line = s.form.a.trim().clone()
+            if line.is_empty() { return }
+            let old = s.doc.comment_at(s.cursor) ?? calc.Comment { at: s.cursor, text: "" }
+            let _ = s.doc.set_comment(calc.Comment { text: if old.text.contains("\n") { "${old.text}\n$line" } else { line }, ..old })
+            open_form(mut s)
+            cmds.focus(grid_id())
+        }
+        .DropComment => { let _ = s.doc.set_comment(calc.Comment { at: s.cursor, text: "" }); open_form(mut s) }
         .AddHighlight => match when_of(s.form) {
             .Err(why) => s.note = why
             .Ok(when) => {
                 let sheet = s.doc.layout(s.tab)
-                sheet.highlights.push(calc.Highlight { area: s.area, when, fill: .Some(TINTS[s.form.tint].1) })
+                for area in s.areas() { sheet.highlights.push(calc.Highlight { area, when: when.clone(), fill: .Some(TINTS[s.form.tint].1) }) }
                 let _ = s.doc.set_sheet(s.tab, sheet, s.area)
             }
         }
@@ -117,12 +143,12 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             .Err(why) => s.note = why
             .Ok(accept) => {
                 let sheet = s.doc.layout(s.tab)
-                let area = s.area
-                sheet.inputs.retain { r => r.area != area }
-                sheet.inputs.push(calc.InputRule { area, accept, message: s.form.message.trim().clone() })
-                let _ = s.doc.set_sheet(s.tab, sheet, area)
+                let areas = s.areas()
+                sheet.inputs.retain { r => !areas.contains(r.area) }
+                for area in areas { sheet.inputs.push(calc.InputRule { area, accept: accept.clone(), message: s.form.message.trim().clone() }) }
+                let _ = s.doc.set_sheet(s.tab, sheet, s.area)
                 let odd: u64 = 0
-                s.doc.book.each_used(area) { p => if s.doc.refusal(p, s.doc.book.content(p)).is_some() { odd += 1 } }
+                for area in areas { s.doc.book.each_used(area) { p => if s.doc.refusal(p, s.doc.book.content(p)).is_some() { odd += 1 } } }
                 if odd > 0 { s.note = "$odd ${if odd == 1 { "cell already holds" } else { "cells already hold" }} something this rule doesn't allow." }
             }
         }
@@ -206,7 +232,9 @@ priv fn input_line(mut v: ui.View<Msg>, c: Colors, key: str, hint: str, text: st
 /// What the rule will be about.
 priv fn target(s: State, mut v: ui.View<Msg>, c: Colors) {
     section(mut v, c, "Cells")
-    v.text_box("cells", s.doc.area_text(s.area, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+    let names: Vec<str> = []
+    for a in s.areas() { names.push(s.doc.area_text(a, s.tab)) }
+    v.text_box("cells", std.text.join(names, ", "), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
 }
 
 fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
@@ -263,6 +291,44 @@ fn draw_input_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
         rule_line(s, mut v, c, "rule", i, accept_text(s.doc, r.accept, s.tab), r.area, .None, .Form(.DropInput(i)))
     }
 }
+
+fn draw_comment_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let here = calc.Area.of(s.cursor, s.cursor)
+    section(mut v, c, "Cell ${s.doc.area_text(here, s.tab)}")
+    let old = s.doc.comment_at(s.cursor)
+    let long = old is .Some(k) && k.text.contains("\n")
+    if old is .Some(k) {
+        if !k.author.is_empty() { v.text_box("author", k.author, .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })) }
+        if long { text_lines(mut v, k.text, PANEL_W - 40.0, 200) }
+    }
+    input_line(mut v, c, "a", if long { "Reply" } else { "Write a comment" }, s.form.a, .AddComment, { move t => .Form(.A(t)) })
+    main_button(mut v, c, "add", if long { "Reply" } else if old.is_some() { "Save" } else { "Add comment" }, .Fill, .Form(.AddComment))
+    if old.is_some() { ui.kit.button(mut v, "drop", "Delete comment", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.DropComment)) }
+    if s.sheet().comments.is_empty() { return }
+    section(mut v, c, "On this sheet")
+    for i in 0..std.num.min(s.sheet().comments.len(), 200) {
+        let k = s.sheet().comments[i].clone()
+        let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, hover_bg: .Some(c.hover) })
+        v.col_at("comment", i, ui.Box { w: .Fill, h: .Fixed(40.0), justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Form(.Show(calc.Area.of(k.at, k.at))))
+            v.text_box("text", calc.cut(k.text.replace("\n", " "), 12.5, PANEL_W - 60.0), .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, 0) }))
+            v.text_box("where", k.at.name(), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
+        }
+    }
+}
+
+/// Some text in lines that fit, as many as `most`.
+fn text_lines(mut v: ui.View<Msg>, text: str, w: f32, most: u64) {
+    let lines = comment_lines(text, w)
+    v.col("lines", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        for i in 0..std.num.min(lines.len(), most) {
+            v.col_at("line", i, ui.Box { w: .Fill, h: .Fixed(18.0) }) { mut v => v.text_box("t", if i + 1 == most && lines.len() > most { "\u{2026}" } else { lines[i].clone() }, .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, 0) })) }
+        }
+    }
+}
+
+/// The widths of letters here are a guess, so some room is left.
+fn comment_lines(text: str, w: f32) -> Vec<str> { calc.wrap_lines(text, 13.0, false, w * 0.88) }
 
 fn draw_pivot_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let p = s.form.pivot.clone()

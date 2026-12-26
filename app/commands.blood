@@ -2,6 +2,60 @@
 namespace redcell
 
 fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
+    if s.more.is_empty() { run_here(mut s, c, mut cmds); return }
+    if c is .Copy | .Cut | .Merge | .SortUp | .SortDown | .Freeze | .Paste | .PasteValues | .PasteStyles {
+        s.note = "This works on one block of cells. Select them without \u{2318}."
+        return
+    }
+    if !(c.is_for_each()) {
+        run_here(mut s, c, mut cmds)
+        return
+    }
+    if s.is_editing() && !s.finish() { return }
+    let all = s.areas()
+    let (anchor, cursor) = (s.anchor, s.cursor)
+    let before = s.doc.edits()
+    let lines = c is .DeleteRows | .DeleteCols | .RowAbove | .RowBelow | .ColBefore | .ColAfter
+    // Lines go from the end, so that each block is still in its place when its turn comes.
+    let order = if lines { from_the_end(all, c is .DeleteRows | .RowAbove | .RowBelow) } else { all.clone() }
+    for a in order {
+        s.area = a
+        run_here(mut s, c, mut cmds)
+    }
+    s.doc.join(s.doc.edits() - before)
+    if lines { s.select(cursor, cursor); return }
+    s.anchor = anchor
+    s.cursor = cursor
+    if all.try_pop() is .Some(a) { s.area = a }
+    s.more = all
+}
+
+/// Whether a command does the same to each selected area. The active cell's area comes last, so that
+/// a switch such as bold goes the same way for all of them.
+fn Cmd.is_for_each(c: Cmd) -> bool {
+    c is .Clear | .ClearAll | .Bold | .Italic | .Underline | .Strike | .Wrap | .Align(_) | .Stand(_) | .Format(_) | .Currency(_) | .MoreDecimals | .FewerDecimals
+        | .Size(_) | .Font(_) | .Fill(_) | .Ink(_) | .Border(_) | .Unmerge | .RowAbove | .RowBelow | .ColBefore | .ColAfter | .DeleteRows | .DeleteCols | .HideRows | .HideCols | .ShowHidden
+}
+
+/// The rows or columns that some areas cover, as separate blocks, the last one first.
+priv fn from_the_end(all: Vec<calc.Area>, rows: bool) -> Vec<calc.Area> {
+    let left = all.clone()
+    let out: Vec<calc.Area> = []
+    while !left.is_empty() {
+        let at: u64 = 0
+        for i in 0..left.len() { if (if rows { left[i].r1 > left[at].r1 } else { left[i].c1 > left[at].c1 }) { at = i } }
+        let a = left.remove(at) catch { std.NotFound { .. } => return out }
+        let last = out.len()
+        let b = if last > 0 { out[last - 1] } else { a }
+        if last > 0 && (if rows { a.r1 >= b.r0 } else { a.c1 >= b.c0 }) {
+            let _ = out.try_pop()
+            out.push(if rows { calc.Area { r0: std.num.min(a.r0, b.r0), ..b } } else { calc.Area { c0: std.num.min(a.c0, b.c0), ..b } })
+        } else { out.push(a) }
+    }
+    out
+}
+
+priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     // Undo in the cell editor belongs to the editor, and everything else applies to the finished cell.
     if s.is_editing() && !(c is .Copy | .Cut | .Paste) && !s.finish() { return }
     let a = s.area
@@ -12,7 +66,20 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     match c {
         .New => { leave(mut s, .New); return }
         .Open => { leave(mut s, .Open); return }
-        .Save | .SaveAs | .Export(_) | .Print => { s.asks.push(.Command(c)); return }
+        .Recent(i) => { if i.to_u64() < s.recent.len() { s.coming = s.recent[i.to_u64()].clone(); leave(mut s, .Coming) }; return }
+        .Save | .SaveAs | .Export(_) | .Print | .Support | .ForgetRecent => { s.asks.push(.Command(c)); return }
+        .Shortcuts => {
+            tell(mut s, "Keyboard shortcuts", [
+                "Return, or just type: edit the cell. Escape: leave it as it was."
+                "Tab and the arrow keys: move. Hold shift to select, or \u{2318} to jump to the edge of the data."
+                "\u{2318}-click: select separate cells, rows or columns."
+                "\u{2318}C, \u{2318}X, \u{2318}V: copy, cut, paste. \u{21E7}\u{2318}V: paste only the values."
+                "\u{2318}Z, \u{21E7}\u{2318}Z: undo, redo. \u{2318}F: find."
+                "\u{2318}B, \u{2318}I, \u{2318}U: bold, italic, underline. \u{2318}] and \u{2318}[: more and fewer decimals."
+                "\u{2318}T: new sheet. Double-click a sheet's name to rename it."
+            ])
+            return
+        }
         .Undo => { if s.doc.undo() is .Some(at) { show_change(mut s, at) } }
         .Redo => { if s.doc.redo() is .Some(at) { show_change(mut s, at) } }
         .Copy | .Cut => {
@@ -27,7 +94,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Clear => { let _ = s.doc.clear(a) }
         .ClearAll => { let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, 0) }
         .SelectAll => s.select_area(calc.Area.all(tab))
-        .Find => s.panel = if s.panel is .Find { .None } else { .Find }
+        .Find => if s.panel is .Find { s.panel = .None } else { s.panel = .Find; cmds.focus(find_field_id()); return }
         .Bold => { let on = !s.doc.style(s.cursor).bold; let _ = s.doc.style_area(a, calc.Patch { bold: .Some(on) }) }
         .Italic => { let on = !s.doc.style(s.cursor).italic; let _ = s.doc.style_area(a, calc.Patch { italic: .Some(on) }) }
         .Underline => { let on = !s.doc.style(s.cursor).underline; let _ = s.doc.style_area(a, calc.Patch { underline: .Some(on) }) }
@@ -38,6 +105,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             if on { grow_rows(mut s, a, changed) }
         }
         .Align(x) => { let _ = s.doc.style_area(a, calc.Patch { align: .Some(x) }) }
+        .Stand(x) => { let on = s.doc.style(s.cursor).valign == x; let _ = s.doc.style_area(a, calc.Patch { valign: .Some(if on { .Auto } else { x }) }) }
         .Format(f) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) }
         .Currency(x) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) }
         .MoreDecimals | .FewerDecimals => {
@@ -50,6 +118,11 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             // 10 is the normal size.
             let changed = s.doc.style_area(a, calc.Patch { size: .Some(if n == 10 { 0 } else { n }) })
             grow_rows(mut s, a, changed)
+        }
+        .Font(n) => {
+            let list = font_choices(s)
+            let slot: u32 = if n == 0 || n.to_u64() > list.len() { 0 } else { s.doc.book.font_of(list[n.to_u64() - 1]) }
+            let _ = s.doc.style_area(a, calc.Patch { font: .Some(slot) })
         }
         .Fill(x) => { let _ = s.doc.style_area(a, calc.Patch { fill: .Some(x) }) }
         .Ink(x) => { let _ = s.doc.style_area(a, calc.Patch { ink: .Some(x) }) }
@@ -106,16 +179,36 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .NewTab => { if s.doc.add_tab("Sheet ${s.doc.book.tabs().len() + 1}") is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .CopyTab => { if s.doc.copy_tab(tab) is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .DeleteTab => {
-            let order = s.doc.book.tabs()
-            let at = order.index_of(tab) ?? 0
-            if s.doc.remove_tab(tab) { go_to_tab(mut s, if at > 0 { order[at - 1] } else { order[1] }) } else { s.note = "A document needs at least one sheet." }
+            let next = beside(s, tab)
+            if s.doc.remove_tab(tab) { go_to_tab(mut s, next) } else { s.note = "A document needs at least one sheet that shows." }
         }
+        .HideTab => {
+            let next = beside(s, tab)
+            if s.doc.hide_tab(tab, true) { go_to_tab(mut s, next); s.note = "The sheet is hidden. View > Hidden sheets shows it again." } else { s.note = "A document needs at least one sheet that shows." }
+        }
+        .ShowTab(t) => { if s.doc.hide_tab(t, false) { go_to_tab(mut s, t) } }
         .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); cmds.focus(ui.key("root").child("page").child("tabs").child("rename")); return }
         .TabLeft | .TabRight => {
-            let at = s.doc.book.tabs().index_of(tab) ?? 0
-            let _ = s.doc.move_tab(tab, if c is .TabLeft { at.saturating_sub(1) } else { at + 1 })
+            // It moves past the next tab that shows, and any hidden ones on the way.
+            let shown = s.doc.visible_tabs()
+            let at = shown.index_of(tab) ?? 0
+            let past = if c is .TabLeft { at.saturating_sub(1) } else { std.num.min(at + 1, shown.len() - 1) }
+            if past != at { let _ = s.doc.move_tab(tab, s.doc.book.tabs().index_of(shown[past]) ?? 0) }
         }
-        .Dark => s.dark = !s.dark
+        // The window's loop asks the Mac when this leaves the choice to it.
+        .Zoom(p) => s.zoom_to(p, HEAD_W, HEAD_H)
+        .ZoomIn => { for p in ZOOMS { if p > s.sheet().zoom { s.zoom_to(p, HEAD_W, HEAD_H); break } } }
+        .ZoomOut => { let to: u32 = 25; for p in ZOOMS { if p < s.sheet().zoom { to = p } }; s.zoom_to(to, HEAD_W, HEAD_H) }
+        .Look(l) => { s.look = l; s.dark = l is .Dark }
+        .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page })
+        .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page })
+        .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, ..s.sheet().page })
+        .Panel(.Comment) => {
+            s.panel = .Comment
+            open_form(mut s)
+            cmds.focus(ui.key("root").child("page").child("body").child("panel").child("body").child("a"))
+            return
+        }
         .Panel(p) => { s.panel = if s.panel == p { .None } else { p }; open_form(mut s) }
         .Chart(k) => insert_chart(mut s, k)
         .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })
@@ -134,6 +227,12 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     if !s.is_editing() { cmds.focus(grid_id()) }
 }
 
+priv fn set_page(mut s: State, page: calc.PageSetup) {
+    let sheet = s.doc.layout(s.tab)
+    sheet.page = page
+    let _ = s.doc.set_sheet(s.tab, sheet, s.area)
+}
+
 priv fn plain_patch() -> calc.Patch {
     calc.Patch {
         bold: .Some(false), italic: .Some(false), underline: .Some(false), strike: .Some(false), wrap: .Some(false)
@@ -141,9 +240,16 @@ priv fn plain_patch() -> calc.Patch {
     }
 }
 
+/// The tab to go to when this one goes: the one before it, or else after it.
+priv fn beside(s: State, tab: u32) -> u32 {
+    let shown = s.doc.visible_tabs()
+    let at = shown.index_of(tab) ?? 0
+    if at > 0 { shown[at - 1] } else if shown.len() > 1 { shown[1] } else { tab }
+}
+
 /// Moves to what an undo or redo changed. The tab may be gone.
 priv fn show_change(mut s: State, a: calc.Area) {
-    let order = s.doc.book.tabs()
+    let order = s.doc.visible_tabs()
     let t = if order.contains(a.tab()) { a.tab() } else { order[0] }
     if t != a.tab() || !order.contains(s.tab) {
         pick_chart(mut s, .None)

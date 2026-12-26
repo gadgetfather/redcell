@@ -18,11 +18,12 @@ On Linux, `calc` needs only Clang. Building `app` there needs Clang 19 and the p
 
 ## Layout
 
-- `calc/`: the engine. Pure (`caps: []`). `book.blood` storage and recalculation, `parse.blood` formulas to steps, `eval.blood` and `more.blood` functions (list them in `docs/functions.md`), `refs.blood` references, `format.blood` text to values and back.
+- `calc/`: the engine. Pure (`caps: []`). `book.blood` storage and recalculation, `parse.blood` formulas to steps, `eval.blood`, `more.blood`, `extra.blood` and `reach.blood` functions (list them in `docs/functions.md`), `refs.blood` references, `format.blood` text to values and back.
 - `files/`: every file format, from bytes to `calc.Doc` and back, and `edits.blood`, the JSON edits agents make. Pure too. `docs/format.md` and `docs/agents.md` describe them: keep them true.
 - `cli/`: the `redcell` command and its MCP server.
 - `mac/`: the menu bar and the print window, in Objective-C, because Blood's `ui` has neither. `mac.h` describes them.
-- `app/`: the window. `view.blood` lays it out, `state.blood` and `commands.blood` change it, `paint.blood` draws cells, `bar.blood` lists the menu bar. To see a change without a screen: `redcell --headless-render out.png --size 735x700 --show Highlight [--dark] examples/orders.redcell`. `bench/`: timings. `website/`: the site.
+- `app/`: the window. `view.blood` lays it out, `state.blood` and `commands.blood` change it, `paint.blood` draws cells, `bar.blood` lists the menu bar. To see a change without a screen: `redcell --headless-render out.png --size 735x700 --show Highlight [--dark] examples/orders.redcell`. `bench/`: timings.
+- `logo/`: draws the logo. After changing it, run `blood run --release logo.main -- logo/Redcell.icns` and `blood run --release logo.main -- logo/redcell.png 512`. `website/`: the site.
 
 ## Rules
 

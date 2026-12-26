@@ -26,7 +26,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 
 ## Styles
 
-`bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font`, `align` (`left` `center` `right`), `valign`
+`bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font` (a family such as `Georgia`), `align` (`left` `center` `right`), `valign`
 (`top` `middle` `bottom`), `format` (`number` `currency` `percent` `date` `time` `datetime`, or a code with
 `"custom": true`), `decimals` (2 unless given), `currency` (`$` unless given), `fill`, `color`, `borderTop`, `borderRight`,
 `borderBottom` and `borderLeft`.
@@ -38,6 +38,10 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `frozenRows`, `frozenColumns`, and `rowHeight`, `columnWidth` for lines without a size of their own
 - `rows`: `{"row": 3, "height": 40, "hidden": true, "style": 1}`
 - `columns`: `{"column": "B", "width": 120}`, with the same extras
+- `hidden`: `true` when the sheet has no tab
+- `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page
+- `zoom`: how large the window shows the sheet, in percent. 100 if left out
+- `comments`: `{"cell": "B2", "author": "Ann", "text": "Is this right?\nBob: yes"}`, with replies on lines of their own
 - `merged`: a list of ranges
 - `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column
 - `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`

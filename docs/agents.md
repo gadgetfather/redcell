@@ -21,13 +21,21 @@ for an agent to read, compare or write by hand is [`.redcell`](format.md), which
 When a format can't hold something, or a file had something Redcell can't read, the answer has a
 `losses` list that says what. Pass it on to the person you work for.
 
+## In the Mac app
+
+The app has the command inside it: `/Applications/Redcell.app/Contents/Helpers/redcell`, if the app is in Applications.
+
+The person can keep the file open in the window meanwhile. The window shows your changes about a second after you save.
+If the person has changes of their own that are not saved, the window keeps those and asks before it replaces yours.
+Read the file again before each round of edits, since the person may have saved something new.
+
 ## MCP server
 
 `redcell mcp` serves the same work as tools over standard input and output: `info`, `read`, `find`,
 `edit` and `convert`.
 
 ```json
-{"mcpServers": {"redcell": {"command": "/path/to/redcell", "args": ["mcp"]}}}
+{"mcpServers": {"redcell": {"command": "/Applications/Redcell.app/Contents/Helpers/redcell", "args": ["mcp"]}}}
 ```
 
 It can read and write any file your account can, so start it only for agents you trust with that.
@@ -50,6 +58,9 @@ Any edit also takes `sheet`, a sheet's name. Without it, or a name in the range 
 is meant. The [functions](functions.md) are Excel's. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026-01-31"` a date. Add
 `"raw": true` to keep text as it is.
 
+A formula with several results, such as `=SORT(A2:A9)`, fills the cells below and beside it. Write it once, in the first cell. When reading
+cells, the others have a `filledBy` with the name of that cell.
+
 | op | needs | may have |
 |---|---|---|
 | `set` | `cell` or `range` with `value`; or `range` with `values` (rows); or `cells` (`{"A1": 5}`) | `raw` |
@@ -62,6 +73,7 @@ is meant. The [functions](functions.md) are Excel's. Text goes in as if typed: `
 | `copySheet` | | `name` |
 | `moveSheet` | `to` (1 is first) | |
 | `deleteSheet` | | |
+| `hideSheet` `showSheet` | | |
 | `merge` `unmerge` | `range` | |
 | `fill` | `from`, `to` (contains `from`) | |
 | `sort` | `range`, `by` (a column, or a list of `{"column", "descending"}`) | `header` `descending` |
@@ -69,6 +81,8 @@ is meant. The [functions](functions.md) are Excel's. Text goes in as if typed: `
 | `clearFilter` | | |
 | `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
 | `freeze` | | `rows` `columns` |
+| `comment` | `cell`, `text` (empty takes it away) | `author` |
+| `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth`, for PDFs and printing |
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
 | `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `x` `y` `width` `height` |
 | `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |

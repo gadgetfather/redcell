@@ -1,0 +1,40 @@
+namespace logo
+
+/// The red, green, blue and alpha of one pixel.
+fn at(p: image.Image, x: u64, y: u64) -> [u8; 4] {
+    let i = (y * p.w.to_u64() + x) * 4
+    [p.pixels[i], p.pixels[i + 1], p.pixels[i + 2], p.pixels[i + 3]]
+}
+
+fn word(f: [u8], i: u64) -> u64 {
+    f[i].to_u64() * 16777216 + f[i + 1].to_u64() * 65536 + f[i + 2].to_u64() * 256 + f[i + 3].to_u64()
+}
+
+test "the icon has clear corners, a dark tile, red cells and a light middle" {
+    let p = provide { std.tasks.PoolTasks } { draw(64) }
+    assert p.pixels.len() == 64 * 64 * 4
+    assert at(p, 0, 0)[3] == 0
+    let tile = at(p, 32, 8)
+    assert tile[3] == 255 && tile[0] < 90
+    let red = at(p, 20, 32)
+    assert red[0] > 180 && red[1] < 90
+    let middle = at(p, 32, 32)
+    assert middle[0] > 200 && middle[1] > 160
+}
+
+test "the icon file names every size and its lengths add up" {
+    // Blank pictures: the file is what this checks.
+    let pictures: Vec<image.Image> = []
+    for w in ICON_SIZES { pictures.push(image.Image { w, h: w, pixels: Vec.filled(w.to_u64() * w.to_u64() * 4, 0u8) }) }
+    let f = icns(pictures)?
+    assert word(f, 4) == f.len()
+    let sizes: Vec<u64> = []
+    let i: u64 = 8
+    while i < f.len() {
+        // A PNG keeps its width 16 bytes in.
+        sizes.push(word(f, i + 24))
+        i += word(f, i + 4)
+    }
+    assert i == f.len()
+    assert sizes == [16, 32, 32, 64, 128, 256, 256, 512, 512, 1024]
+}

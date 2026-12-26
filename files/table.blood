@@ -17,7 +17,10 @@ pub fn read_table(data: [u8], delimiter: u8) -> calc.Doc fails { Error } {
             let field = rec.field(i)
             if field.len == 0 { continue }
             let p = calc.Pos.new(row.to_u32(), i.to_u32())
-            let t = calc.parse_input(std.text.from_utf8_lossy(field))
+            let text = std.text.from_utf8_lossy(field)
+            let t = calc.parse_input(text)
+            // A time or date written another way than Redcell shows it stays as it is, so the file reads back the same.
+            if t.format is .Some(.Date | .Time | .DateTime) && t.shown() != text { t = calc.Typed { content: .Text(text.clone()) } }
             d.book.put(p, t.content)
             if t.format.is_some() {
                 let style = t.restyle(calc.Style {})

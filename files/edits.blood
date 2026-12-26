@@ -22,6 +22,7 @@ pub fn describe(d: calc.Doc) -> str {
         o.num("columns", cols.to_f64())
         let s = d.sheet(tab)
         if !s.charts.is_empty() { o.num("charts", s.charts.len().to_f64()) }
+        o.yes("hidden", !d.visible_tabs().contains(tab))
         o.yes("filtered", s.filter.is_some())
         o.yes("pivot", s.pivot.is_some())
         o.b.push_byte('}')
@@ -69,7 +70,8 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             let content = d.book.content(p)
             let shown = d.shown(p)
             let plain = v.show_as(calc.Style {})
-            if !full || (!(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
+            let from = d.book.filled_by(p)
+            if !full || (from.is_none() && d.comment_at(p).is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
                 if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
                 continue
             }
@@ -79,6 +81,8 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             o.near("value")
             if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
             if content is .Formula(src) { o.str("formula", src) }
+            if d.comment_at(p) is .Some(c) { o.str("comment", c.text) }
+            if from is .Some(q) { o.str("filledBy", q.name()) }
             if shown != plain { o.str("shown", shown) }
             o.b.push_byte('}')
             o.first = false
@@ -94,7 +98,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
 /// The area a caller names: `B2:C9`, `Costs!A:A`, a tab's name for all of it, or nothing for all of
 /// the first tab.
 pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error } {
-    let home = d.book.tabs()[0]
+    let home = d.visible_tabs()[0]
     if !sheet.is_empty() { home = d.book.tab_named(sheet) ?? fail Error.Refused("There is no sheet named \"$sheet\".") }
     if text.is_empty() { return calc.Area.all(home) }
     if d.area_from(text, home) is .Some(a) { return a }
@@ -105,6 +109,16 @@ pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error 
 /// Makes a list of edits, in order, and answers how many. The first one that cannot be made stops
 /// the rest; callers then leave the file as it was.
 pub fn edit(mut d: calc.Doc, json: str) -> u64 fails { Error } {
+    let n = edit_all(mut d, json)?
+    // Rows grow with large and wrapped text, as they do in the window.
+    for tab in d.book.tabs() {
+        let fitted = d.fit_rows(tab, .None)
+        if fitted != d.layout(tab) { let _ = d.set_sheet(tab, fitted, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0))) }
+    }
+    n
+}
+
+priv fn edit_all(mut d: calc.Doc, json: str) -> u64 fails { Error } {
     let doc = std.json.Doc.parse(json) catch { std.json.Bad { at, .. } => fail Error.Refused("The edits are not valid JSON, near character $at.") }
     let root = doc.root()
     if root.is_object() {
@@ -177,6 +191,8 @@ priv fn keys_of(op: str) -> str {
         "replace" => "find! with! range matchCase wholeCell formulas"
         "freeze" => "rows columns"
         "size" => "row column to size hidden"
+        "comment" => "cell! text! author"
+        "page" => "paper orientation fitWidth"
         "chart" => "range! kind! labels title stacked x y width height"
         "pivot" => "range! rows! columns value! summary name"
         "highlight" => "range! when! value to text low high fill color bold"
@@ -263,6 +279,8 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
         "addSheet" => done(d.add_tab(text(e, "name")).is_some(), "The document has as many sheets as it can hold.")?
         "renameSheet" => done(!text(e, "name").is_empty() && d.rename_tab(find_area(d, "", sheet)?.tab(), text(e, "name")), "The sheet can't be renamed.")?
         "deleteSheet" => done(d.remove_tab(find_area(d, "", sheet)?.tab()), "A document needs at least one sheet.")?
+        "hideSheet" => done(d.hide_tab(find_area(d, "", sheet)?.tab(), true), "One sheet has to show.")?
+        "showSheet" => { let _ = d.hide_tab(find_area(d, "", sheet)?.tab(), false) }
         "copySheet" => {
             let Some(tab) = d.copy_tab(find_area(d, "", sheet)?.tab()) else { fail Error.Refused("The document has as many sheets as it can hold.") }
             if !text(e, "name").is_empty() { let _ = d.rename_tab(tab, text(e, "name")) }
@@ -318,6 +336,18 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
             let s = d.layout(tab)
             s.frozen_rows = count(e, "rows", 100)
             s.frozen_cols = count(e, "columns", 100)
+            let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
+        }
+        "comment" => {
+            let at = find_area(d, text(e, "cell"), sheet)?.first()
+            let _ = d.set_comment(calc.Comment { at, text: text(e, "text"), author: text(e, "author") })
+        }
+        "page" => {
+            let tab = find_area(d, "", sheet)?.tab()
+            let s = d.layout(tab)
+            s.page = page_of(e)
+            let name = text(e, "paper")
+            done(name.is_empty() || std.text.lower(name) == "automatic" || !(s.page.paper is .Auto), "Paper is A3, A4, A5, Letter, Legal, Tabloid or automatic.")?
             let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
         }
         "size" => {

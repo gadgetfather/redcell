@@ -139,7 +139,7 @@ test "old Excel files open" {
         "\"frozenRows\": 2", "\"frozenColumns\": 1", "\"bold\": true", "#ff0000", "#ffff00", "\"borderBottom\": \"#000000\"", "\"center\"", "\"width\": 140", "\"height\": 40"
     ] { if !text.contains(part) { missing.push(part.clone()) } }
     assert joined(missing, " / ") == ""
-    assert d.losses == ["Hidden sheets, which show as ordinary tabs.", "Comments."]
+    assert d.losses == ["Comments."] && d.sheet(1).hidden && d.visible_tabs() == [0u32]
 }
 
 test "old Excel files that can't be opened say why" {

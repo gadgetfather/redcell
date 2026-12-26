@@ -38,7 +38,7 @@ test "bad formulas show an error" {
     expect([
         ("=1+", "#ERROR!"), ("=(1", "#ERROR!"), ("=SUM(", "#ERROR!"), ("=NOPE(1)", "#NAME?"),
         ("=nope", "#NAME?"), ("=ABS(1,2)", "#ERROR!"), ("=\"open", "#ERROR!"), ("=#REF!+1", "#REF!"),
-        ("=A1:B2", "#VALUE!"), ("=1 2", "#ERROR!"), ("=1e999", "#NUM!"), ("=PI(", "#ERROR!"),
+        ("=ABS(#REF!)", "#REF!"), ("=1 2", "#ERROR!"), ("=1e999", "#NUM!"), ("=PI(", "#ERROR!"),
     ])
     let deep: str = "="
     for _i in 0..5000 { deep.push("(") }

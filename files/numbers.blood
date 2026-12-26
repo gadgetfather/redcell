@@ -148,6 +148,7 @@ priv struct Table {
 priv struct Apple {
     f: Iwa
     tables: Vec<Table> = []
+    charts: Vec<Part> = []
     names: Vec<str> = []
     functions: Map<u64, str> = Map.new()
     customs: Map<(u64, u64), Part> = Map.new()
@@ -236,6 +237,7 @@ fn read_numbers(mut p: Pack) -> calc.Doc fails { Error } {
     let d = calc.Doc.new()
     a.find_tables(mut d, mut p, root)?
     for i in 0..a.tables.len() { a.read_table(mut d, mut p, a.tables[i]) }
+    for i in 0..a.charts.len() { a.read_chart(mut d, mut p, a.charts[i]) }
     finish(mut d, p)
     d
 }
@@ -268,7 +270,7 @@ priv fn Apple.find_tables(mut a: Apple, mut d: calc.Doc, mut p: Pack, root: Part
                     found.push((queue[i - 1], model))
                     if a.f.num(body, 16) == 1 { p.lose("Pivot tables, which keep their values") }
                 }
-                5021 => p.lose("Charts")
+                5021 => a.charts.push(body)
                 3005 => p.lose("Pictures")
                 3007 => p.lose("Movies and sounds")
                 3008 => for r in a.f.all(body, 2) { queue.push(a.f.num(r, 1)) }
@@ -277,14 +279,13 @@ priv fn Apple.find_tables(mut a: Apple, mut d: calc.Doc, mut p: Pack, root: Part
             }
         }
         if found.is_empty() { p.lose("Sheets without a table"); continue }
-        if a.f.num(sheet, 25) == 1 { p.lose("Hidden sheets, which show as ordinary tabs") }
         for t in found {
             let m = t.1
             let own = a.f.text(m, 8)
             let name = if found.len() == 1 { "$title" } else { "$title - $own" }
             let tab = a.tables.len().to_u32()
             if tab == 0 { d.book.rename_tab(0, name) } else if d.book.add_tab(name).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} tables") }
-            d.load_sheet(tab, calc.Sheet {})
+            d.load_sheet(tab, calc.Sheet { hidden: a.f.num(sheet, 25) == 1 })
             a.names.push(calc.quote_tab(d.book.tab_name(tab)))
             let owner = a.f.uid(a.f.sub(a.f.sub(m, 84), 1))
             let rows = std.num.min(a.f.num(m, 6), calc.MAX_ROWS)
@@ -352,6 +353,7 @@ priv struct Kinds {
     formulas: Map<u64, Part>
     formats: Map<u64, Part>
     rich: Map<u64, Part>
+    comments: Map<u64, Part>
     controls: Map<u64, Part>
     /// The styles of cells without one, by place in the table.
     cells: Vec<Part>
@@ -375,7 +377,7 @@ priv fn Apple.read_table(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
     let store = a.f.sub(t.model, 4)
     let k = Kinds {
         strings: a.f.entries(store, 4), styles: a.f.entries(store, 5), formulas: a.f.entries(store, 6)
-        formats: a.f.entries(store, if a.f.has(store, 22) { 22 } else { 11 }), rich: a.f.entries(store, 17), controls: a.f.entries(store, 21)
+        formats: a.f.entries(store, if a.f.has(store, 22) { 22 } else { 11 }), rich: a.f.entries(store, 17), comments: a.f.entries(store, 19), controls: a.f.entries(store, 21)
         cells: [a.f.follow(t.model, 18), a.f.follow(t.model, 19), a.f.follow(t.model, 20), a.f.follow(t.model, 21)]
         texts: [a.f.follow(t.model, 24), a.f.follow(t.model, 25), a.f.follow(t.model, 26), a.f.follow(t.model, 27)]
     }
@@ -442,7 +444,7 @@ priv struct Bytes {
     formula: u32 = 0
     control: u32 = 0
     format: u32 = 0
-    comment: bool = false
+    comment: u32 = 0
 }
 
 priv fn Iwa.new_cell(f: Iwa, c: Part) -> Bytes {
@@ -468,7 +470,7 @@ priv fn Iwa.new_cell(f: Iwa, c: Part) -> Bytes {
     let as_span = s.take(f, 0x10000)
     let as_text = s.take(f, 0x20000)
     let as_bool = s.take(f, 0x40000)
-    b.comment = s.flags & 0x80000 != 0
+    b.comment = s.take(f, 0x80000)
     b.format = match b.kind { 2 => if as_number != 0 { as_number } else { as_money }, 10 => as_money, 3 | 9 => as_text, 5 => as_date, 6 => as_bool, 7 => as_span, _ => 0 }
     b
 }
@@ -486,7 +488,7 @@ priv fn Iwa.old_cell(f: Iwa, c: Part) -> Bytes {
     b.formula = s.take(f, 0x8)
     let _ = s.take(f, 0x100)
     b.rich = s.take(f, 0x200)
-    b.comment = s.take(f, 0x1000) != 0
+    b.comment = s.take(f, 0x1000)
     let _ = s.take(f, 0x2000)
     b.string = s.take(f, 0x10)
     if s.flags & 0x20 != 0 { b.number = std.f64.from_bits(f.word(s.at, 8)); s.at += 8 }
@@ -497,7 +499,7 @@ priv fn Iwa.old_cell(f: Iwa, c: Part) -> Bytes {
 priv fn Apple.read_cell(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table, mut k: Kinds, b: Bytes, row: u64, col: u64) {
     let pos = calc.Pos.on(t.tab, row.to_u32(), col.to_u32())
     if b.rules != 0 { k.ruled.mark(b.rules, pos.row, pos.col) }
-    if b.comment { p.lose("Comments") }
+    if b.comment != 0 && k.comments.lookup(b.comment.to_u64()) is .Some(e) { a.read_comment(mut d, a.f.follow(e, 10), pos, 0) }
     let value: calc.Value = match b.kind {
         2 | 10 => .Num(b.number)
         3 => .Text(if k.strings.lookup(b.string.to_u64()) is .Some(e) { a.lines_of(a.f.sub(e, 3)) } else { "" })
@@ -527,6 +529,15 @@ priv fn Apple.lines_of(a: Apple, part: Part) -> str {
 }
 
 /// The text of a cell whose words differ in look.
+/// Text, date, writer, and the replies.
+priv fn Apple.read_comment(a: Apple, mut d: calc.Doc, c: Part, at: calc.Pos, depth: u32) {
+    let s = d.layout(at.tab())
+    add_comment(mut s, at, a.f.text(a.f.follow(c, 3), 1), a.f.text(c, 1))
+    d.load_sheet(at.tab(), s)
+    if depth > 0 { return }
+    for r in a.f.all(c, 4) { a.read_comment(mut d, a.f.object(a.f.num(r, 1)).1, at, 1) }
+}
+
 priv fn Apple.rich_text(a: Apple, mut p: Pack, payload: Part) -> str {
     let body = a.f.follow(payload, 1)
     let out: str = ""
@@ -1147,6 +1158,126 @@ priv fn Apple.reference(a: Apple, n: Part, home: Table, row: u64, col: u64) -> s
     if from == to { "$prefix$from" } else { "$prefix$from:$to" }
 }
 
+/// The function that gathers what a chart's formula names. Cells never use it.
+const GATHER: u64 = 175
+
+/// The cells or the text that each of a chart's formulas names.
+priv fn Apple.sources(a: Apple, d: calc.Doc, store: Part, no: u64) -> Vec<Source> {
+    let out: Vec<Source> = []
+    for q in a.f.all(store, no) {
+        let s = Source {}
+        for line in (a.formula(a.f.sub(q, 1), a.tables[0], 0, 0) ?? "").split("\n") {
+            // The formula of a table without a name in front belongs to the first one.
+            if d.area_from(line, a.tables[0].tab) is .Some(area) {
+                s.area = .Some(if s.area is .Some(b) && b.tab() == area.tab() { b.union(area) } else { area })
+                s.cells += area.rows() * area.cols()
+            } else if line.len() > 2 && line.starts_with("\"") { s.text = line[1..line.len() - 1].clone().replace("\"\"", "\"") }
+        }
+        out.push(s)
+    }
+    out
+}
+
+priv struct Source { area: Option<calc.Area> = .None, cells: u64 = 0, text: str = "" }
+
+/// All the cells of some sources, when together they fill one area.
+priv fn whole(list: Vec<Source>) -> Option<calc.Area> {
+    let cells: u64 = 0
+    let out: Option<calc.Area> = .None
+    for s in list {
+        if s.area.is_none() && s.text.is_empty() { continue }
+        let b = s.area?
+        cells += s.cells
+        out = .Some(if out is .Some(a) { if a.tab() != b.tab() { return .None }; a.union(b) } else { b })
+    }
+    if (out?).rows() * (out?).cols() == cells { out } else { .None }
+}
+
+/// Puts a chart on the tab of the table it draws.
+priv fn Apple.read_chart(a: Apple, mut d: calc.Doc, mut p: Pack, drawn: Part) {
+    let c = a.f.sub(drawn, 10000)
+    let kind: calc.ChartKind = match a.f.num(c, 1) {
+        1 | 6 | 10 | 11 | 12 | 17 | 20 => .Column
+        2 | 7 | 13 | 18 | 21 => .Bar
+        3 | 14 => .Line
+        4 | 8 | 15 | 19 => .Area
+        5 | 16 | 25 | 26 => .Pie
+        9 | 23 => .Scatter
+        _ => { p.lose("Bubble and radar charts"); return }
+    }
+    match a.f.num(c, 1) {
+        10 | 11 => p.lose("Charts that mix two kinds, which show as columns")
+        n if (n >= 12 && n <= 19) || n >= 25 => p.lose("3D and ring charts, which show as flat ones")
+        _ => {}
+    }
+    let store = a.f.sub(a.f.follow(c, 8), 3)
+    let data = a.sources(d, store, 1)
+    // Each source of numbers is a column of the table, or else a row.
+    let upright = a.f.num(store, 5) == 2
+    let names = a.sources(d, store, if upright { 4 } else { 3 })
+    let labels = a.sources(d, store, if upright { 3 } else { 4 })
+    let plain = whole(data)
+    // The sheet can turn the chart around. A pie is always drawn from one series.
+    let turned = a.f.num(c, 5) == 2 || (kind is .Pie && data.len() > 1)
+    if turned && plain is .Some(box) {
+        data = []
+        for i in 0..if upright { box.rows() } else { box.cols() } {
+            let at = i.to_u32()
+            let line = if upright { calc.Area { r0: box.r0 + at, r1: box.r0 + at, ..box } } else { calc.Area { c0: box.c0 + at, c1: box.c0 + at, ..box } }
+            data.push(Source { area: .Some(line), cells: line.rows() * line.cols() })
+        }
+        let swap = names
+        names = labels
+        labels = swap
+    }
+    let shown = calc.Chart { id: 1, kind, stacked: match a.f.num(c, 1) { 6 | 7 | 8 | 17 | 18 | 19 => true, _ => false } }
+    let i: u64 = 0
+    if kind is .Scatter && data.len() > 1 {
+        shown.labels = data[0].area
+        // Every second source has horizontal values, unless all series share the first.
+        if a.f.num(c, 2) == 1 && data.len() > 3 { p.lose("Horizontal values of all but the first series in scatter charts") }
+        i = 1
+    } else { shown.labels = whole(labels) }
+    while i < data.len() {
+        let s = data[i]
+        if s.area is .Some(values) {
+            if values.rows() * values.cols() != s.cells { p.lose("Charts of cells that aren't next to each other"); return }
+            let title = if i < names.len() { names[i].clone() } else { Source {} }
+            shown.series.push(calc.Series { name: title.text, name_at: title.area, values })
+        }
+        i += if kind is .Scatter && a.f.num(c, 2) == 1 { 2 } else { 1 }
+    }
+    if shown.series.is_empty() { p.lose("Charts that don't draw cells"); return }
+    let look = a.f.sub(a.f.follow(c, 10), 10000)
+    if a.f.num(look, 21) == 1 { shown.title = a.f.text(look, 23) }
+    let tab = shown.series[0].values.tab()
+    let t = a.tables[tab.to_u64()]
+    let s = d.layout(tab)
+    // Its place beside the table, if it doesn't cover any of it there. Otherwise right of the table.
+    let (x, y, w, h) = a.f.frame(drawn)
+    let (left, top, _, _) = a.f.frame(a.f.object(t.id).1)
+    let (right, bottom) = (s.cols.start(t.cols.to_u32()), s.rows.start(t.rows.to_u32()))
+    shown.w = std.num.clamp(w, 80.0, 5000.0)
+    shown.h = std.num.clamp(h, 60.0, 5000.0)
+    shown.x = x - left
+    shown.y = y - top
+    if !(shown.x >= 0.0 && shown.y >= 0.0) || (shown.x < right && shown.y < bottom) || shown.x > right + 5000.0 || shown.y > bottom + 5000.0 {
+        shown.x = right + 24.0
+        shown.y = 24.0
+        for other in s.charts { if other.x + other.w > shown.x { shown.y = shown.y.max(other.y + other.h + 24.0) } }
+    }
+    shown.id = s.charts.len().to_u32() + 1
+    s.charts.push(shown)
+    d.load_sheet(tab, s)
+}
+
+/// Where a drawn object is on its sheet: left, top, width and height.
+priv fn Iwa.frame(f: Iwa, drawn: Part) -> (f64, f64, f64, f64) {
+    let g = f.sub(f.sub(drawn, 1), 1)
+    let (at, size) = (f.sub(g, 1), f.sub(g, 2))
+    (f.f32(at, 1) * PER_POINT, f.f32(at, 2) * PER_POINT, f.f32(size, 1) * PER_POINT, f.f32(size, 2) * PER_POINT)
+}
+
 /// A formula's text, without its `=`. The file keeps it as steps for a stack machine, with brackets
 /// as steps of their own.
 priv fn Apple.formula(a: Apple, steps: Part, t: Table, row: u64, col: u64) -> Option<str> {
@@ -1165,6 +1296,7 @@ priv fn Apple.formula(a: Apple, steps: Part, t: Table, row: u64, col: u64) -> Op
             15 => { let x = stack.try_pop() ?? return .None; stack.push("$x%") }
             16 => {
                 let args = popped(mut stack, a.f.num(n, 3))?
+                if a.f.num(n, 2) == GATHER { stack.push(joined(args, "\n")); continue }
                 stack.push(called(a.functions.lookup(a.f.num(n, 2))?, args))
             }
             17 => {

@@ -39,6 +39,11 @@ priv fn row_of(ix: u64, cells: Vec<Vec<u8>>) -> Vec<u8> {
 
 priv fn number_step(x: f64) -> Vec<u8> { msg(1, [n(1, 17), dbl(4, x)]) }
 
+/// What a chart draws: steps that end with the function that gathers cells.
+priv fn drawn(no: u64, steps: Vec<Vec<u8>>) -> Vec<u8> { msg(no, [msg(1, [all_of(steps), msg(1, [n(1, 16), n(2, 175), n(3, 1)])])]) }
+priv fn spot(row: u64, col: u64) -> Vec<u8> { msg(1, [n(1, 36), msg(26, [n(1, col * 2)]), msg(27, [n(1, row * 2)])]) }
+priv fn frame_of(x: f64, y: f64, w: f64, h: f64) -> Vec<u8> { msg(1, [msg(1, [msg(1, [flt(1, x), flt(2, y)]), msg(2, [flt(1, w), flt(2, h)])])]) }
+
 /// A whole file. One sheet has the table Costs and the table Rates; formulas in Costs use both.
 fn numbers_of() -> Vec<u8> fails { Error } {
     let ref_step = msg(1, [n(1, 36), msg(26, [n(1, 1)]), msg(27, [n(1, 0)])])
@@ -65,8 +70,8 @@ fn numbers_of() -> Vec<u8> fails { Error } {
     let merge = msg(47, [msg(2, [msg(3, [msg(2, [msg(1, [msg(1, [n(1, 67), msg(40, [msg(3, [n(1, 0), n(2, 1)]), msg(4, [n(1, 4)])])])])])])])])
     let objects: Vec<(u64, u64, Vec<u8>)> = [
         (1, 1, ref_to(1, 2))
-        (2, 2, all_of([txt(1, "Trip"), ref_to(2, 10), ref_to(2, 20), ref_to(2, 30)]))
-        (10, 6000, ref_to(2, 11)), (20, 6000, ref_to(2, 21)), (30, 3005, [])
+        (2, 2, all_of([txt(1, "Trip"), ref_to(2, 10), ref_to(2, 20), ref_to(2, 30), ref_to(2, 50)]))
+        (10, 6000, all_of([frame_of(30.0, 30.0, 90.0, 90.0), ref_to(2, 11)])), (20, 6000, ref_to(2, 21)), (30, 3005, [])
         (11, 6001, all_of([
             msg(4, [msg(1, [ref_to(2, 13)]), ref_to(2, 14), msg(3, [msg(1, [n(1, 0), ref_to(2, 12)])]), ref_to(4, 15), ref_to(5, 16), ref_to(6, 17), ref_to(18, 18), ref_to(22, 19)])
             n(6, 5), n(7, 3), txt(8, "Costs"), n(9, 1), n(10, 0), n(11, 1), n(12, 1), dbl(16, 20.0), dbl(17, 98.0), merge, ref_to(18, 40), ref_to(24, 41), ref_to(19, 42), ref_to(49, 45)
@@ -81,6 +86,12 @@ fn numbers_of() -> Vec<u8> fails { Error } {
         (43, 6004, all_of([msg(1, [ref_to(3, 40)]), msg(11, [n(8, 2)])]))
         (44, 6010, msg(3, [msg(1, [msg(1, [msg(7, [msg(1, less)])]), ref_to(3, 46)])])), (45, 6305, ref_to(7, 47))
         (46, 2022, msg(11, [msg(7, [n(1, 1), flt(3, 1.0), flt(4, 0.0), flt(5, 0.0)])]))
+        (50, 5021, all_of([frame_of(30.0, 330.0, 300.0, 150.0), msg(10000, [n(1, 6), n(5, 1), ref_to(8, 51), ref_to(10, 52)])]))
+        (51, 3, msg(3, [
+            drawn(1, [spot(1, 2), spot(3, 2), msg(1, [n(1, 29)])]), n(5, 2), drawn(4, [msg(1, [n(1, 19), txt(6, "To \"tal")])])
+            drawn(3, [spot(1, 0)]), drawn(3, [spot(2, 0)]), drawn(3, [spot(3, 0)]), drawn(3, [msg(1, [n(1, 22)])])
+        ]))
+        (52, 3, msg(10000, [n(21, 1), txt(23, "Trip")]))
         (47, 6306, all_of([n(1, 2), msg(2, [n(1, 0), n(2, 2), msg(3, [msg(1, [n(1, 1), flt(3, 0.0), flt(4, 0.0), flt(5, 1.0)]), flt(2, 1.0), msg(6, [n(1, 1)])]), n(4, 1)])]))
     ]
     let raw: Vec<u8> = []
@@ -109,6 +120,12 @@ test "Apple Numbers files open with a tab for each table" {
     assert s.highlights.len() == 1 && s.highlights[0].when == .Less(0.0) && s.highlights[0].ink == .Some(0xFF0000)
     assert d.style(calc.Pos.new(0, 2)).fill == .Some(0x336699) && d.style(calc.Pos.new(2, 1)).valign == .Bottom
     assert d.style(calc.Pos.new(2, 0)).bottom == .Some(0x0000FF) && d.style(calc.Pos.new(2, 2)).bottom == .None
+    // The header grew to two lines, and the chart moved down with the rest.
+    assert s.charts[0].y > 400.0 && s.charts[0].y < 440.0
+    assert s.charts.len() == 1 && s.charts[0] == calc.Chart {
+        id: 1, kind: .Column, title: "Trip", labels: d.area_from("A2:A4", 0), stacked: true, x: 0.0, y: s.charts[0].y, w: 400.0, h: 200.0
+        series: [calc.Series { name: "To \"tal", values: calc.Area { r0: 1, c0: 2, r1: 3, c1: 2 } }]
+    }
     assert d.losses == ["Pictures.", "Sheets with several tables, which became one tab for each table."]
 }
 

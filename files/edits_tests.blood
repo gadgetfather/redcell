@@ -68,3 +68,12 @@ test "reading gives values, and with full also formulas" {
     assert read_cells_json(d, find_area(d, "C4", "")?, true).contains("=B4/0")
     assert describe(d).contains("C4")
 }
+
+test "pages can be set up, and wrapped text gets the height it needs" {
+    let d = calc.Doc.new()
+    let _ = edit(mut d, r#"[{"op": "set", "cell": "A1", "value": "words that take several lines to show"}, {"op": "format", "range": "A1", "wrap": true}, {"op": "page", "paper": "letter", "orientation": "landscape"}]"#)?
+    assert d.layout(0).page == calc.PageSetup { paper: .Letter, turn: .Sideways }
+    assert d.layout(0).rows.size(0) > 40.0
+    let why = try { let _ = edit(mut d, r#"{"op": "page", "paper": "vellum"}"#)?; "" } catch { e => e.text() }
+    assert why.contains("Paper is")
+}

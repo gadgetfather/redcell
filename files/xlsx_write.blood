@@ -52,11 +52,11 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
     let strings = Strings {}
     let tabs = d.book.tabs()
     let types = std.bytes.Bytes.new()
-    types.push_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>")
+    types.push_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>")
     let spread = "application/vnd.openxmlformats-officedocument.spreadsheetml"
     types.push_str("<Override PartName=\"/xl/workbook.xml\" ContentType=\"$spread.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"$spread.styles+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"$spread.sharedStrings+xml\"/>")
     let book = std.bytes.Bytes.new()
-    book.push_str("$HEAD<workbook xmlns=\"$MAIN\" xmlns:r=\"$REL\"><workbookPr/><bookViews><workbookView/></bookViews><sheets>")
+    book.push_str("$HEAD<workbook xmlns=\"$MAIN\" xmlns:r=\"$REL\"><workbookPr/><bookViews><workbookView activeTab=\"${tabs.index_of(d.visible_tabs()[0]) ?? 0}\"/></bookViews><sheets>")
     let rels = std.bytes.Bytes.new()
     rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
     let names = std.bytes.Bytes.new()
@@ -70,6 +70,7 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
         types.push_str("<Override PartName=\"/xl/worksheets/sheet$n.xml\" ContentType=\"$spread.worksheet+xml\"/>")
         book.push_str("<sheet")
         put_attr(mut book, "name", file_name(d, tab))
+        if !d.visible_tabs().contains(tab) { book.push_str(" state=\"hidden\"") }
         book.push_str(" sheetId=\"$n\" r:id=\"rId$n\"/>")
         rels.push_str("<Relationship Id=\"rId$n\" Type=\"$REL/worksheet\" Target=\"worksheets/sheet$n.xml\"/>")
         if d.sheet(tab).filter is .Some(f) {
@@ -77,10 +78,19 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
             xml.escape_text(mut names, fixed(d, f.area))
             names.push_str("</definedName>")
         }
-        if d.sheet(tab).charts.is_empty() { continue }
+        if d.sheet(tab).charts.is_empty() && d.sheet(tab).comments.is_empty() { continue }
         let sheet_rels = std.bytes.Bytes.new()
-        sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\"><Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/></Relationships>")
+        sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
+        if !d.sheet(tab).charts.is_empty() { sheet_rels.push_str("<Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/>") }
+        if !d.sheet(tab).comments.is_empty() {
+            sheet_rels.push_str("<Relationship Id=\"rId2\" Type=\"$REL/vmlDrawing\" Target=\"../drawings/notes$n.vml\"/><Relationship Id=\"rId3\" Type=\"$REL/comments\" Target=\"../comments$n.xml\"/>")
+            put_part(mut z, "xl/comments$n.xml", write_notes(d.layout(tab)))?
+            put_part(mut z, "xl/drawings/notes$n.vml", write_note_boxes(d.layout(tab)))?
+            types.push_str("<Override PartName=\"/xl/comments$n.xml\" ContentType=\"$spread.comments+xml\"/>")
+        }
+        sheet_rels.push_str("</Relationships>")
         put_part(mut z, "xl/worksheets/_rels/sheet$n.xml.rels", sheet_rels)?
+        if d.sheet(tab).charts.is_empty() { continue }
         types.push_str("<Override PartName=\"/xl/drawings/drawing$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>")
         let links = std.bytes.Bytes.new()
         links.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
@@ -100,7 +110,17 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
     if !names.is_empty() { book.push_str("<definedNames>"); book.push_bytes(names.view_of()); book.push_str("</definedNames>") }
     // Other apps recalculate on opening, because their functions can differ in small ways.
     book.push_str("<calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/></workbook>")
-    rels.push_str("<Relationship Id=\"rId${n + 1}\" Type=\"$REL/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId${n + 2}\" Type=\"$REL/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>")
+    rels.push_str("<Relationship Id=\"rId${n + 1}\" Type=\"$REL/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId${n + 2}\" Type=\"$REL/sharedStrings\" Target=\"sharedStrings.xml\"/>")
+    let spreads = false
+    d.book.each_formula { p, _src => if d.book.is_spread(p) { spreads = true } }
+    if spreads {
+        rels.push_str("<Relationship Id=\"rId${n + 3}\" Type=\"$REL/sheetMetadata\" Target=\"metadata.xml\"/>")
+        types.push_str("<Override PartName=\"/xl/metadata.xml\" ContentType=\"$spread.sheetMetadata+xml\"/>")
+        let about = std.bytes.Bytes.new()
+        about.push_str("$HEAD<metadata xmlns=\"$MAIN\" xmlns:xda=\"http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray\"><metadataTypes count=\"1\"><metadataType name=\"XLDAPR\" minSupportedVersion=\"120000\" copy=\"1\" pasteAll=\"1\" pasteValues=\"1\" merge=\"1\" splitFirst=\"1\" rowColShift=\"1\" clearFormats=\"1\" clearComments=\"1\" assign=\"1\" coerce=\"1\" cellMeta=\"1\"/></metadataTypes><futureMetadata name=\"XLDAPR\" count=\"1\"><bk><extLst><ext uri=\"{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}\"><xda:dynamicArrayProperties fDynamic=\"1\" fCollapsed=\"0\"/></ext></extLst></bk></futureMetadata><cellMetadata count=\"1\"><bk><rc t=\"1\" v=\"0\"/></bk></cellMetadata></metadata>")
+        put_part(mut z, "xl/metadata.xml", about)?
+    }
+    rels.push_str("</Relationships>")
     types.push_str("</Types>")
     put_part(mut z, "xl/workbook.xml", book)?
     put_part(mut z, "xl/_rels/workbook.xml.rels", rels)?
@@ -280,8 +300,12 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
     let s = d.layout(tab)
     let o = std.bytes.Bytes.new()
     o.push_str("$HEAD<worksheet xmlns=\"$MAIN\" xmlns:r=\"$REL\">")
-    if s.filter.is_some() { o.push_str("<sheetPr filterMode=\"1\"/>") }
-    o.push_str("<sheetViews><sheetView workbookViewId=\"0\">")
+    if s.filter.is_some() || s.page.fit {
+        o.push_str("<sheetPr${if s.filter.is_some() { " filterMode=\"1\"" } else { "" }}>")
+        if s.page.fit { o.push_str("<pageSetUpPr fitToPage=\"1\"/>") }
+        o.push_str("</sheetPr>")
+    }
+    o.push_str("<sheetViews><sheetView${if s.zoom == 100 { "" } else { " zoomScale=\"${s.zoom}\" zoomScaleNormal=\"${s.zoom}\"" }} workbookViewId=\"0\">")
     if s.frozen_rows + s.frozen_cols > 0 {
         o.push_str("<pane")
         if s.frozen_cols > 0 { o.push_str(" xSplit=\"${s.frozen_cols}\"") }
@@ -309,7 +333,15 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
         o.push_str("</dataValidations>")
     }
     o.push_str("<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>")
+    if s.page != (calc.PageSetup {}) {
+        o.push_str("<pageSetup")
+        for p in calc.PAPERS { if p.kind == s.page.paper { o.push_str(" paperSize=\"${p.excel}\"") } }
+        if s.page.fit { o.push_str(" fitToWidth=\"1\" fitToHeight=\"0\"") }
+        if !(s.page.turn is .Auto) { o.push_str(if s.page.turn is .Sideways { " orientation=\"landscape\"" } else { " orientation=\"portrait\"" }) }
+        o.push_str("/>")
+    }
     if !s.charts.is_empty() { o.push_str("<drawing r:id=\"rId1\"/>") }
+    if !s.comments.is_empty() { o.push_str("<legacyDrawing r:id=\"rId2\"/>") }
     o.push_str("</worksheet>")
     o
 }
@@ -390,6 +422,12 @@ priv fn put_cell(mut o: std.bytes.Bytes, d: calc.Doc, p: calc.Pos, mut styles: S
     if content is .Formula(src) {
         if d.book.refused(p) == .Some(.Syntax) && !d.book.is_imported(p) { value = .Text(src.clone()) } else { formula = .Some(file_formula(d, src)) }
     }
+    let many = ""
+    if formula.is_some() && d.book.is_spread(p) {
+        // The mark that says it fills as many cells as it needs, and not only these.
+        o.push_str(" cm=\"1\"")
+        many = " t=\"array\" ref=\"${d.area_text(d.book.spill_at(p) ?? calc.Area.of(p, p), p.tab())}\""
+    }
     match value {
         .Empty | .Area(_) => if formula.is_none() { o.push_str("/>"); return } else { o.push_byte('>') }
         .Num(_) => o.push_byte('>')
@@ -397,7 +435,7 @@ priv fn put_cell(mut o: std.bytes.Bytes, d: calc.Doc, p: calc.Pos, mut styles: S
         .Text(_) => o.push_str(if formula.is_some() { " t=\"str\">" } else { " t=\"s\">" })
         .Err(_) => o.push_str(" t=\"e\">")
     }
-    if formula is .Some(src) { o.push_str("<f>"); xml.escape_text(mut o, src); o.push_str("</f>") }
+    if formula is .Some(src) { o.push_str("<f$many>"); xml.escape_text(mut o, src); o.push_str("</f>") }
     match value {
         .Num(x) => { o.push_str("<v>"); push_num(mut o, x); o.push_str("</v>") }
         .Bool(b) => o.push_str(if b { "<v>1</v>" } else { "<v>0</v>" })

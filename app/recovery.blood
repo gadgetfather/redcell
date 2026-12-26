@@ -1,0 +1,129 @@
+/// Copies of unsaved work, so that a crash or a power cut loses at most a few seconds of it.
+///
+/// Each running Redcell has a numbered place in one folder. It holds the place's `.lock` file for as long as it runs,
+/// and the system lets go of that whatever way the app ends. A copy whose lock is free was left by a Redcell that
+/// didn't get to finish.
+namespace redcell
+
+/// The copies of this window's document.
+pub struct Keeper {
+    /// Where copies go, or nothing when none are kept.
+    pub folder: str = ""
+    /// This window's place.
+    pub slot: u32 = 0
+    /// Whether a copy is there now, of which change, and when it was made.
+    pub kept: bool = false
+    pub change: u64 = 0
+    pub at: f64 = 0.0
+    /// How long the last copy took, in days like every other time here.
+    pub took: f64 = 0.0
+    /// The place of a copy that waits for an answer.
+    pub found: Option<u32> = .None
+}
+
+/// Copies are at least this far apart, and take at most one part in twenty of the time.
+priv const APART: f64 = 5.0 / 86400.0
+priv const PLACES: u32 = 32
+
+/// The folder for what the app itself remembers, or nothing when there is no home to put it in.
+fn own_folder(home: str) -> str needs { std.sys.Fs } {
+    if home.is_empty() { return "" }
+    // Only a Mac has this one.
+    if std.sys.Fs.exists("$home/Library/Application Support") catch { std.sys.IoError { .. } => false } { "$home/Library/Application Support/Redcell" } else { "$home/.local/share/redcell" }
+}
+
+fn copy_at(k: Keeper, slot: u32) -> str { "${k.folder}/$slot.redcell" }
+/// The name of the file that a copy belongs to is beside it.
+priv fn origin_at(k: Keeper, slot: u32) -> str { "${k.folder}/$slot.path" }
+
+/// A small file's text, empty when it isn't there.
+fn text_at(path: str) -> str needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return "" }
+    std.text.from_utf8_lossy(data)
+}
+
+/// Takes a place for this window, and asks about a copy that an earlier one left.
+fn start_keeping(mut s: State, folder: str) needs { std.sys.Fs, mac.Desk } {
+    if folder.is_empty() { return }
+    let k = Keeper { folder: folder.clone() }
+    let parent = folder_of(.Some(folder.clone())) ?? return
+    std.sys.Fs.make_dir_all(parent) catch { std.sys.IoError { .. } => return }
+    // Only this person may read what is in it.
+    if !(std.sys.Fs.exists(folder) catch { std.sys.IoError { .. } => return }) { std.sys.Fs.create_dir_mode(folder, 448) catch { std.sys.IoError { .. } => return } }
+    for n in 1u32..=PLACES {
+        if k.slot != 0 && k.found.is_some() { break }
+        let left = std.sys.Fs.exists(copy_at(k, n)) catch { std.sys.IoError { .. } => return }
+        if !left && k.slot != 0 { continue }
+        if left && k.found.is_some() { continue }
+        if !mac.Desk.claim("$folder/$n.lock") { continue }
+        if left { k.found = .Some(n) } else { k.slot = n }
+    }
+    if k.slot == 0 { return }
+    if k.found is .Some(n) {
+        let from = text_at(origin_at(k, n))
+        let name = if from.is_empty() { "a new spreadsheet" } else { file_name(from) }
+        s.dialog = .Some(Dialog {
+            title: "Redcell closed before $name was saved.", lines: ["There is a copy with the changes."]
+            buttons: [("Open the copy", .Recover(true)), ("Delete it", .Recover(false)), ("Decide later", .Answer)]
+        })
+    }
+    s.keeper = move k
+}
+
+/// Opens or deletes the copy that was asked about.
+fn recover(mut s: State, open: bool) needs { std.sys.Fs } {
+    let Some(n) = s.keeper.found else { return }
+    let path = copy_at(s.keeper, n)
+    if open {
+        let data = std.sys.Fs.read(path) catch { e => { tell(mut s, "Redcell can't read the copy.", [path, "$e"]); return } }
+        let d = files.open(data, path) catch { e => { tell(mut s, "Redcell can't read the copy.", [path, e.text()]); return } }
+        let from = text_at(origin_at(s.keeper, n))
+        // The copy stays until this window has one of its own.
+        s.show_doc(move d, if from.is_empty() { .None } else { .Some(from) })
+        s.doc.mark_unsaved()
+        s.keeper.at = 0.0
+        if !keep_now(mut s) { return }
+    }
+    s.keeper.found = .None
+    drop_copy(s.keeper, n)
+}
+
+/// Keeps the copy up to date. The window's loop calls this whenever it wakes.
+fn keep(mut s: State, now: f64) needs { std.sys.Fs, std.sys.Clock } {
+    let k = s.keeper
+    if k.folder.is_empty() { return }
+    if !s.doc.is_changed() {
+        if k.kept { drop_copy(k, k.slot); s.keeper.kept = false }
+        return
+    }
+    if k.kept && k.change == s.doc.change() { return }
+    let since = now - k.at
+    // A clock that was set back must not stop the copies.
+    if since >= 0.0 && since < std.num.max(APART, k.took * 20.0) { return }
+    let _ = keep_now(mut s)
+    let took = clock_now() - now
+    s.keeper.took = if took > 0.0 && took < 0.01 { took } else { 0.0 }
+    s.keeper.at = now
+}
+
+/// Whether the loop should wake soon to make a copy.
+fn State.wants_copy(s: State) -> bool { !s.keeper.folder.is_empty() && s.doc.is_changed() && !(s.keeper.kept && s.keeper.change == s.doc.change()) }
+
+priv fn keep_now(mut s: State) -> bool needs { std.sys.Fs } {
+    let k = s.keeper
+    let data = files.save(s.doc, .Redcell, s.tab) catch { e => { s.note = "Redcell can't keep a copy of unsaved changes: ${e.text()}"; return false } }
+    let ok = try {
+        std.sys.Fs.write_atomic(origin_at(k, k.slot), std.bytes.of_str(s.path ?? ""))?
+        std.sys.Fs.write_atomic(copy_at(k, k.slot), data)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !ok { s.note = "Redcell can't keep a copy of unsaved changes. Is the disk full?" }
+    // Trying again waits for the next change.
+    s.keeper.kept = true
+    s.keeper.change = s.doc.change()
+    ok
+}
+
+priv fn drop_copy(k: Keeper, slot: u32) needs { std.sys.Fs } {
+    for p in [copy_at(k, slot), origin_at(k, slot)] { std.sys.Fs.remove(p) catch { std.sys.IoError { .. } => continue } }
+}

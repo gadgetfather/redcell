@@ -31,6 +31,8 @@ fn sample() -> calc.Doc {
     let _ = d.style_area(calc.Area { r0: 0, c0: 5, r1: calc.MAX_ROWS.to_u32() - 1, c1: 5 }, calc.Patch { fill: .Some(.Some(0xFFF2CC)) })
     let s = d.layout(0)
     s.frozen_rows = 1
+    s.zoom = 125
+    s.page = calc.PageSetup { paper: .Letter, turn: .Upright, fit: true }
     s.frozen_cols = 2
     s.rows.resize(4, 4, 48.0)
     s.rows.hide(9, 9, true)
@@ -69,6 +71,9 @@ fn sample() -> calc.Doc {
     d.load_sheet(0, s)
     d.refilter(0)
     let _ = d.add_pivot(calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), rows: [0], value: 2 })
+    let _ = d.set_comment(calc.Comment { at: calc.Pos.new(2, 2), text: "Is <this> right?\nBob: yes", author: "Ann & co" })
+    let _ = d.set_comment(calc.Comment { at: calc.Pos.on(two, 1, 1), text: " no name" })
+    let _ = d.hide_tab(two, true)
     d
 }
 
@@ -114,6 +119,10 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
         if s.rows != t.rows { return "tab $i: ${s.rows} became ${t.rows}" }
         if s.cols != t.cols { return "tab $i: ${s.cols} became ${t.cols}" }
         if (s.frozen_rows, s.frozen_cols) != (t.frozen_rows, t.frozen_cols) { return "tab $i: its frozen panes changed" }
+        if s.zoom != t.zoom { return "tab $i: its zoom changed" }
+        if s.comments != t.comments { return "tab $i: ${s.comments} became ${t.comments}" }
+        if s.hidden != t.hidden { return "tab $i: it was hidden or shown" }
+        if s.page != t.page { return "tab $i: ${s.page} became ${t.page}" }
         if s.merges != t.merges { return "tab $i: ${s.merges} became ${t.merges}" }
         if s.filter != t.filter { return "tab $i: ${s.filter} became ${t.filter}" }
         for k in 0..std.num.min(s.highlights.len(), t.highlights.len()) { if s.highlights[k] != t.highlights[k] { return "${s.highlights[k]} became ${t.highlights[k]}" } }

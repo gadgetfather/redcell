@@ -10,6 +10,8 @@ priv struct Kit {
     sizes: Map<str, f32> = Map.new()
     /// Styles of hidden tabs.
     hidden: Set<str> = Set.new()
+    /// How tabs go on paper, by the name of their master page and then of their style.
+    pages: Map<str, calc.PageSetup> = Map.new()
     /// Input rules by name, in the shape Excel writes them.
     rules: Map<str, Node> = Map.new()
     /// Highlights written into cell styles, the way older apps do it. Newer ones write them twice.
@@ -34,6 +36,11 @@ fn read_ods(mut p: Pack) -> calc.Doc fails { Error } {
     if p.find("styles.xml").is_some() {
         let root = p.tree("styles.xml")?
         for part in ["styles", "automatic-styles"] { sort_styles(root.at(part), mut named, mut codes) }
+        for m in root.at("master-styles").kids {
+            for n in root.at("automatic-styles").kids {
+                if n.name == "page-layout" && m.name == "master-page" && n.attr("name") == m.attr("page-layout-name") { kit.pages.insert("master ${m.attr("name")}", page_from(n.at("page-layout-properties"))) }
+            }
+        }
     }
     let r = Reader.new(p.bytes("content.xml")?, "content.xml")
     let tabs: u32 = 0
@@ -111,7 +118,10 @@ priv fn read_looks(mut d: calc.Doc, mut p: Pack, mut kit: Kit, named: Map<str, N
         match e.1.attr("family") {
             "table-column" => if length_of(e.1.at("table-column-properties").attr("column-width")) is .Some(w) { kit.sizes.insert("c $name", w.round().to_f32()) }
             "table-row" => if length_of(e.1.at("table-row-properties").attr("row-height")) is .Some(h) { kit.sizes.insert("r $name", h.to_f32()) }
-            "table" => if e.1.at("table-properties").attr("display") == "false" { let _ = kit.hidden.insert(name) }
+            "table" => {
+                if e.1.at("table-properties").attr("display") == "false" { let _ = kit.hidden.insert(name.clone()) }
+                if kit.pages.lookup("master ${e.1.attr("master-page-name")}") is .Some(setup) { let copy = setup; kit.pages.insert("tab $name", copy) }
+            }
             "table-cell" if !name.is_empty() => {
                 // A style adds to its parent, which adds to its own.
                 let chain: Vec<Node> = [e.1.clone()]
@@ -281,11 +291,19 @@ priv fn literal(t: str) -> str {
     if plain { t.clone() } else { "\"${t.replace("\"", "")}\"" }
 }
 
+/// Upright paper is what a file has when nobody chose, so it leaves the choice open.
+priv fn page_from(n: Node) -> calc.PageSetup {
+    calc.PageSetup {
+        paper: calc.paper_sized((length_of(n.attr("page-width")) ?? 0.0) * 0.75, (length_of(n.attr("page-height")) ?? 0.0) * 0.75)
+        turn: if n.attr("print-orientation") == "landscape" { .Sideways } else { .Auto }
+        fit: n.attr("scale-to-X") == "1"
+    }
+}
+
 /// Reads one tab, up to its end tag.
 priv fn read_table_part(mut d: calc.Doc, mut p: Pack, mut r: Reader, mut kit: Kit, tag: xml.Token, tab: u32) fails { Error } {
-    if kit.hidden.contains(r.attr(tag, "style-name") ?? "") { p.lose("Hidden sheets, which show as ordinary tabs") }
     if r.attr(tag, "protected") == .Some("true") { p.lose("Sheet protection") }
-    let s = calc.Sheet {}
+    let s = calc.Sheet { hidden: kit.hidden.contains(r.attr(tag, "style-name") ?? ""), page: kit.pages.lookup("tab ${r.attr(tag, "style-name") ?? ""}") ?? calc.PageSetup {} }
     let cols: Vec<Stretch> = []
     let rows: Vec<Stretch> = []
     let (col, row): (u64, u64) = (0, 0)
@@ -391,7 +409,7 @@ priv fn read_row(
         while it.next(r.scan.buffer()) is .Some(a) { n.attrs.push((std.text.from_utf8_lossy(a.local(r.scan.buffer())), a.value(r.scan.buffer()))) }
         let wide = std.num.clamp(n.num("number-columns-repeated") ?? 1.0, 1.0, 16384.0).to_u64()
         let at = calc.Pos.on(tab, std.num.min(row, calc.MAX_ROWS - 1).to_u32(), std.num.min(col, calc.MAX_COLS - 1).to_u32())
-        let held = if t.kind is .StartTag { read_held(mut p, mut r, mut frames, at)? } else { Held {} }
+        let held = if t.kind is .StartTag { read_held(mut p, mut r, mut s, mut frames, at)? } else { Held {} }
         let from = col
         col += wide
         if from >= calc.MAX_COLS || row >= calc.MAX_ROWS { continue }
@@ -438,8 +456,11 @@ priv fn read_row(
                 let pos = calc.Pos.new(at.row + i.to_u32(), at.col + j.to_u32())
                 if look != 0 { d.book.set_look(pos, look) }
                 if covered { continue }
+                if p.is_filled(pos) { continue }
                 if !src.is_empty() {
                     if !d.book.put_imported(pos, calc.copied(src, at, pos), value) { note_missing(mut p, src) }
+                    let (x, y) = (n.num("number-matrix-columns-spanned") ?? 1.0, n.num("number-matrix-rows-spanned") ?? 1.0)
+                    if x >= 1.0 && y >= 1.0 && x * y < 1e6 { p.note_filled(d, pos, calc.Area.of(pos, calc.Pos.new(pos.row + y.to_u32() - 1, pos.col + x.to_u32() - 1))) }
                     continue
                 }
                 match value {
@@ -454,7 +475,7 @@ priv fn read_row(
 }
 
 /// Reads what is inside a cell, up to its end tag.
-priv fn read_held(mut p: Pack, mut r: Reader, mut frames: Vec<(Node, calc.Pos)>, at: calc.Pos) -> Held fails { Error } {
+priv fn read_held(mut p: Pack, mut r: Reader, mut s: calc.Sheet, mut frames: Vec<(Node, calc.Pos)>, at: calc.Pos) -> Held fails { Error } {
     let out = Held {}
     while r.next()? is .Some(t) {
         if t.kind is .EndTag { break }
@@ -465,7 +486,7 @@ priv fn read_held(mut p: Pack, mut r: Reader, mut frames: Vec<(Node, calc.Pos)>,
                 out.any = true
                 if t.kind is .StartTag { read_line(mut p, mut r, mut out.text)? }
             }
-            "annotation" => { let _ = r.node(t, 0)?; p.lose("Comments") }
+            "annotation" => { let n = r.node(t, 0)?; add_comment(mut s, at, n.at("creator").text, note_text(n)) }
             "frame" => frames.push((r.node(t, 0)?, at))
             "detective" => { let _ = r.node(t, 0)? }
             _ => { let _ = r.node(t, 0)?; p.lose("Shapes and other drawings") }
@@ -695,6 +716,9 @@ priv fn read_mark_group(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, kit: Kit, g
     }
 }
 
+/// A zoom that a window can show.
+fn percent(x: f64) -> u32 { std.num.clamp(x.round(), 25.0, 400.0).to_u32() }
+
 /// The tabs' frozen rows and columns, which are kept with the window's settings.
 priv fn read_frozen(mut d: calc.Doc, n: Node) {
     for k in n.kids {
@@ -702,6 +726,7 @@ priv fn read_frozen(mut d: calc.Doc, n: Node) {
             for e in k.kids {
                 let Some(tab) = d.book.tab_named(e.attr("name")) else { continue }
                 let s = d.layout(tab)
+                if setting(e, "ZoomValue") > 0.0 { s.zoom = percent(setting(e, "ZoomValue")) }
                 if setting(e, "HorizontalSplitMode") == 2.0 { s.frozen_cols = std.num.clamp(setting(e, "HorizontalSplitPosition"), 0.0, 1000.0).to_u32() }
                 if setting(e, "VerticalSplitMode") == 2.0 { s.frozen_rows = std.num.clamp(setting(e, "VerticalSplitPosition"), 0.0, 1000.0).to_u32() }
                 d.load_sheet(tab, s)

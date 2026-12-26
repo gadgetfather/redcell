@@ -1,5 +1,33 @@
 namespace redcell
 
+test "a hidden sheet leaves the tabs, keeps working, and comes back" {
+    let s = State {}
+    let _ = s.doc.type_in(at("A1"), "7")
+    tap(mut s, .Do(.NewTab))
+    let _ = s.doc.type_in(s.cursor, "='Sheet 1'!A1*2")
+    let two = s.tab
+    tap(mut s, .Tab(0))
+    tap(mut s, .Do(.HideTab))
+    assert s.tab == two && s.doc.visible_tabs() == [two] && s.doc.shown(calc.Pos.on(two, 0, 0)) == "14"
+    tap(mut s, .Do(.HideTab))
+    tap(mut s, .Do(.DeleteTab))
+    assert s.doc.visible_tabs() == [two]
+    tap(mut s, .Do(.ShowTab(0)))
+    assert s.tab == 0 && s.doc.visible_tabs() == [0, two]
+    tap(mut s, .Do(.Undo))
+    assert s.tab == two && s.doc.visible_tabs() == [two]
+}
+
+test "the page setup menu changes this sheet, and undo changes it back" {
+    let s = State {}
+    tap(mut s, .Do(.Paper(.Letter)))
+    tap(mut s, .Do(.Turn(.Sideways)))
+    tap(mut s, .Do(.FitWidth))
+    assert s.sheet().page == calc.PageSetup { paper: .Letter, turn: .Sideways, fit: true }
+    tap(mut s, .Do(.Undo))
+    assert !s.sheet().page.fit && s.sheet().page.paper is .Letter
+}
+
 test "the menu bar lists every command once, and its lines do what they say" {
     let s = State {}
     let _ = s.doc.type_in(at("A1"), "b")
@@ -25,7 +53,7 @@ test "the menu bar lists every command once, and its lines do what they say" {
     assert depth == 0
     assert keys.contains("SC-s") && keys.contains("C-o")
     assert s.doc.shown(at("A1")) == "a"
-    // Lines keep their numbers whatever the sheet holds, since the menus are only listed once.
+    // The menus are listed again only when their lines change.
     let _ = s.doc.style_area(s.area, calc.Patch { bold: .Some(true) })
     s.dialog = .Some(Dialog { title: "Save?", lines: [], buttons: [] })
     let later = bar_menus(s)

@@ -1,6 +1,25 @@
 /// Fills in the panels as someone would, and checks the sheet.
 namespace redcell
 
+test "comments are written, answered and taken away in the panel" {
+    let s = State {}
+    tap(mut s, .Do(.Panel(.Comment)))
+    tap(mut s, .Form(.A("Too high?")))
+    tap(mut s, .Form(.AddComment))
+    assert s.doc.comment_at(s.cursor) is .Some(c) && c.text == "Too high?"
+    // One line can be changed, and moving to another cell shows that one's.
+    assert s.form.a == "Too high?"
+    s.select(at("B2"), at("B2"))
+    s.sync_field()
+    assert s.form.a.is_empty()
+    let _ = s.doc.set_comment(calc.Comment { at: at("B2"), text: "One\nTwo" })
+    tap(mut s, .Form(.A("Three")))
+    tap(mut s, .Form(.AddComment))
+    assert s.doc.comment_at(at("B2")) is .Some(c) && c.text == "One\nTwo\nThree"
+    tap(mut s, .Form(.DropComment))
+    assert s.doc.comment_at(at("B2")).is_none() && s.doc.comment_at(at("A1")).is_some()
+}
+
 fn Hand.form(mut h: Hand, move m: FormMsg) {
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
     update(mut h.s, .Form(move m), mut cmds)

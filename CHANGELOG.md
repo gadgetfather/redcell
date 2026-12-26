@@ -6,11 +6,21 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 
 ### Added
 
-- Calculation engine with tabs, [170+ functions](docs/functions.md), references across tabs, dates and incremental recalculation.
+- Calculation engine with tabs, [370+ functions](docs/functions.md), references across tabs, dates and incremental recalculation.
 - Opening `.xls` files of Excel 97 to 2003.
 - Opening Apple Numbers `.numbers` files. Each table becomes a tab.
 - Opening LibreOffice and OpenOffice `.ods` files.
 - Opening and saving `.xlsx`, CSV, TSV and Redcell's own JSON format, and saving Markdown.
 - The `redcell` command and MCP server.
-- PDF files, and printing on a Mac.
-- The app: menu bar, grid, tabs, formatting, charts, highlights, input rules and pivot tables.
+- PDF files, and printing on a Mac, with the paper and its direction chosen for each sheet.
+- Light and dark, following the Mac.
+- Unsaved work comes back after a crash.
+- The window shows what another program, such as an AI agent, writes to the open file, and saving asks before it replaces that.
+- The `redcell` command comes inside the Mac app.
+- Selecting separate cells, rows and columns with ⌘-click.
+- Zoom.
+- Comments on cells, also from and to other apps' files.
+- Hiding sheets.
+- Opening files from the Finder and the Dock, and a list of recent files.
+- A logo and app icon, drawn by the Blood program in `logo/`.
+- The app: menu bar, grid, tabs, formatting with fonts, charts, highlights, input rules and pivot tables.

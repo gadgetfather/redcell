@@ -1,0 +1,87 @@
+/// Comments in Excel's and LibreOffice's files.
+///
+/// Excel keeps them twice: as notes, which every version shows, and as threads, where replies are entries of their own.
+namespace files
+
+/// The text of an element with runs, or with a paragraph for each line.
+fn note_text(n: Node) -> str {
+    let lines: Vec<str> = []
+    let line: str = ""
+    for k in n.kids {
+        match k.name {
+            "t" => line.push(k.text)
+            "r" => for t in k.kids { if t.name == "t" { line.push(t.text) } }
+            "p" => lines.push(all_text(k))
+            _ => {}
+        }
+    }
+    if lines.is_empty() { if n.kids.is_empty() { n.text.clone() } else { line } } else { std.text.join(lines, "\n") }
+}
+
+priv fn all_text(n: Node) -> str { let out = n.text.clone(); for k in n.kids { out.push(all_text(k)) }; out }
+
+/// Adds a comment, or a reply to the one its cell has.
+fn add_comment(mut s: calc.Sheet, at: calc.Pos, author: str, text: str) {
+    for i in 0..s.comments.len() {
+        if s.comments[i].at == at { s.comments[i].text.push(if author.is_empty() { "\n$text" } else { "\n$author: $text" }); return }
+    }
+    if !text.trim().is_empty() { s.comments.push(calc.Comment { at, author: author.clone(), text: text.clone() }) }
+}
+
+/// Without the name that Excel puts in front of a note's text.
+fn plain_note(author: str, text: str) -> str {
+    let head = "$author:\n"
+    if !author.is_empty() && text.starts_with(head) { text[head.len()..].clone() } else { text.clone() }
+}
+
+fn read_notes(mut s: calc.Sheet, root: Node, tab: u32) {
+    let authors: Vec<str> = []
+    for a in root.at("authors").kids { authors.push(a.text.clone()) }
+    for c in root.at("commentList").kids {
+        let Some(p) = calc.parse_pos(c.attr("ref")) else { continue }
+        let i = (c.num("authorId") ?? 0.0).to_u64()
+        let author: str = if i < authors.len() { authors[i].clone() } else { "" }
+        add_comment(mut s, calc.Pos.on(tab, p.row, p.local_col()), author, plain_note(author, note_text(c.at("text"))))
+    }
+}
+
+/// Threads replace the notes, which only repeat them.
+fn read_threads(mut s: calc.Sheet, root: Node, people: Option<Node>, tab: u32) {
+    let names: Map<str, str> = Map.new()
+    if people is .Some(n) { for k in n.kids { names.insert(k.attr("id"), k.attr("displayName")) } }
+    s.comments = []
+    for c in root.kids {
+        let Some(p) = calc.parse_pos(c.attr("ref")) else { continue }
+        add_comment(mut s, calc.Pos.on(tab, p.row, p.local_col()), names.lookup(c.attr("personId")) ?? "", c.at("text").text)
+    }
+}
+
+fn write_notes(s: calc.Sheet) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    let authors: Vec<str> = []
+    for c in s.comments { if !authors.contains(c.author) { authors.push(c.author.clone()) } }
+    o.push_str("$HEAD<comments xmlns=\"$MAIN\"><authors>")
+    for a in authors { o.push_str("<author>"); xml.escape_text(mut o, a); o.push_str("</author>") }
+    o.push_str("</authors><commentList>")
+    for c in s.comments {
+        o.push_str("<comment ref=\"${c.at.name()}\" authorId=\"${authors.index_of(c.author) ?? 0}\"><text><t xml:space=\"preserve\">")
+        xml.escape_text(mut o, c.text)
+        o.push_str("</t></text></comment>")
+    }
+    o.push_str("</commentList></comments>")
+    o
+}
+
+/// The boxes that Excel shows notes in. Without them it shows none.
+fn write_note_boxes(s: calc.Sheet) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    o.push_str("<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"><v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>")
+    for i in 0..s.comments.len() {
+        let p = s.comments[i].at
+        let (row, col) = (p.row, p.local_col())
+        o.push_str("<v:shape id=\"_x0000_s${1025 + i}\" type=\"#_x0000_t202\" style=\"position:absolute;visibility:hidden\" fillcolor=\"#ffffe1\" o:insetmode=\"auto\"><v:fill color2=\"#ffffe1\"/><v:textbox/><x:ClientData ObjectType=\"Note\"><x:MoveWithCells/><x:SizeWithCells/>")
+        o.push_str("<x:Anchor>${col + 1}, 15, $row, 2, ${col + 3}, 31, ${row + 5}, 1</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>$row</x:Row><x:Column>$col</x:Column></x:ClientData></v:shape>")
+    }
+    o.push_str("</xml>")
+    o
+}

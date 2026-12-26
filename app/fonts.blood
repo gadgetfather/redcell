@@ -1,0 +1,39 @@
+/// The fonts a cell can have, and which of the window library's faces draws each.
+namespace redcell
+
+/// The fonts the menus offer when they are on this computer. A document can name any other.
+const FONTS: [str; 14] = [
+    "Arial", "Avenir Next", "Baskerville", "Courier New", "Futura", "Georgia", "Gill Sans", "Helvetica Neue", "Menlo", "Palatino"
+    "Times New Roman", "Trebuchet MS", "Verdana", "Calibri"
+]
+
+/// Each font takes four of the 256 faces, and the window library keeps the first 16.
+const MOST_FONTS: u64 = 60
+
+/// The app's own font, slanted.
+const ITALIC: u8 = 18
+
+fn face_slot(font: u8, bold: bool, italic: bool) -> u8 {
+    ui.FACE_USER + font * 4 + (if bold { 1u8 } else { 0 }) + (if italic { 2u8 } else { 0 })
+}
+
+/// The face for a style. A font that isn't on this computer shows as the app's own.
+fn face_of(s: State, look: calc.Style) -> u8 {
+    let font = if look.font.to_u64() < s.faces.len() { s.faces[look.font.to_u64()] } else { 0u8 }
+    if font == 0 && !look.italic { return if look.bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } }
+    face_slot(font, look.bold, look.italic)
+}
+
+/// The fonts in the menu: the usual ones here, and the others the document names.
+fn font_choices(s: State) -> Vec<str> {
+    let out = s.fonts.clone()
+    for name in s.doc.book.font_names() { if !name.is_empty() && out.all({ x => x != name }) { out.push(name.clone()) } }
+    out
+}
+
+fn shorten(name: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in name.chars() { if n == most { return "$out\u{2026}" }; out.push_scalar(c); n += 1 }
+    out
+}
