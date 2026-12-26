@@ -107,13 +107,17 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         }
         .Align(x) => { let _ = s.doc.style_area(a, calc.Patch { align: .Some(x) }) }
         .Stand(x) => { let on = s.doc.style(s.cursor).valign == x; let _ = s.doc.style_area(a, calc.Patch { valign: .Some(if on { .Auto } else { x }) }) }
-        .Format(f) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) }
-        .Currency(x) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) }
+        .Format(f) => if s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) { widen_cols(mut s, a, true) }
+        .Currency(x) => if s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) { widen_cols(mut s, a, true) }
         .MoreDecimals | .FewerDecimals => {
             let now = s.doc.style(s.cursor)
+            if now.format is .Code {
+                if s.doc.format_area(a, calc.code_places(s.doc.book.code_at(now.code), c is .MoreDecimals)) { widen_cols(mut s, a, true) }
+                return
+            }
             let d = if now.format is .General { 0 } else { now.decimals }
             let next = if c is .MoreDecimals { std.num.min(d + 1, 9) } else { d.saturating_sub(1) }
-            let _ = s.doc.style_area(a, calc.Patch { decimals: .Some(next), format: if now.format is .General { .Some(.Number) } else { .None } })
+            if s.doc.style_area(a, calc.Patch { decimals: .Some(next), format: if now.format is .General { .Some(.Number) } else { .None } }) { widen_cols(mut s, a, true) }
         }
         .Size(n) => {
             // 10 is the normal size.
@@ -282,6 +286,30 @@ priv fn shape(mut s: State, m: calc.Move) {
 priv fn grow_rows(mut s: State, a: calc.Area, joined: bool) {
     let sheet = s.doc.fit_rows(s.tab, .Some(a))
     if sheet != s.doc.layout(s.tab) { if s.doc.set_sheet(s.tab, sheet, a) && joined { s.doc.join(2) } }
+}
+
+/// Makes columns wide enough for formatted numbers, which would show as `####`. With `all` false, only
+/// columns that still have the normal width. Joins the change with the one before it.
+fn widen_cols(mut s: State, a: calc.Area, all: bool) {
+    let sheet = s.doc.layout(s.tab)
+    let most: Map<u32, f32> = Map.new()
+    let seen: u64 = 0
+    s.doc.book.each_used(a) { p =>
+        seen += 1
+        if seen > 100_000 || !(s.doc.book.value(p) is .Num(_)) || s.doc.merged(p).cols() > 1 { return }
+        let look = s.doc.style(p)
+        if look.format is .General { return }
+        let w = calc.rough_width(s.doc.shown(p), look.px())
+        if w > (most.get(p.local_col()) ?? 0.0) { most.insert(p.local_col(), w) }
+    }
+    let wider = false
+    for c in calc.Pos.new(0, a.c0).local_col()..=calc.Pos.new(0, a.c1).local_col() {
+        if most.len() == 0 { return }
+        let now = sheet.cols.size(c)
+        let need = (most.get(c) ?? 0.0) + 14.0
+        if need > now && now > 0.0 && (all || now == calc.COL_WIDTH) { sheet.cols.resize(c, c, std.num.min(need, 600.0)); wider = true }
+    }
+    if wider && s.doc.set_sheet(s.tab, sheet, a) { s.doc.join(2) }
 }
 
 /// The filled region around the active cell, or the selection if it has more than one cell.

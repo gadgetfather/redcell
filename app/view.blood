@@ -102,10 +102,10 @@ priv fn split(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str) {
     x += 17.0
 }
 
-fn format_name(s: calc.Style) -> str {
+fn format_name(b: calc.Book, s: calc.Style) -> str {
     match s.format {
         .General => "Automatic", .Number => "Number", .Currency => "Currency", .Percent => "Percent"
-        .Date => "Date", .Time => "Time", .DateTime => "Date and time", .Code => "Custom"
+        .Date => "Date", .Time => "Time", .DateTime => "Date and time", .Code => calc.KINDS[b.kind_of(s)]
     }
 }
 
@@ -143,7 +143,7 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         icon(mut v, c, mut x, "undo", "Undo", "arrow.counterclockwise", .Do(.Undo))
         icon(mut v, c, mut x, "redo", "Redo", "arrow.clockwise", .Do(.Redo))
         split(mut v, c, mut x, "s2")
-        tool(mut v, c, mut x, "format", "${format_name(look)} \u{25BE}", if w < 700.0 { 100.0 } else { 118.0 }, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y }))
+        tool(mut v, c, mut x, "format", "${format_name(s.doc.book, look)} \u{25BE}", if w < 700.0 { 100.0 } else { 118.0 }, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y }))
         if w >= 800.0 {
             tool(mut v, c, mut x, "less", ".0", 28.0, false, 0, .Do(.FewerDecimals))
             tool(mut v, c, mut x, "more", ".00", 32.0, false, 0, .Do(.MoreDecimals))
@@ -358,7 +358,8 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             Item { on: look.format is .General, ..act("Automatic", "", .Format(.General)) }, Item { on: look.format is .Number, ..act("Number", "1,234.50", .Format(.Number)) }
             Item { on: look.format is .Percent, ..act("Percent", "12%", .Format(.Percent)) }, gap()
             act("Dollar", "$$", .Currency('$')), act("Euro", "\u{20AC}", .Currency(0x20AC)), act("Pound", "\u{A3}", .Currency(0xA3)), act("Rupee", "\u{20B9}", .Currency(0x20B9)), act("Yen", "\u{A5}", .Currency(0xA5)), gap()
-            Item { on: look.format is .Date, ..act("Date", "2026-12-26", .Format(.Date)) }, Item { on: look.format is .Time, ..act("Time", "14:30:00", .Format(.Time)) }, Item { on: look.format is .DateTime, ..act("Date and time", "", .Format(.DateTime)) }
+            Item { on: look.format is .Date, ..act("Date", "2026-12-26", .Format(.Date)) }, Item { on: look.format is .Time, ..act("Time", "14:30:00", .Format(.Time)) }, Item { on: look.format is .DateTime, ..act("Date and time", "", .Format(.DateTime)) }, gap()
+            act("More formats\u{2026}", "", .Panel(.Number))
         ]
         .Size => {
             let out: Vec<Item> = []
@@ -496,7 +497,7 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
 priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .None => "" }
+    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .None => "" }
     v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
             v.text("title", name, title)
@@ -514,6 +515,7 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
                 .Functions => draw_function_panel(s, mut v, c)
                 .Filter => draw_filter_panel(s, mut v, c)
                 .Sort => draw_sort_panel(s, mut v, c)
+                .Number => draw_number_panel(s, mut v, c)
                 .None => {}
             }
         }
@@ -556,7 +558,7 @@ fn section(mut v: ui.View<Msg>, c: Colors, title: str) {
 }
 
 /// One of a few things to choose from.
-struct Pick { label: str, on: bool, msg: Msg }
+struct Pick { label: str, on: bool, msg: Msg, ink: Option<u32> = .None }
 
 /// Buttons in rows, for picking one or some of a few things.
 fn choices(mut v: ui.View<Msg>, c: Colors, key: str, across: u64, list: Vec<Pick>) {
@@ -569,7 +571,7 @@ fn choices(mut v: ui.View<Msg>, c: Colors, key: str, across: u64, list: Vec<Pick
                 let on = list[k].on
                 let st = v.style(ui.Style {
                     radius: 6.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.edge }), font: ui.Font.aligned(12.5, if on { ui.FACE_MEDIUM } else { 0 }, .Center)
-                    color: .Some(if on { c.accent } else { c.text }), bg: .Some(if on { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover)
+                    color: .Some(if list[k].ink is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else if on { c.accent } else { c.text }), bg: .Some(if on { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover)
                 })
                 v.button_box("c$k", list[k].label, .Fixed(w), .Fixed(28.0), st, list[k].msg.clone())
             }

@@ -41,8 +41,8 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] A list of functions with help, and one key to pin a reference
 - [x] Sorting by several columns in the window
 - [x] Filters with rules, matching all or any
-- [ ] Date and time styles, and dates typed the way each country writes them
-- [ ] Fractions, scientific and accounting formats, more currencies, and custom formats in the window
+- [x] Date and time styles, and dates typed the way each country writes them
+- [x] Fractions, scientific and accounting formats, more currencies, and custom formats in the window
 - [ ] Any color, and border colors, thickness and line styles
 - [x] Highlights by date, by another cell's value, and with text styles
 - [ ] Chart axis names, gridlines, value labels, colors and legend

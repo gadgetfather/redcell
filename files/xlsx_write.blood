@@ -243,7 +243,7 @@ priv fn write_styles(d: calc.Doc, styles: Styles) -> std.bytes.Bytes {
     for look in styles.looks {
         let s = d.book.style_at(look)
         let x = std.bytes.Bytes.new()
-        let number: u64 = if s.format is .General { 0 } else { 164 + slot(mut codes, code_of(d, s)) }
+        let number: u64 = if s.format is .General { 0 } else { 164 + slot(mut codes, d.book.code_for(s)) }
         let font = slot(mut fonts, write_font(d, s))
         let fill: u64 = 0
         if s.fill is .Some(c) {

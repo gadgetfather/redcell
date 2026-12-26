@@ -39,7 +39,7 @@ pub fn Typed.shown(t: Typed) -> str {
 }
 
 /// The currency symbols typing recognizes.
-pub const CURRENCIES: [u32; 6] = ['$', '\u{20AC}', '\u{A3}', '\u{A5}', '\u{20B9}', '\u{20A9}']
+pub const CURRENCIES: [u32; 13] = ['$', '\u{20AC}', '\u{A3}', '\u{A5}', '\u{20B9}', '\u{20A9}', '\u{20BD}', '\u{20BA}', '\u{20AB}', '\u{20AA}', '\u{20B1}', '\u{E3F}', '\u{20A6}']
 
 /// The currency symbol text starts with, and its length in bytes.
 priv fn leading_currency(s: str) -> Option<(u32, u64)> {

@@ -143,3 +143,34 @@ test "sorting by several columns, and filtering by rules" {
     h.form(.DropFilter)
     assert h.s.sheet().filter.is_none() && !h.s.sheet().rows.line(1).filtered
 }
+
+test "number formats from the panel" {
+    let h = Hand.new([("A1", "-1234.5"), ("A2", "3.75"), ("A3", "2026-12-26")])
+    h.click("A1")
+    h.panel(.Number)
+    assert h.s.form.kind == 0
+    h.form(.Kind(1)); h.form(.Money(1)); h.form(.Code(calc.codes_for(1, 2, "\u{20AC}", "", .None)[2].clone()))
+    assert h.shown("A1") == "(\u{20AC}1,234.50)"
+    h.form(.Money(17))
+    assert h.shown("A1") == "(AED 1,234.50)"
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.FewerDecimals), mut cmds)
+    assert h.shown("A1") == "(AED 1,234.5)"
+    h.click("A2")
+    h.form(.Code("# ?/?"))
+    assert h.shown("A2") == "3 3/4"
+    h.form(.A(" 0.0\" kg\" ")); h.form(.UseCode)
+    assert h.shown("A2") == "3.8 kg"
+    h.form(.Code(""))
+    assert h.shown("A2") == "3.75"
+    h.click("A3")
+    let _ = h.s.doc.type_in(at("A3"), "2026-12-26")
+    h.panel(.None)
+    h.panel(.Number)
+    assert h.s.form.kind == 5
+    h.form(.Code("dddd, d mmmm yyyy"))
+    assert h.shown("A3") == "Saturday, 26 December 2026" && h.s.sheet().cols.size(0) > 150.0
+    // One undo takes back the format and the width.
+    let _ = h.s.doc.undo()
+    assert h.shown("A3") == "2026-12-26" && h.s.sheet().cols.size(0) < 150.0
+}

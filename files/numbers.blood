@@ -860,8 +860,8 @@ priv fn Apple.look(a: Apple, mut book: calc.Book, mut p: Pack, mut k: Kinds, key
     if s.fill == .Some(0xFFFFFF) && k.base.fill.is_none() { s.fill = .None }
     match key.digits {
         100 => { s.format = .Date }
-        101 => apply_code(mut book, mut s, "[h]:mm:ss")
-        _ => if k.formats.lookup(key.format.to_u64()) is .Some(e) { apply_code(mut book, mut s, a.code(mut p, a.f.sub(e, 6), key.digits)) }
+        101 => book.format_by(mut s, "[h]:mm:ss")
+        _ => if k.formats.lookup(key.format.to_u64()) is .Some(e) { book.format_by(mut s, a.code(mut p, a.f.sub(e, 6), key.digits)) }
     }
     let slot = book.look_of(s)
     k.looks.insert(key, slot)

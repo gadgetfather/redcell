@@ -259,7 +259,10 @@ priv fn draw_cell(
         return
     }
     if fits {
-        if y + line > 0.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ink, font }) }
+        if y + line > 0.0 && s.doc.book.sides(value, look) is .Some((a, b)) {
+            let _ = v.paint_text(a, ui.PaintText { at, color: ink, font: cell_font(s, look, .Left) })
+            let _ = v.paint_text(b, ui.PaintText { at, color: ink, font: cell_font(s, look, .Right) })
+        } else if y + line > 0.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ink, font }) }
         return
     }
     if value is .Num(x) {

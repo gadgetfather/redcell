@@ -1,0 +1,41 @@
+namespace calc
+
+test "a format's decimals go up and down" {
+    for c in [
+        ("0", "0.0"), ("#,##0", "#,##0.0"), ("#,##0.00", "#,##0.000"), ("0.0%", "0.00%"), ("\"0.0\" 0", "\"0.0\" 0.0"), ("0.0;[Red]-0.0", "0.00;[Red]-0.00"), ("0E+00", "0.0E+00"), ("0,,\"M\"", "0.0,,\"M\"")
+        ("_($$* #,##0_);_($$* (#,##0)", "_($$* #,##0.0_);_($$* (#,##0.0)"), ("[$$€-407] 0", "[$$€-407] 0.0"), ("0\\x", "0.0\\x")
+    ] {
+        std.test.assert_eq(c.0, code_places(c.0, true), c.1)
+        std.test.assert_eq(c.1, code_places(c.1, false), c.0)
+    }
+    for s in ["d mmm yyyy", "# ?/?", "General", "0"] { assert code_places(s, false) == s }
+}
+
+test "every format on offer keeps its kind, its decimals and its currency" {
+    let b = Book.new()
+    for k in 0u64..7 {
+        for m in MONEY {
+            for places in [0u32, 2] {
+                for code in codes_for(k, places, m.1, m.2, .Some(DateWay { first: 'm' })) {
+                    let s = Style {}
+                    b.format_by(mut s, code)
+                    std.test.assert_eq(code, "${b.kind_of(s)}", "$k")
+                    std.test.assert_eq("code", b.code_for(s), code)
+                    if k == 1 { std.test.assert_eq(code, MONEY[b.money_of(s) ?? 99].0, m.0) }
+                    if k < 3 || k == 4 { assert b.places_of(s) == places }
+                }
+            }
+            if k != 1 { break }
+        }
+    }
+}
+
+test "accounting puts the currency at the left" {
+    let b = Book.new()
+    let s = Style {}
+    b.format_by(mut s, codes_for(1, 2, "$$", "", .None)[3])
+    assert b.sides(.Num(1234.5), s) == .Some((" $$", "1,234.50 ")) && b.sides(.Num(-3.0), s) == .Some((" $$", "(3.00)")) && b.sides(.Num(0.0), s) == .Some((" $$", "-   "))
+    assert b.show(.Num(1234.5), s) == " $$1,234.50 " && b.sides(.Text("a"), s).is_none()
+    // Money that is typed.
+    assert parse_input("\u{20BA}5").currency == .Some('\u{20BA}')
+}

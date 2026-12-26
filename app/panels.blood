@@ -20,6 +20,9 @@ pub struct Form {
     pub italic: bool = false
     pub underline: bool = false
     pub strike: bool = false
+    /// Which of `calc.KINDS` is open, and which of `calc.MONEY` is picked.
+    pub kind: u64 = 0
+    pub money: u64 = 0
     /// The column that a filter's next rule is about.
     pub col: u32 = 0
     /// The table to sort, whether its first row has names, and the columns to sort by, each up or down.
@@ -37,6 +40,7 @@ pub enum FormMsg {
     AddComment, DropComment
     Column(u32), AddRule, DropRule(u64), MatchAny(bool), DropFilter
     SortBy(u32), SortFlip(u64), SortDrop(u64), SortHead, SortGo
+    Kind(u64), Money(u64), Code(str), UseCode
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
 
@@ -63,6 +67,13 @@ fn open_form(mut s: State) {
         // One line can be changed in place. Longer ones only get more lines.
         s.form.at = .Some(s.cursor)
         if s.doc.comment_at(s.cursor) is .Some(c) && !c.text.contains("\n") { s.form.a = c.text }
+    }
+    if s.panel is .Number {
+        let look = s.doc.style(s.cursor)
+        s.form.kind = s.doc.book.kind_of(look)
+        s.form.money = s.doc.book.money_of(look) ?? 0
+        if !(look.format is .General) { s.form.a = s.doc.book.code_for(look) }
+        return
     }
     if s.panel is .Filter {
         s.form.table = if s.sheet().filter is .Some(f) { f.area } else { s.doc.used(table_at(s)) ?? s.area }
@@ -103,18 +114,18 @@ priv fn guess_pivot(d: calc.Doc, a: calc.Area) -> calc.Pivot {
 }
 
 /// A number typed as in a cell, so `10%`, `$5` and dates work.
-priv fn number_of(text: str) -> Option<f64> { if calc.parse_input(text.trim()).content is .Num(x) { .Some(x) } else { .None } }
+priv fn number_of(text: str, way: calc.DateWay) -> Option<f64> { if calc.parse_input_as(text.trim(), way).content is .Num(x) { .Some(x) } else { .None } }
 
 /// The condition someone filled in, for cells of which `at` is the first.
 fn when_of(d: calc.Doc, f: Form, at: calc.Pos) -> Result<calc.When, str> {
     let a = f.a.trim().clone()
-    let x = number_of(a)
+    let x = number_of(a, d.way)
     if f.when < 5 {
         // Another cell, or something worked out, instead of a number.
         let one = value_in(d, a, at)
         let two = value_in(d, f.b.trim(), at)
         if one.is_none() || (f.when == 4 && two.is_none()) { return .Err(if f.when == 4 { "Enter two numbers, dates or cells." } else { "Enter a number, a date or a cell to compare with." }) }
-        if x.is_none() || (f.when == 4 && number_of(f.b).is_none()) {
+        if x.is_none() || (f.when == 4 && number_of(f.b, d.way).is_none()) {
             let (cell, from, to) = (at.name(), one ?? "", two ?? "")
             return .Ok(.Formula(if f.when == 4 { "=AND($cell>=$from,$cell<=$to)" } else { "=$cell${[">", ">=", "<", "<="][f.when]}$from" }))
         }
@@ -122,7 +133,7 @@ fn when_of(d: calc.Doc, f: Form, at: calc.Pos) -> Result<calc.When, str> {
     let n = x ?? 0.0
     match f.when {
         0 => .Ok(.Greater(n)), 1 => .Ok(.AtLeast(n)), 2 => .Ok(.Less(n)), 3 => .Ok(.AtMost(n))
-        4 => { let m = number_of(f.b) ?? n; .Ok(.Between(std.num.min(n, m), std.num.max(n, m))) }
+        4 => { let m = number_of(f.b, d.way) ?? n; .Ok(.Between(std.num.min(n, m), std.num.max(n, m))) }
         5 | 6 => {
             let percent = a.ends_with("%")
             let count = if percent { n * 100.0 } else { n }
@@ -148,7 +159,7 @@ fn when_of(d: calc.Doc, f: Form, at: calc.Pos) -> Result<calc.When, str> {
 priv fn value_in(d: calc.Doc, text: str, at: calc.Pos) -> Option<str> {
     if text.is_empty() { return .None }
     if text.starts_with("=") { return if calc.trouble(text, d.tab_names(), at.tab()).is_some() { .None } else { .Some("(${text[1..].clone()})") } }
-    if number_of(text) is .Some(x) { return .Some("$x") }
+    if number_of(text, d.way) is .Some(x) { return .Some("$x") }
     if calc.parse_pos(text.replace("$$", "")) is .Some(p) { return .Some("$$${col_letters(p)}$$${p.row + 1}") }
     .None
 }
@@ -165,8 +176,8 @@ priv fn accept_of(s: State) -> Result<calc.Accept, str> {
         }
         1 => .Ok(.OneIn(s.doc.area_from(f.a.trim(), s.tab).ok_or("Enter the cells that hold the choices, such as A1:A9.")?))
         2 => {
-            let lo = number_of(f.a)
-            let hi = number_of(f.b)
+            let lo = number_of(f.a, s.doc.way)
+            let hi = number_of(f.b, s.doc.way)
             if (lo.is_none() && !f.a.trim().is_empty()) || (hi.is_none() && !f.b.trim().is_empty()) { return .Err("The lowest and highest must be numbers, or empty.") }
             if lo is .Some(x) && hi is .Some(y) && x > y { return .Err("The lowest number is above the highest.") }
             .Ok(.Number { min: lo, max: hi, whole: f.whole })
@@ -200,6 +211,19 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(grid_id())
         }
         .DropComment => { let _ = s.doc.set_comment(calc.Comment { at: s.cursor, text: "" }); open_form(mut s) }
+        .Kind(k) => s.form.kind = k
+        .Money(k) => {
+            // A cell that shows money already changes its currency at once, and keeps the rest of its look.
+            let look = s.doc.style(s.cursor)
+            let old = s.doc.book.money_of(look)
+            s.form.money = k
+            if old is .Some(i) {
+                let (from, to) = (calc.codes_for(1, s.doc.book.places_of(look), calc.MONEY[i].1, calc.MONEY[i].2, .None), calc.codes_for(1, s.doc.book.places_of(look), calc.MONEY[k].1, calc.MONEY[k].2, .None))
+                for n in 0..from.len() { if from[n] == s.doc.book.code_for(look) { use_code(mut s, to[n]); break } }
+            }
+        }
+        .Code(code) => use_code(mut s, code)
+        .UseCode => use_code(mut s, s.form.a.trim())
         .Column(c) => s.form.col = c
         .AddRule => {
             let f = s.sheet().filter.clone() ?? calc.Filter { area: s.form.table }
@@ -284,6 +308,14 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         }
     }
     s.sync_field()
+}
+
+/// Gives the selected cells the number format of a code.
+priv fn use_code(mut s: State, code: str) {
+    let before = s.doc.edits()
+    for a in s.areas() { if s.doc.format_area(a, code) { widen_cols(mut s, a, true) } }
+    s.doc.join(s.doc.edits() - before)
+    s.form.a = code.clone()
 }
 
 /// Keeps the choice, and applies it at once if the open tab holds the pivot table.
@@ -405,6 +437,67 @@ fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
         let h = s.sheet().highlights[i].clone()
         rule_line(s, mut v, c, "rule", i, calc.cut(when_text(s.doc, h.when, h.area.first()), 12.5, PANEL_W - 110.0), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
     }
+}
+
+/// A number that shows what a format does: the cell's own, if it suits.
+priv fn sample(s: State, kind: u64) -> f64 {
+    let own = if s.doc.book.value(s.cursor) is .Num(x) { x } else { 0.0 }
+    match kind {
+        // Below zero, because that is where these differ.
+        0 | 1 => if own == 0.0 { -1234.5 } else { -own.abs() }
+        2 => if own == 0.0 { -0.256 } else { -own.abs() }
+        3 => if own == 0.0 || own == own.trunc() { 3.75 } else { own }
+        5 => if own >= 1.0 && s.doc.book.is_dated(s.doc.style(s.cursor)) { own } else { s.doc.book.now }
+        6 => if own != 0.0 && s.doc.book.is_dated(s.doc.style(s.cursor)) { own } else { s.doc.book.now.fract() }
+        _ => if own == 0.0 { 1234.5 } else { own }
+    }
+}
+
+fn draw_number_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let look = s.doc.style(s.cursor)
+    let k = s.form.kind
+    let kinds: Vec<Pick> = []
+    for i in 0..calc.KINDS.len() { kinds.push(Pick { label: calc.KINDS[i], on: i == k, msg: .Form(.Kind(i)) }) }
+    choices(mut v, c, "kind", 2, kinds)
+    if k == 1 {
+        section(mut v, c, "Currency")
+        let list: Vec<Pick> = []
+        for i in 0..calc.MONEY.len() { list.push(Pick { label: calc.MONEY[i].0, on: i == s.form.money, msg: .Form(.Money(i)) }) }
+        choices(mut v, c, "money", 5, list)
+    }
+    if k == 7 {
+        section(mut v, c, "Format code")
+        input_line(mut v, c, "code", "#,##0.00", s.form.a, .UseCode, { move t => .Form(.A(t)) })
+        let x = if s.doc.book.value(s.cursor) is .Num(n) { n } else { 1234.5 }
+        section(mut v, c, "Looks like")
+        v.text_box("looks", calc.cut(calc.show_code(.Num(x), s.form.a.trim()), 14.0, PANEL_W - 40.0), .Fill, .Fixed(22.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }))
+        main_button(mut v, c, "use", "Use this format", .Fill, .Form(.UseCode))
+        section(mut v, c, "What the letters mean")
+        for line in [("0", "a digit, even if it is zero"), ("#", "a digit, if there is one"), (",", "between thousands"), ("%", "times 100, with the sign"), ("d m y", "day, month, year"), ("h m s", "hours, minutes, seconds"), ("\"kg\"", "text as it is"), (";", "before what negatives use"), ("[Red]", "a color")] {
+            v.row(line.0, ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
+                v.text_box("a", line.0, .Fixed(52.0), .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
+                v.text_box("b", line.1, .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.5, 0) }))
+            }
+        }
+        return
+    }
+    let now = s.doc.book.code_for(look)
+    let x = sample(s, k)
+    let list: Vec<Pick> = []
+    let money = calc.MONEY[std.num.min(s.form.money, calc.MONEY.len() - 1)]
+    for code in calc.codes_for(k, s.doc.book.places_of(look), money.1, money.2, .Some(s.doc.way)) {
+        // Thousands and millions need something to shorten.
+        let x = if (k == 0 && code.contains("\"K\"") || code.contains("\"M\"")) && x.abs() < 1e5 { -2_345_678.0 } else { x }
+        let shown = calc.show_code(.Num(x), code).trim().clone()
+        list.push(Pick { ink: calc.code_ink(code, .Num(x)), label: calc.cut(shown, 12.5, if k == 5 { PANEL_W - 50.0 } else { (PANEL_W - 28.0) / 2.0 - 16.0 }), on: now == code, msg: .Form(.Code(code.clone())) })
+    }
+    section(mut v, c, "Show it as")
+    choices(mut v, c, "code", if k == 5 { 1 } else { 2 }, list)
+    if k != 3 && k < 5 {
+        section(mut v, c, "Decimals")
+        choices(mut v, c, "places", 2, [Pick { label: "Fewer", on: false, msg: .Do(.FewerDecimals) }, Pick { label: "More", on: false, msg: .Do(.MoreDecimals) }])
+    }
+    if !(look.format is .General) { ui.kit.button(mut v, "plain", "Back to automatic", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.Code(""))) }
 }
 
 /// A column's name for a list: its header, or its letters.

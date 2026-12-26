@@ -1,0 +1,191 @@
+/// The number formats people pick from, as format codes, and what a code is about.
+namespace calc
+
+/// Gives a style the number format a code stands for. Codes that Redcell's own formats write come
+/// back as those formats, which people can adjust; any other is kept as it is.
+pub fn Book.format_by(mut b: Book, mut s: Style, code: str) {
+    s.format = .General
+    s.decimals = 2
+    s.currency = '$'
+    let c = code.trim().replace("\\-", "-").replace("\\ ", " ")
+    if c.is_empty() || std.text.ascii_lower_str(c) == "general" { return }
+    match std.text.ascii_lower_str(c) {
+        "yyyy-mm-dd" => { s.format = .Date; return }
+        "hh:mm:ss" => { s.format = .Time; return }
+        "yyyy-mm-dd hh:mm:ss" => { s.format = .DateTime; return }
+        _ => {}
+    }
+    for symbol in CURRENCIES {
+        let sign: str = ""
+        sign.push_scalar(symbol)
+        for head in ["\"$sign\"", "[$$$sign]", sign.clone(), "\\$sign"] {
+            if c.starts_with(head) && grouped_places(c[head.len()..].clone()) is .Some(n) {
+                s.format = .Currency
+                s.currency = symbol
+                s.decimals = n
+                return
+            }
+        }
+    }
+    if grouped_places(c) is .Some(n) { s.format = .Number; s.decimals = n; return }
+    if c.ends_with("%") {
+        if places(c[0..c.len() - 1].clone(), "0") is .Some(n) { s.format = .Percent; s.decimals = n; return }
+    }
+    s.format = .Code
+    s.code = b.code_of(code)
+}
+
+priv fn grouped_places(c: str) -> Option<u32> { places(c, "#,##0") }
+
+/// How many decimals a code has, if it is `whole` and then only decimals.
+priv fn places(c: str, whole: str) -> Option<u32> {
+    if !c.starts_with(whole) { return .None }
+    let rest: view str = c[whole.len()..]
+    if rest.is_empty() { return .Some(0) }
+    if rest.byte(0) != '.' || rest.len() < 2 || rest.len() > 10 { return .None }
+    for i in 1..rest.len() { if rest.byte(i) != '0' { return .None } }
+    .Some((rest.len() - 1).to_u32())
+}
+
+/// The code for a style's number format, as spreadsheet files write it.
+pub fn Book.code_for(b: Book, s: Style) -> str {
+    let zeros: str = if s.decimals > 0 { "." } else { "" }
+    for _i in 0..s.decimals { zeros.push_byte('0') }
+    match s.format {
+        .General => "General"
+        .Number => "#,##0$zeros"
+        .Currency => { let c: str = "\""; c.push_scalar(s.currency); c.push("\"#,##0$zeros"); c }
+        .Percent => "0$zeros%"
+        .Date => "yyyy-mm-dd"
+        .Time => "hh:mm:ss"
+        .DateTime => "yyyy-mm-dd hh:mm:ss"
+        .Code => b.code_at(s.code)
+    }
+}
+
+/// Gives an area the number format of a code. An empty one takes the format away.
+pub fn Doc.format_area(mut d: Doc, a: Area, code: str) -> bool {
+    let s = Style {}
+    d.book.format_by(mut s, code)
+    d.style_area(a, Patch { format: .Some(s.format), code: .Some(s.code), decimals: .Some(s.decimals), currency: .Some(s.currency) })
+}
+
+pub const KINDS: [str; 8] = ["Number", "Money", "Percent", "Fraction", "Scientific", "Date", "Time", "Custom"]
+
+/// Currencies: a name, and what stands in front of and behind the number.
+pub const MONEY: [(str, str, str); 20] = [
+    ("$$", "$$", ""), ("\u{20AC}", "\u{20AC}", ""), ("\u{A3}", "\u{A3}", ""), ("\u{A5}", "\u{A5}", ""), ("\u{20B9}", "\u{20B9}", ""), ("\u{20A9}", "\u{20A9}", "")
+    ("\u{20BD}", "\u{20BD}", ""), ("\u{20BA}", "\u{20BA}", ""), ("\u{20AB}", "\u{20AB}", ""), ("\u{20AA}", "\u{20AA}", ""), ("\u{20B1}", "\u{20B1}", ""), ("\u{E3F}", "\u{E3F}", ""), ("\u{20A6}", "\u{20A6}", "")
+    ("A$$", "A$$", ""), ("C$$", "C$$", ""), ("R$$", "R$$", ""), ("CHF", "CHF ", ""), ("AED", "AED ", ""), ("kr", "", " kr"), ("z\u{142}", "", " z\u{142}")
+]
+
+/// Which of `KINDS` a style belongs to.
+pub fn Book.kind_of(b: Book, s: Style) -> u64 {
+    match s.format {
+        .General | .Number => 0, .Currency => 1, .Percent => 2, .Date | .DateTime => 5, .Time => 6
+        .Code => {
+            let code = b.code_at(s.code)
+            let parts = read_code(code)[0].parts.clone()
+            if parts.any({ p => p is .Date('y', _) || p is .Date('m', _) || p is .Date('d', _) }) { return 5 }
+            if is_date_code(code) { return 6 }
+            if parts.any({ p => p is .Exp(_) }) { return 4 }
+            if parts.contains(.Lit("/")) { return 3 }
+            if parts.any({ p => p is .Percent }) { return 2 }
+            if code.contains("[$$") || b.money_of(s).is_some() { return 1 }
+            if codes_for(0, places_in(code), "", "", .None).contains(code) { 0 } else { 7 }
+        }
+    }
+}
+
+/// Which of `MONEY` a style shows.
+pub fn Book.money_of(b: Book, s: Style) -> Option<u64> {
+    if !(s.format is .Currency | .Code) { return .None }
+    let code = b.code_for(s)
+    for i in 0..MONEY.len() { if code.contains("\"${MONEY[i].1}${MONEY[i].2}\"") || code.contains("[$$${MONEY[i].0}") { return .Some(i) } }
+    .None
+}
+
+/// How many decimals a style shows.
+pub fn Book.places_of(b: Book, s: Style) -> u32 { if s.format is .Code { places_in(b.code_at(s.code)) } else if s.format is .General { 2 } else { s.decimals } }
+
+priv fn places_in(code: str) -> u32 {
+    let n: u32 = 0
+    let on = false
+    for p in read_code(code)[0].parts { if p is .Point { on = true } else if p is .Digit(_) { if on { n += 1 } } else if p is .Exp(_) { break } }
+    std.num.min(n, 9)
+}
+
+/// The formats to offer for one of `KINDS`. `front` and `back` stand around an amount of money.
+pub fn codes_for(kind: u64, places: u32, front: str, back: str, way: Option<DateWay>) -> Vec<str> {
+    let zeros: str = if places > 0 { "." } else { "" }
+    for _i in 0..places { zeros.push_byte('0') }
+    let f: str = if kind != 1 || front.is_empty() { "" } else { "\"$front\"" }
+    let b: str = if kind != 1 || back.is_empty() { "" } else { "\"$back\"" }
+    let n = "$f#,##0$zeros$b"
+    match kind {
+        0 => [n, "$n;[Red]-$n", "$n;($n)", "0$zeros", "#,##0$zeros,\"K\"", "#,##0$zeros,,\"M\""]
+        1 => [
+            n, "$n;[Red]-$n", "$n;($n)"
+            "_($f* #,##0${zeros}${b}_);_($f* (#,##0$zeros$b);_($f* \"-\"${if places > 0 { "??" } else { "" }}${b}_);_(@_)"
+        ]
+        2 => ["0$zeros%", "0$zeros%;[Red]-0$zeros%"]
+        3 => ["# ?/?", "# ??/??", "# ???/???", "# ?/2", "# ?/4", "# ?/8", "# ??/16", "# ?/10", "# ??/100"]
+        4 => ["0${zeros}E+00", "##0${zeros}E+0"]
+        5 => {
+            let out: Vec<str> = ["yyyy-mm-dd", "d mmm yyyy", "d mmmm yyyy", "mmm d, yyyy", "mmmm d, yyyy", "ddd, d mmm yyyy", "dddd, d mmmm yyyy", "dd/mm/yyyy", "m/d/yyyy", "dd.mm.yyyy", "dd/mm/yy", "mmm yyyy", "mmmm yyyy", "d mmm", "dddd", "yyyy", "yyyy-mm-dd hh:mm:ss", "d mmm yyyy hh:mm", "d mmm yyyy h:mm AM/PM", "dd/mm/yyyy hh:mm"]
+            // Those that put the month first go up where that is the custom.
+            if way is .Some(w) && w.first == 'm' { out = ["yyyy-mm-dd", "m/d/yyyy", "mm/dd/yyyy", "m/d/yy", "mmm d, yyyy", "mmmm d, yyyy", "ddd, mmm d, yyyy", "dddd, mmmm d, yyyy", "d mmm yyyy", "d mmmm yyyy", "dd/mm/yyyy", "dd.mm.yyyy", "mmm yyyy", "mmmm yyyy", "mmm d", "dddd", "yyyy", "yyyy-mm-dd hh:mm:ss", "m/d/yyyy h:mm AM/PM", "mmm d, yyyy h:mm AM/PM"] }
+            out
+        }
+        6 => ["hh:mm:ss", "hh:mm", "h:mm AM/PM", "h:mm:ss AM/PM", "[h]:mm", "[h]:mm:ss", "[mm]:ss"]
+        _ => []
+    }
+}
+
+/// A code with one more or one less decimal. Dates and fractions stay as they are.
+pub fn code_places(code: str, more: bool) -> str {
+    if is_date_code(code) || read_code(code)[0].parts.contains(.Lit("/")) { return code.clone() }
+    let out: str = ""
+    // In each part of the code: whether its whole digits are over, and its decimals.
+    let (digits, decimals) = (false, false)
+    let done = false
+    let i: u64 = 0
+    while i <= code.len() {
+        let b: u8 = if i < code.len() { code.byte(i) } else { ';' }
+        let digit = b == '0' || b == '#' || b == '?'
+        if digit { digits = true }
+        if b == '.' && !done { decimals = true }
+        let ends = digits && !done && !digit && b != '.' && !(b == ',' && i + 1 < code.len() && (code.byte(i + 1) == '#' || code.byte(i + 1) == '0'))
+        if ends {
+            done = true
+            if more { out.push(if decimals { "0" } else { ".0" }) } else if decimals {
+                out = out[0..out.len() - 1].clone()
+                if out.ends_with(".") { out = out[0..out.len() - 1].clone() }
+            }
+        }
+        if i == code.len() { break }
+        if b == ';' { digits = false; decimals = false; done = false }
+        // Quoted text, brackets and marked letters are no digits.
+        let end = i + 1
+        if b == '"' || b == '[' {
+            let close: u8 = if b == '"' { b } else { ']' }
+            while end < code.len() && code.byte(end) != close { end += 1 }
+            end = std.num.min(end + 1, code.len())
+        } else if (b == '\\' || b == '_' || b == '*') && i + 1 < code.len() { end = i + 1 + std.text.decode_char(code, i + 1).len }
+        else if b >= 128 { end = i + std.text.decode_char(code, i).len }
+        out.push(code[i..end])
+        i = end
+    }
+    out
+}
+
+/// What a number shows at the left and at the right of its cell, for a code that fills the room between them.
+pub fn Book.sides(b: Book, v: Value, s: Style) -> Option<(str, str)> {
+    if !(s.format is .Code) || !(v is .Num(_)) { return .None }
+    let code = b.codes[s.code.to_u64()].clone()
+    if !code.contains("*") { return .None }
+    let t = show_filled(v, code)
+    let at = t.find("\u{1F}") ?? return .None
+    let right: str = t[at + 1..].clone()
+    .Some((t[0..at].clone(), right))
+}

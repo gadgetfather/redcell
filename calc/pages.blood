@@ -419,7 +419,9 @@ priv fn draw_text(d: Doc, s: Sheet, meter: Meter, k: Sketch, p: Pos, look: Style
     let put = Mark.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, font: look.font, ink, text: text.clone() }
     let fits = wide <= w + 0.5 && !text.contains("\n")
     if fits {
-        out.push(put)
+        if d.book.sides(value, look) is .Some((a, b)) {
+            for t in [(a, Side.Left), (b, Side.Right)] { out.push(.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side: t.1, size: size * z, bold: look.bold, italic: look.italic, font: look.font, ink, text: t.0.clone() }) }
+        } else { out.push(put) }
         underline(look, k, x, y, w, wide, side, size, ink, mut out)
         return
     }

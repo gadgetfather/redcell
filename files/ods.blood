@@ -137,7 +137,7 @@ priv fn read_looks(mut d: calc.Doc, mut p: Pack, mut kit: Kit, named: Map<str, N
                     if codes.lookup(n.attr("data-style-name")) is .Some(c) { code = code_from(c, codes) }
                     if n.kids.any({ k => k.name == "map" }) { kit.old_rules = true }
                 }
-                apply_code(mut d.book, mut s, code)
+                d.book.format_by(mut s, code)
                 // What the plain style says is how the app looks anyway.
                 if s.valign == plain.valign { s.valign = .Auto }
                 kit.styles.insert(name.clone(), s)

@@ -337,7 +337,7 @@ priv fn read_globals(mut d: calc.Doc, mut p: Pack, mut old: Old, all: [u8]) fail
             if fonts[f].2 != normal.1 && !fonts[f].2.is_empty() { s.font = d.book.font_of(fonts[f].2) }
         }
         let id = x.u16(2)
-        apply_code(mut d.book, mut s, codes.get(id) ?? builtin_code(id))
+        d.book.format_by(mut s, codes.get(id) ?? builtin_code(id))
         let place = x.u16(6)
         match place & 7 {
             1 => { s.align = .Left }, 2 | 6 => { s.align = .Center }, 3 => { s.align = .Right }

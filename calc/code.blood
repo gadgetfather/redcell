@@ -21,6 +21,8 @@ priv enum Part {
     Noon(bool)
     At
     General
+    /// `*x`: the room that is left goes here.
+    Fill
 }
 
 @derive(Copy, Eq, Show)
@@ -95,9 +97,10 @@ priv fn read_code(code: str) -> Vec<Section> {
         }
         if (b == '\\' || b == '_' || b == '*') && i + 1 < code.len() {
             let next = std.text.decode_char(code, i + 1)
-            // `_x` leaves the room of an x, and `*x` fills the cell with it.
+            // `_x` leaves the room of an x, and `*x` fills the cell with it. Any x fills it with space here.
             if b == '\\' { sec.parts.push(.Lit(code[i + 1..i + 1 + next.len].clone())) }
             if b == '_' { sec.parts.push(.Lit(" ")) }
+            if b == '*' { sec.parts.push(.Fill) }
             i += 1 + next.len
             continue
         }
@@ -183,6 +186,12 @@ pub fn code_ink(code: str, v: Value) -> Option<u32> {
 
 /// A value written the way a code says.
 pub fn show_code(v: Value, code: str) -> str {
+    let t = show_filled(v, code)
+    if code.contains("*") { t.replace("\u{1F}", "") } else { t }
+}
+
+/// The same, with a mark where the code fills the room that is left.
+priv fn show_filled(v: Value, code: str) -> str {
     let out: str = ""
     match v {
         .Num(x) => {
@@ -198,7 +207,7 @@ pub fn show_code(v: Value, code: str) -> str {
             let sections = read_code(code)
             let last = sections.len() - 1
             if last < 3 && !sections[last].parts.any({ p => p is .At }) { return t.clone() }
-            for p in sections[last].parts { match p { .Lit(l) => out.push(l), .At => out.push(t), _ => {} } }
+            for p in sections[last].parts { match p { .Lit(l) => out.push(l), .At => out.push(t), .Fill => out.push_byte(31), _ => {} } }
             out
         }
         _ => v.show_as(Style {})
@@ -244,6 +253,7 @@ priv fn push_when(mut out: str, x: f64, parts: Vec<Part>) {
             .Comma => out.push_byte(',')
             .Point => out.push_byte('.')
             .Digit(b) => out.push_byte(b & 127)
+            .Fill => out.push_byte(31)
             _ => {}
         }
     }
@@ -289,7 +299,7 @@ priv fn push_by(mut out: str, x: f64, parts: Vec<Part>, signed: bool) {
     if x < 0.0 && !signed && !zero { out.push_byte('-') }
     if whole + decimals == 0 {
         for p in parts {
-            match p { .Lit(l) => out.push(l), .General | .At => push_general(mut out, x.abs()), .Percent => out.push_byte('%'), _ => {} }
+            match p { .Lit(l) => out.push(l), .General | .At => push_general(mut out, x.abs()), .Percent => out.push_byte('%'), .Fill => out.push_byte(31), _ => {} }
         }
         return
     }
@@ -341,6 +351,7 @@ priv fn push_by(mut out: str, x: f64, parts: Vec<Part>, signed: bool) {
                 if exp < 0 { out.push_byte('-') } else if plus { out.push_byte('+') }
                 part = 2
             }
+            .Fill => out.push_byte(31)
             _ => {}
         }
     }

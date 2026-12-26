@@ -23,7 +23,7 @@ pub enum Cmd {
 pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort }
+pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number }
 
 @derive(Copy, Eq)
 pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, Choice, Filter }
@@ -340,10 +340,12 @@ fn State.edit(mut s: State, text: Option<str>, mode: Editing) {
 fn State.finish(mut s: State) -> bool {
     if !s.is_editing() { return true }
     let text = balance(s.field.value)
+    let before = s.doc.edits()
     if s.doc.type_in(s.cursor, text) is .Some(why) {
         s.note = why
         return false
     }
+    if s.doc.edits() > before && s.cursor.tab() == s.tab { widen_cols(mut s, calc.Area.of(s.cursor, s.cursor), false) }
     s.editing = .No
     s.refer = .None
     s.offers = []
