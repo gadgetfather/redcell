@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.23"
-    members: ["calc", "files", "app", "bench"]
+    members: ["calc", "files", "cli", "app", "bench"]
 }

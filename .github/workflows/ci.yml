@@ -28,11 +28,12 @@ jobs:
       - run: blood test
       - run: blood lint
       - run: blood build redcell.main -o redcell
+      - run: blood build cli_app.main -o redcell-cli
   engine-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - *install
-      - run: blood test calc
+      - run: blood test calc files
       - run: blood run --release bench.main

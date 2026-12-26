@@ -1,0 +1,181 @@
+/// Arguments and output of the `redcell` command.
+namespace cli_app
+
+/// Read, edit and convert spreadsheets. Every command that answers with data writes JSON.
+@derive(cli.Command)
+@cli.Command(name: "redcell", about: "Read, edit and convert spreadsheets")
+enum Command {
+    /// Lists a file's sheets, how far each is used, its errors, and what Redcell could not read.
+    Info { @cli.Command(positional: true) file: str }
+    /// Prints cells as rows of values.
+    Read {
+        @cli.Command(positional: true) file: str
+        @cli.Command(positional: true, help: "Such as B2:C9, Costs!A:A or a sheet's name. Without it, the first sheet") range: Option<str>
+        @cli.Command(help: "Show formulas, and what cells show, next to their values") full: bool
+    }
+    /// Finds cells that contain a text.
+    Find {
+        @cli.Command(positional: true) file: str
+        @cli.Command(positional: true) text: str
+        @cli.Command(help: "Look at formulas instead of what cells show") formulas: bool
+    }
+    /// Puts values or formulas in cells, such as `redcell set book.xlsx A1=5 "B1==A1*2"`.
+    Set {
+        @cli.Command(positional: true) file: str
+        @cli.Command(positional: true, help: "CELL=VALUE") cells: Vec<str>
+        @cli.Command(help: "Write here instead of over the file") out: Option<str>
+    }
+    /// Makes edits given as JSON, from a file or from standard input with `-`.
+    Edit {
+        @cli.Command(positional: true) file: str
+        @cli.Command(positional: true, help: "A JSON file, or - for standard input") edits: str
+        @cli.Command(help: "Write here instead of over the file") out: Option<str>
+    }
+    /// Converts between formats, by the names' endings: redcell, json, xlsx, csv, tsv, md.
+    Convert {
+        @cli.Command(positional: true) from: str
+        @cli.Command(positional: true) to: str
+        @cli.Command(help: "The sheet to write, for formats that hold one") sheet: Option<str>
+    }
+    /// Runs a Model Context Protocol server on standard input and output.
+    Mcp
+}
+
+/// Why a command stopped, in words.
+@derive(Eq, Show)
+enum Stop { Because(str) }
+
+fn load(path: str) -> calc.Doc needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let data = std.sys.Fs.read(path) catch { e => fail Stop.Because(io_text(e)) }
+    let d = files.open(data, path) catch { e => fail Stop.Because("$path: ${e.text()}") }
+    d.book.now = today()
+    let _ = d.book.recalc_all()
+    d
+}
+
+/// The local date and time as a spreadsheet counts them.
+fn today() -> f64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    // Without a time zone to go by, UTC is the nearest thing.
+    let offset = std.sys.Clock.zone_offset(t) catch { std.sys.IoError { .. } => 0 }
+    (t.ns.to_f64() / 1e9 + offset.to_f64()) / 86400.0 + 25569.0
+}
+
+fn io_text(e: std.sys.IoError) -> str { "$e" }
+
+fn store(d: calc.Doc, path: str, sheet: str) needs { std.sys.Fs } fails { Stop } {
+    let Some(kind) = files.kind_of(path) else { fail Stop.Because("$path: name it .redcell, .json, .xlsx, .csv, .tsv or .md, so Redcell knows the format.") }
+    let tab = d.book.tabs()[0]
+    if !sheet.is_empty() { tab = d.book.tab_named(sheet) ?? fail Stop.Because("There is no sheet named \"$sheet\".") }
+    let data = files.save(d, kind, tab) catch { e => fail Stop.Because("$path: ${e.text()}") }
+    std.sys.Fs.write_atomic(path, data) catch { e => fail Stop.Because(io_text(e)) }
+}
+
+/// What a saved file no longer has, for the caller to pass on.
+fn dropped(d: calc.Doc, path: str) -> Vec<str> {
+    let out = d.losses.clone()
+    if files.kind_of(path) is .Some(kind) { for t in files.save_losses(d, kind) { out.push(t.clone()) } }
+    out
+}
+
+/// Loads a file, makes edits, and saves it. Nothing is written if an edit fails.
+fn change(path: str, out: Option<str>, edits: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let d = load(path)?
+    let n = files.edit(mut d, edits) catch { e => fail Stop.Because(e.text()) }
+    let to = out ?? path.clone()
+    let lost = dropped(d, to)
+    store(d, to, "")?
+    let o = std.bytes.Bytes.new()
+    o.push_str("{\"file\": ")
+    std.json.push_str(mut o, to)
+    o.push_str(", \"edits\": $n")
+    if !lost.is_empty() { o.push_str(", \"losses\": "); push_strings(mut o, lost) }
+    o.push_byte('}')
+    o.into_str_lossy()
+}
+
+fn push_strings(mut o: std.bytes.Bytes, items: Vec<str>) {
+    o.push_byte('[')
+    for i in 0..items.len() { if i > 0 { o.push_str(", ") }; std.json.push_str(mut o, items[i]) }
+    o.push_byte(']')
+}
+
+fn read_range(path: str, range: str, full: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let d = load(path)?
+    let a = files.find_area(d, range, "") catch { e => fail Stop.Because(e.text()) }
+    files.read_cells_json(d, a, full)
+}
+
+fn find_text(path: str, text: str, formulas: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let d = load(path)?
+    let o = std.bytes.Bytes.new()
+    o.push_byte('[')
+    let first = true
+    for tab in d.book.tabs() {
+        for p in d.find(calc.Area.all(tab), calc.Query { text: text.clone(), formulas }) {
+            o.push_str(if first { "\n  " } else { ",\n  " })
+            first = false
+            o.push_str("{\"cell\": ")
+            std.json.push_str(mut o, d.area_text(calc.Area.of(p, p), std.u32.MAX))
+            o.push_str(", \"shown\": ")
+            std.json.push_str(mut o, d.shown(p))
+            o.push_byte('}')
+        }
+    }
+    o.push_str(if first { "]" } else { "\n]" })
+    o.into_str_lossy()
+}
+
+/// `A1=5` as an edit.
+fn assignments(cells: Vec<str>) -> str fails { Stop } {
+    if cells.is_empty() { fail Stop.Because("Give at least one CELL=VALUE.") }
+    let o = std.bytes.Bytes.new()
+    o.push_str("[")
+    for i in 0..cells.len() {
+        let at = cells[i].find("=") catch { _ => fail Stop.Because("\"${cells[i]}\" should read CELL=VALUE.") }
+        if i > 0 { o.push_byte(',') }
+        o.push_str("{\"op\": \"set\", \"cell\": ")
+        std.json.push_str(mut o, cells[i][0..at].clone())
+        o.push_str(", \"value\": ")
+        std.json.push_str(mut o, cells[i][at + 1..].clone())
+        o.push_byte('}')
+    }
+    o.push_byte(']')
+    o.into_str_lossy()
+}
+
+fn run(c: Command) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    match c {
+        .Info { file } => files.describe(load(file)?)
+        .Read { file, range, full } => read_range(file, range ?? "", full)?
+        .Find { file, text, formulas } => find_text(file, text, formulas)?
+        .Set { file, cells, out } => change(file, out, assignments(cells)?)?
+        .Edit { file, edits, out } => {
+            let raw = if edits == "-" {
+                std.sys.Stdio.read_all_bytes(1 << 28) catch { e => fail Stop.Because(io_text(e)) }
+            } else { std.bytes.Bytes.from_vec(std.sys.Fs.read(edits) catch { e => fail Stop.Because(io_text(e)) }) }
+            change(file, out, raw.into_str_lossy())?
+        }
+        .Convert { from, to, sheet } => {
+            let d = load(from)?
+            let lost = dropped(d, to)
+            store(d, to, sheet ?? "")?
+            let o = std.bytes.Bytes.new()
+            o.push_str("{\"file\": ")
+            std.json.push_str(mut o, to)
+            o.push_str(", \"losses\": ")
+            push_strings(mut o, lost)
+            o.push_byte('}')
+            o.into_str_lossy()
+        }
+        .Mcp => ""
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let c = cli.parse<Command>(std.os.args()) catch { u => return cli.report(u) }
+    if c is .Mcp { return serve() }
+    let out = run(c) catch { Stop.Because(why) => { std.sys.Stdio.eprintln("redcell: $why"); return 1 } }
+    std.sys.Stdio.write_out("$out\n") catch { std.sys.IoError { .. } => return 1 }
+    0
+}
