@@ -470,19 +470,14 @@ priv fn Film.window(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodsho
 
 // ---- 9. The end ------------------------------------------------------------------------------------
 
-/// The logo: a red cell with a spreadsheet cell punched through it.
-priv fn mark(mut v: ui.View<bloodshot.PreviewMsg>, x: f32, y: f32, size: f32) {
-    let r = size * 0.5
-    let hole = size * 0.36
-    let _ = bloodshot.draw_pill_spec(mut v, "disc", ui.Rect.new(x - r, y - r, size, size), bloodshot.PillSpec { fill: BLOOD })
-    let _ = bloodshot.draw_panel_spec(mut v, "hole", ui.Rect.new(x - hole * 0.5, y - hole * 0.5, hole, hole), bloodshot.PanelSpec { radius: hole * 0.2, fill: NIGHT })
-}
+/// Image slot of the logo, which the `logo` package draws.
+priv const LOGO: u32 = 40u32
 
 priv fn Film.finish(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
     let land = bloodshot.spring01(t, at(FINISH), ui.motion.Spring { duration: 0.7, bounce: 0.35 })
     let out = 1.0 - bloodshot.ramp(t, at(END - 1.5), at(1.4))
     stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 480.0, anchor_y: 130.0, sx: land, sy: land, opacity: out })
-    mark(mut v, 480.0, 130.0, 130.0)
+    stage.image(LOGO, ui.Rect.new(395.0, 45.0, 170.0, 170.0), 1.0)
     stage.layer_end(v)
     let last = END - 1.0
     f.headline(mut stage, mut v, t, "end", "REDCELL", Line { y: 292.0, pt: 160.0, from: FINISH + 1.0, to: last })
@@ -577,6 +572,7 @@ pub fn redcell_scene() -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.Te
     let images: Vec<bloodshot.ImageSpec> = []
     for i in 0..5u32 { images.push(bloodshot.ImageSpec { slot: i + 1u32, path: "assets/redcell/app$i.png" }) }
     for i in 0..30u32 { images.push(bloodshot.ImageSpec { slot: SMOKE + i, path: "assets/redcell/smoke/f${i * 120u32}.png" }) }
+    images.push(bloodshot.ImageSpec { slot: LOGO, path: "assets/redcell/logo.png" })
     let wav = "target/redcell.wav"
     bloodshot.write_wav_i16(wav, soundtrack()?)?
     let serif = face(SERIF, SERIF_FILE)?

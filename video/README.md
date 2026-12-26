@@ -15,7 +15,7 @@ video/render.sh redcell.mp4  # the whole film, 1920x1080 at 60 frames a second
 | `redcell.blood` | The nine scenes and the sound, on one clock of 120 beats a minute |
 | `ink.blood` | The smoke behind them, drawn once and reused |
 | `app_shots.blood` | A stand-in for `app/main.blood` that draws the real window in the five states the film shows |
-| `assets/` | Those five pictures, the fonts with their licences, and the narration, a WAV file for each line |
+| `assets/` | Those five pictures, the logo, the fonts with their licences, and the narration, a WAV file for each line |
 
 ## What the film claims
 
