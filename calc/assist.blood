@@ -1,0 +1,122 @@
+/// Help while someone types: what could come next, which function the caret is in, and pinned references.
+namespace calc
+
+/// The function a place in a formula belongs to, and which of its arguments, counting from 0.
+@derive(Eq, Show)
+pub struct Call { pub name: str, pub arg: u64 }
+
+priv fn is_name_byte(b: u8) -> bool { (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b >= 128 }
+
+pub fn call_at(src: str, at: u64) -> Option<Call> {
+    // A bracket without a name in front gets an empty one.
+    let open: Vec<Call> = []
+    let quote: u8 = 0
+    for i in 0..std.num.min(at, src.len()) {
+        let b = src.byte(i)
+        if quote != 0 { if b == quote { quote = 0 }; continue }
+        if b == '"' || b == '\'' { quote = b }
+        else if b == '(' || b == '{' {
+            let from = i
+            while b == '(' && from > 0 && is_name_byte(src.byte(from - 1)) { from -= 1 }
+            open.push(Call { name: std.text.upper(src[from..i]), arg: 0 })
+        }
+        else if b == ')' || b == '}' { let _ = open.try_pop() }
+        else if b == ',' && !open.is_empty() { open[open.len() - 1].arg += 1 }
+    }
+    while open.try_pop() is .Some(c) { if !c.name.is_empty() { return .Some(c) } }
+    .None
+}
+
+/// Where the function name being typed at `at` starts, or nothing if no name can be there.
+pub fn name_start(src: str, at: u64) -> Option<u64> {
+    if !src.starts_with("=") || at > src.len() { return .None }
+    let from = at
+    while from > 0 && is_name_byte(src.byte(from - 1)) { from -= 1 }
+    if from == at || from == 0 { return .None }
+    let first = src.byte(from)
+    if (first >= '0' && first <= '9') || first == '.' { return .None }
+    if at < src.len() && (is_name_byte(src.byte(at)) || src.byte(at) == '(') { return .None }
+    let quoted = false
+    for i in 0..from { if src.byte(i) == '"' { quoted = !quoted } }
+    let before = src.byte(from - 1)
+    if quoted || !"=(,+-*/^&<>:{; ".contains(src[from - 1..from]) || before >= 128 { return .None }
+    .Some(from)
+}
+
+/// Texts in a cell's column that start with what was typed, the nearest cells first. Nothing once
+/// the text is one of them already.
+pub fn Doc.column_texts(d: Doc, p: Pos, typed: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let want = std.text.lower(typed)
+    if want.trim().is_empty() { return out }
+    let seen: Set<str> = Set.new()
+    let (rows, _cols) = d.book.extent(p.tab())
+    for far in 1u32..3000 {
+        for up in [true, false] {
+            if up && far > p.row { continue }
+            let r = if up { p.row - far } else { p.row + far }
+            if r.to_u64() >= rows { continue }
+            if d.book.value(Pos.new(r, p.col)) is .Text(t) {
+                let low = std.text.lower(t)
+                if low == want { return [] }
+                if low.starts_with(want) && !t.contains("\n") && seen.insert(low.clone()) && out.len() < most { out.push(t.clone()) }
+            }
+        }
+        if far > p.row && (p.row + far).to_u64() >= rows { break }
+    }
+    out
+}
+
+/// A formula with the references between two places pinned one step further: `A1`, `$A$1`, `A$1`,
+/// `$A1` and back. Answers it with the bytes that the references are now at, or nothing without any there.
+pub fn pin(src: str, from: u64, to: u64, tabs: Vec<str>, home: u32) -> Option<(str, u64, u64)> {
+    let spots: Vec<(u64, u64)> = []
+    for a in named_areas(src, tabs, home) { if a.0 <= to && a.1 >= from { spots.push((a.0, a.1)) } }
+    if spots.is_empty() { return .None }
+    let start = spots[0].0
+    let out = src[0..start].clone()
+    let done = start
+    let way: Option<u32> = .None
+    for s in spots {
+        out.push(src[done..s.0])
+        let text = src[s.0..s.1].clone()
+        let cut: u64 = 0
+        for i in 0..text.len() { if text.byte(i) == '!' { cut = i + 1 } }
+        out.push(text[0..cut])
+        let first = true
+        let ends = text[cut..text.len()].clone()
+        for part in ends.split(":") {
+            let (name, w) = pin_one(part, way)
+            way = .Some(w)
+            if !first { out.push(":") }
+            first = false
+            out.push(name)
+        }
+        done = s.1
+    }
+    let end = out.len()
+    out.push(src[done..src.len()])
+    .Some((out, start, end))
+}
+
+/// One end of a reference, pinned the way after its own, or the way that is given.
+/// Ways: 0 free, 1 both, 2 the row, 3 the column.
+priv fn pin_one(part: str, way: Option<u32>) -> (str, u32) {
+    let text = part.trim().clone()
+    let letters: str = ""
+    let digits: str = ""
+    let (col, row) = (false, false)
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '$' { if letters.is_empty() { col = true } else { row = true } }
+        else if b >= '0' && b <= '9' { digits.push(text[i..i + 1]) }
+        else { letters.push(text[i..i + 1]) }
+    }
+    // `$1` alone is a row.
+    if letters.is_empty() { row = col; col = false }
+    let now: u32 = if letters.is_empty() || digits.is_empty() { if col || row { 3 } else { 0 } } else if col && row { 1 } else if row { 2 } else if col { 3 } else { 0 }
+    let next = way ?? (now + 1) % 4
+    if letters.is_empty() { return (if next == 0 { digits } else { "$$$digits" }, next) }
+    if digits.is_empty() { return (if next == 0 { letters } else { "$$$letters" }, next) }
+    ("${if next == 1 || next == 3 { "$$" } else { "" }}$letters${if next == 1 || next == 2 { "$$" } else { "" }}$digits", next)
+}

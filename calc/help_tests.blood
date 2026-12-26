@@ -1,0 +1,31 @@
+namespace calc
+
+test "every function has help, and its arguments are as many as it takes" {
+    let known: Set<str> = Set.new()
+    for h in HELP {
+        assert known.insert(h.name.clone())
+        assert h.what.len() < 90 && h.what.ends_with(".") && h.group.to_u64() < HELP_GROUPS.len()
+        if h.name == "LET" { continue }
+        let (must, all, more) = (0u32, 0u32, false)
+        for part in h.args.split(", ") {
+            if part.is_empty() { continue }
+            if part == "\u{2026}" { more = true; continue }
+            all += 1
+            if !part.starts_with("[") { must += 1 }
+        }
+        let found = false
+        for f in FUNCTIONS {
+            if f.name != h.name { continue }
+            found = true
+            if f.min != must || f.max != if more { MANY } else { all } { assert "${h.name}(${h.args})" == "${f.min} to ${f.max}" }
+        }
+        if !found { assert h.name == "a function" }
+    }
+    for f in FUNCTIONS { assert known.contains(f.name) }
+}
+
+test "functions are found by how they start" {
+    let names: Vec<str> = []
+    for h in helps_for("sumi", 9) { names.push(h.name.clone()) }
+    assert names == ["SUMIF", "SUMIFS"] && help_on("xlookup") is .Some(_) && help_on("SU").is_none()
+}
