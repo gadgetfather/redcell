@@ -290,3 +290,25 @@ test "a typed formula takes the look of what it is made of" {
     let _ = d.type_in(at("F2"), "=C2")
     assert d.shown(at("F2")) == "€3.00"
 }
+
+test "rows grow to fit wrapped, broken and large text, and no others" {
+    let d = Doc.new()
+    let _ = d.put_all([(Pos.new(0, 0), .Text("one two three four five six seven")), (Pos.new(1, 0), .Text("a\nb\nc")), (Pos.new(2, 0), .Text("big")), (Pos.new(3, 0), .Text("one two three four five six seven"))])
+    let _ = d.style_area(Area.of(Pos.new(0, 0), Pos.new(0, 0)), Patch { wrap: .Some(true) })
+    let _ = d.style_area(Area.of(Pos.new(2, 0), Pos.new(2, 0)), Patch { size: .Some(36) })
+    let s = d.fit_rows(0, .None)
+    assert s.rows.size(0) > 50.0 && s.rows.size(1) > 50.0 && s.rows.size(2) > 60.0 && s.rows.size(3) == ROW_HEIGHT
+    // A height set by hand stays.
+    s.rows.resize(0, 0, 30.0)
+    d.load_sheet(0, s)
+    assert d.fit_rows(0, .None).rows.size(0) == 30.0
+}
+
+test "text sits where its style says" {
+    let s = Style {}
+    assert s.px() == 13.0 && Style { size: 12, ..s }.px() == 16.0
+    assert Style { valign: .Top, ..s }.text_top(60.0, 1) == 3.0 && Style { valign: .Bottom, ..s }.text_top(60.0, 1) > 35.0 && Style { valign: .Middle, ..s }.text_top(60.0, 1) > 20.0
+    // Too little room: in the middle.
+    assert Style { valign: .Bottom, ..s }.text_top(18.0, 1) < 1.0
+    assert show_code(.Num(1.5), "0.00000000000000000000") == "1.50000000000000000000"
+}

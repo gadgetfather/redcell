@@ -32,7 +32,11 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Italic => { let on = !s.doc.style(s.cursor).italic; let _ = s.doc.style_area(a, calc.Patch { italic: .Some(on) }) }
         .Underline => { let on = !s.doc.style(s.cursor).underline; let _ = s.doc.style_area(a, calc.Patch { underline: .Some(on) }) }
         .Strike => { let on = !s.doc.style(s.cursor).strike; let _ = s.doc.style_area(a, calc.Patch { strike: .Some(on) }) }
-        .Wrap => { let on = !s.doc.style(s.cursor).wrap; let _ = s.doc.style_area(a, calc.Patch { wrap: .Some(on) }) }
+        .Wrap => {
+            let on = !s.doc.style(s.cursor).wrap
+            let changed = s.doc.style_area(a, calc.Patch { wrap: .Some(on) })
+            if on { grow_rows(mut s, a, changed) }
+        }
         .Align(x) => { let _ = s.doc.style_area(a, calc.Patch { align: .Some(x) }) }
         .Format(f) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) }
         .Currency(x) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) }
@@ -43,8 +47,9 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             let _ = s.doc.style_area(a, calc.Patch { decimals: .Some(next), format: if now.format is .General { .Some(.Number) } else { .None } })
         }
         .Size(n) => {
-            let _ = s.doc.style_area(a, calc.Patch { size: .Some(n) })
-            grow_rows(mut s, a, n)
+            // 10 is the normal size.
+            let changed = s.doc.style_area(a, calc.Patch { size: .Some(if n == 10 { 0 } else { n }) })
+            grow_rows(mut s, a, changed)
         }
         .Fill(x) => { let _ = s.doc.style_area(a, calc.Patch { fill: .Some(x) }) }
         .Ink(x) => { let _ = s.doc.style_area(a, calc.Patch { ink: .Some(x) }) }
@@ -163,14 +168,10 @@ priv fn shape(mut s: State, m: calc.Move) {
     s.clip = .None
 }
 
-/// Makes rows tall enough for a text size, and never shorter than they were.
-priv fn grow_rows(mut s: State, a: calc.Area, size: u32) {
-    let need = size.to_f32() * 1.35 + 7.0
-    if a.is_cols() || a.rows() > 10_000 { return }
-    let sheet = s.doc.layout(s.tab)
-    let before = sheet.clone()
-    for r in a.r0..=a.r1 { if sheet.rows.size(r) > 0.0 && sheet.rows.size(r) < need { sheet.rows.resize(r, r, need) } }
-    if sheet != before { let _ = s.doc.set_sheet(s.tab, sheet, a) }
+/// Makes rows tall enough for the text in an area, as part of the edit before if `joined`.
+priv fn grow_rows(mut s: State, a: calc.Area, joined: bool) {
+    let sheet = s.doc.fit_rows(s.tab, .Some(a))
+    if sheet != s.doc.layout(s.tab) { if s.doc.set_sheet(s.tab, sheet, a) && joined { s.doc.join(2) } }
 }
 
 /// The filled region around the active cell, or the selection if it has more than one cell.

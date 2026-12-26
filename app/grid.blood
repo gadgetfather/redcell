@@ -207,7 +207,7 @@ priv fn fit_col(mut s: State, col: u32) {
     let widest: f32 = 0.0
     let first = calc.Pos.on(s.tab, 0, col)
     s.doc.book.each_used(calc.Area.of(first, calc.Pos.on(s.tab, (calc.MAX_ROWS - 1).to_u32(), col))) { p =>
-        if s.doc.merged(p).cols() == 1 { widest = std.num.max(widest, calc.rough_width(s.doc.shown(p), text_size(s.doc.style(p)))) }
+        if s.doc.merged(p).cols() == 1 { widest = std.num.max(widest, calc.rough_width(s.doc.shown(p), s.doc.style(p).px())) }
     }
     if widest == 0.0 { return }
     let sheet = s.doc.layout(s.tab)

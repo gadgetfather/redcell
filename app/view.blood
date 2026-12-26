@@ -150,7 +150,7 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         tool(mut v, c, mut x, "bold", "B", 28.0, look.bold, ui.FACE_BOLD, .Do(.Bold))
         tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ui.FACE_USER, .Do(.Italic))
         tool(mut v, c, mut x, "underline", "U", 28.0, look.underline, 0, .Do(.Underline))
-        tool(mut v, c, mut x, "size", "${text_size(look).to_u32()} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y }))
+        tool(mut v, c, mut x, "size", "${if look.size == 0 { 10u32 } else { look.size }} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y }))
         tool(mut v, c, mut x, "ink", "Text \u{25BE}", 52.0, is_open(s, .Ink), 0, .Menu(MenuAt { kind: .Ink, x, y }))
         tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y }))
         tool(mut v, c, mut x, "border", "Borders \u{25BE}", 76.0, is_open(s, .Border), 0, .Menu(MenuAt { kind: .Border, x, y }))
@@ -312,7 +312,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         ]
         .Size => {
             let out: Vec<Item> = []
-            for n in [9u32, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48] { out.push(Item { on: text_size(look).to_u32() == n, ..act("$n", "", .Size(n)) }) }
+            for n in [8u32, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48] { out.push(Item { on: (if look.size == 0 { 10u32 } else { look.size }) == n, ..act("$n", "", .Size(n)) }) }
             out
         }
         .Fill | .Ink => {
