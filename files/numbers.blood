@@ -1232,7 +1232,7 @@ priv fn Apple.read_chart(a: Apple, mut d: calc.Doc, mut p: Pack, drawn: Part) {
     while i < data.len() {
         let s = data[i]
         if s.area is .Some(values) {
-            if values.rows() * values.cols() != s.cells { p.lose("Chart series from cells that aren't next to each other"); return }
+            if values.rows() * values.cols() != s.cells { p.lose("Charts of cells that aren't next to each other"); return }
             let title = if i < names.len() { names[i].clone() } else { Source {} }
             shown.series.push(calc.Series { name: title.text, name_at: title.area, values })
         }

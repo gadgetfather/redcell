@@ -312,3 +312,14 @@ test "text sits where its style says" {
     assert Style { valign: .Bottom, ..s }.text_top(18.0, 1) < 1.0
     assert show_code(.Num(1.5), "0.00000000000000000000") == "1.50000000000000000000"
 }
+
+test "a small pie names all its slices below it" {
+    let d = Doc.new()
+    for i in 0..9u32 {
+        let _ = d.put_all([(Pos.new(i, 0), .Text("Kind $i")), (Pos.new(i, 1), .Num((i + 1).to_f64()))])
+    }
+    let c = d.new_chart(Area.of(Pos.new(0, 0), Pos.new(8, 1)), .Pie)
+    let said: Vec<str> = []
+    for s in d.plot(c, 205.0, 205.0) { if s is .Label { text, .. } { said.push(text.clone()) } }
+    assert said == ["Kind 0 2%", "Kind 1 4%", "Kind 2 7%", "Kind 3 9%", "Kind 4 11%", "Kind 5 13%", "Kind 6 16%", "2 more 38%"]
+}
