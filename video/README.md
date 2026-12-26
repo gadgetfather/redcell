@@ -36,7 +36,7 @@ with Bloodshot's own strings, choir, horns and drums.
 - **2 formulas ran, 999,999 didn't:** the same benchmark changes one input below a million-cell `SUM`. The numbers around row 500,001 are the ones in its sheet.
 - **374 functions:** `docs/functions.md`.
 - **"Formulas are saved as their values.":** what Redcell says when it saves a CSV (`save_losses` in `files/files.blood`).
-- **4.3 MB and 442 MB:** benchmarks.md.
+- **9 MB and 442 MB:** the installed size of Redcell 0.1.0, and Numbers as in benchmarks.md.
 - **The agent's line:** an edit as in [agents.md](../docs/agents.md). The two pictures of the window are before and after that very edit. A window shows an agent's change about a second after it is saved.
 - **Next and later:** [roadmap.md](../docs/roadmap.md).
 - **The window:** drawn by the app itself, not by the film.

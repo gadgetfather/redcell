@@ -17,7 +17,7 @@ const FIT: f32 = 43.05
 /// "Charts. Pivot tables. Filters. Highlights."
 const RISE: f32 = 44.00
 const SHOWS: [f32; 4] = [44.55, 45.50, 46.45, 47.40]
-/// "All in four megabytes."
+/// "All in nine megabytes."
 const OVER: f32 = 48.05
 const PACK: f32 = 48.72
 const MEGA: f32 = 49.35
@@ -390,7 +390,7 @@ fn Film.tour(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Previ
     v.canvas("rings2", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
     stage.layer_end(v)
 
-    let words: [(f32, f32, str, f32); 4] = [(FUNCS, LOOSE, "374 FUNCTIONS", 132.0), (MEGA, STEP, "4.3 MB", 200.0), (NATIVE, FALL, "AGENT NATIVE", 146.0), (FINAL, 99.0, "REDCELL", 104.0)]
+    let words: [(f32, f32, str, f32); 4] = [(FUNCS, LOOSE, "374 FUNCTIONS", 132.0), (MEGA, STEP, "9 MB", 200.0), (NATIVE, FALL, "AGENT NATIVE", 146.0), (FINAL, 99.0, "REDCELL", 104.0)]
     for i in 0..4u64 {
         let w = words[i]
         if t < w.0 - 0.24 || t > w.1 + 0.5 { continue }

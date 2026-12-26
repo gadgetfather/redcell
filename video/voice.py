@@ -41,7 +41,7 @@ LINES = [
     "Pivot tables.",
     "Filters.",
     "Highlights.",
-    "All in four megabytes.",
+    "All in nine megabytes.",
     "And your agent can skip the window.",
     "It sends the edit, and you see it land.",
     "Next, pivots by month, and more kinds of charts.",
