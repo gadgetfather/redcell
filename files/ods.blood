@@ -54,6 +54,9 @@ fn read_ods(mut p: Pack) -> calc.Doc fails { Error } {
         tabs += 1
     }
     if tabs == 0 { fail Error.Broken("it has no sheets") }
+    let words = calc.Words {}
+    for n in p.names { if calc.name_trouble(n.0).is_none() && !n.1.is_empty() { words.names.push(calc.Name { name: n.0.clone(), means: n.1.clone(), tab: n.2 }) } }
+    d.load_words(words)
     let tab: u32 = 0
     while r.next()? is .Some(t) {
         if !(t.kind is .StartTag | .EmptyTag) { continue }
@@ -77,9 +80,15 @@ fn read_ods(mut p: Pack) -> calc.Doc fails { Error } {
     d
 }
 
+/// A formula without the `of:=` that some writers leave out.
+priv fn bare_formula(src: str) -> str {
+    let s = if src.starts_with("of:") { src[3..].clone() } else { src.clone() }
+    if s.starts_with("=") { s[1..].clone() } else { s }
+}
+
 /// The names of the tabs, in order. The names that formulas use come after the cells in the file, so
 /// this first pass picks them up too.
-priv fn tab_names(data: [u8], mut names: Map<str, str>) -> Vec<str> fails { Error } {
+priv fn tab_names(data: [u8], mut names: Vec<(str, str, Option<u32>)>) -> Vec<str> fails { Error } {
     let r = Reader.new(data, "content.xml")
     let out: Vec<str> = []
     let depth: u64 = 0
@@ -88,7 +97,10 @@ priv fn tab_names(data: [u8], mut names: Map<str, str>) -> Vec<str> fails { Erro
             .StartTag | .EmptyTag => {
                 // Tables inside cells and charts are deeper.
                 if depth == 3 && t.named(r.scan.buffer(), "table") { out.push(r.attr(t, "name") ?? "Sheet") }
-                if t.named(r.scan.buffer(), "named-range") { names.insert(std.text.lower(r.attr(t, "name") ?? ""), plain_ref(r.attr(t, "cell-range-address") ?? "")) }
+                // Names inside a table are for that tab alone.
+                let tab: Option<u32> = if depth > 4 && !out.is_empty() { .Some((out.len() - 1).to_u32()) } else { .None }
+                if t.named(r.scan.buffer(), "named-range") { names.push((r.attr(t, "name") ?? "", plain_ref(r.attr(t, "cell-range-address") ?? ""), tab)) }
+                if t.named(r.scan.buffer(), "named-expression") { names.push((r.attr(t, "name") ?? "", plain_formula("of:=${bare_formula(r.attr(t, "expression") ?? "")}")[1..].clone(), tab)) }
                 if t.kind is .StartTag { depth += 1 }
             }
             .EndTag => depth -= 1
@@ -519,7 +531,7 @@ priv fn read_row(
         }
         // Errors come as text next to a formula.
         if !formula.is_empty() && value is .Text(t) && t.starts_with("#") { value = .Err(error_named(t)) }
-        let src = if formula.is_empty() { "" } else { plain_formula(formula, p.names) }
+        let src = if formula.is_empty() { "" } else { plain_formula(formula) }
         if src == "=TRUE()" || src == "=FALSE()" { value = .Bool(src == "=TRUE()"); src = "" }
         // A date typed without a style of its own still shows as one.
         if (kind == "date" || kind == "time") && !dated && value is .Num(_) {
@@ -631,10 +643,10 @@ fn span_of(t: str) -> Option<f64> {
 }
 
 /// `of:=SUM([.A1:.B2];[$Other.C3])` as `=SUM(A1:B2,Other!C3)`.
-fn plain_formula(src: str, names: Map<str, str>) -> str {
+fn plain_formula(src: str) -> str {
     let start = src.find("=") ?? 0
     let s: str = src[std.num.min(start + 1, src.len())..].clone()
-    if src.starts_with("msoxl:") { return from_file(s, names) }
+    if src.starts_with("msoxl:") { return from_file(s) }
     let out: str = ""
     let i: u64 = 0
     let from: u64 = 0
@@ -664,7 +676,7 @@ fn plain_formula(src: str, names: Map<str, str>) -> str {
         if next == '(' { for prefix in ["COM.MICROSOFT.", "ORG.LIBREOFFICE.", "ORG.OPENOFFICE.", "LEGACY."] { if word.starts_with(prefix) { return .Some(word[prefix.len()..].clone()) } } }
         .None
     })
-    from_file(plain, names)
+    from_file(plain)
 }
 
 /// `$Sheet.$A1:.B2` as `Sheet!$A1:B2`.
@@ -798,7 +810,7 @@ priv fn read_mark_group(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, kit: Kit, g
             else if v.starts_with("formula-is(LEN(TRIM(") && v.ends_with(">0)") { out.attrs.push(("type", "notContainsBlanks")) }
             else if v == "unique" { out.attrs.push(("type", "uniqueValues")) }
             else if v == "above-average" || v == "below-average" { out.attrs.push(("type", "aboveAverage")); if v == "below-average" { out.attrs.push(("aboveAverage", "0")) } }
-            else if v.starts_with("formula-is(") && v.ends_with(")") { out.attrs.push(("type", "expression")); out.kids.push(Node { name: "formula", text: { let src = plain_formula("of:=${v[11..v.len() - 1].clone()}", p.names); src[1..].clone() } }) }
+            else if v.starts_with("formula-is(") && v.ends_with(")") { out.attrs.push(("type", "expression")); out.kids.push(Node { name: "formula", text: { let src = plain_formula("of:=${v[11..v.len() - 1].clone()}"); src[1..].clone() } }) }
             else if v == "duplicate" { out.attrs.push(("type", "duplicateValues")) }
             else if args_of(v, "between(") is .Some(a) && a.len() == 2 && !v.starts_with("not-") {
                 out.attrs.push(("type", "cellIs"))

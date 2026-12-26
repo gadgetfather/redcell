@@ -32,6 +32,11 @@ fn sample() -> calc.Doc {
     let _ = d.style_area(calc.Area.of(calc.Pos.new(8, 2), calc.Pos.new(8, 2)), calc.Patch { turn: .Some(calc.STACKED) })
     let _ = d.border(calc.Area.of(calc.Pos.new(1, 0), calc.Pos.new(4, 3)), .All, calc.Border { rgb: 0x336699 })
     let _ = d.style_area(calc.Area { r0: 0, c0: 5, r1: calc.MAX_ROWS.to_u32() - 1, c1: 5 }, calc.Patch { fill: .Some(.Some(0xFFF2CC)) })
+    let _ = d.name_cells("Units", calc.Area.of(calc.Pos.new(1, 2), calc.Pos.new(4, 2)))
+    let _ = d.define("Tax.rate", "0.2", .None)
+    let _ = d.define("Left_of", "'Sales & costs'!A1*2", .Some(two))
+    let _ = d.type_in(calc.Pos.new(8, 3), "=SUM(Units)*Tax.rate")
+    let _ = d.type_in(calc.Pos.on(two, 4, 0), "=Left_of+Tax.rate")
     let s = d.layout(0)
     s.frozen_rows = 1
     s.color = .Some(0xC0504D)
@@ -104,6 +109,7 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
     let ta = a.book.tabs()
     let tb = b.book.tabs()
     if ta.len() != tb.len() { return "${ta.len()} tabs became ${tb.len()}" }
+    if a.book.words() != b.book.words() { return "names: ${a.book.words().names} became ${b.book.words().names}" }
     for i in 0..ta.len() {
         if a.book.tab_name(ta[i]) != b.book.tab_name(tb[i]) { return "tab ${a.book.tab_name(ta[i])} became ${b.book.tab_name(tb[i])}" }
         let places: Vec<calc.Pos> = []

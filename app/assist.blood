@@ -18,7 +18,12 @@ fn State.refresh_offers(mut s: State) {
     if !s.is_editing() || s.field.selection.start() != at { return }
     if text.starts_with("=") {
         let Some(from) = calc.name_start(text, at) else { return }
-        for h in calc.helps_for(text[from..at], MOST_OFFERS) { s.offers.push(Offer { label: h.name.clone(), note: h.what.clone(), put: h.put(), function: true }) }
+        // The document's own names come first.
+        let want = std.text.lower(text[from..at])
+        for n in s.doc.names() {
+            if s.offers.len() < MOST_OFFERS && (n.tab.is_none() || n.tab == .Some(s.cursor.tab())) && std.text.lower(n.name).starts_with(want) { s.offers.push(Offer { label: n.name.clone(), note: n.means.replace("$$", ""), put: n.name.clone(), function: true }) }
+        }
+        for h in calc.helps_for(text[from..at], MOST_OFFERS) { if s.offers.len() < MOST_OFFERS { s.offers.push(Offer { label: h.name.clone(), note: h.what.clone(), put: h.put(), function: true }) } }
         return
     }
     if at != text.len() { return }

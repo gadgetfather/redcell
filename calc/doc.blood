@@ -45,12 +45,14 @@ pub enum Step {
     Layout { tab: u32, sheet: Sheet }
     /// Inserts or deletes rows or columns, then puts cells back where they were. The layouts listed
     /// are put back too; without any, they follow the move.
-    Shape { tab: u32, move_by: Move, cells: Vec<Saved>, sheets: Vec<(u32, Sheet)> }
+    Shape { tab: u32, move_by: Move, cells: Vec<Saved>, sheets: Vec<(u32, Sheet)>, words: Option<Words> }
     AddTab { name: str }
     RemoveTab { tab: u32 }
-    RestoreTab { tab: u32, name: str, at: u64, cells: Vec<Saved>, sheet: Sheet }
+    RestoreTab { tab: u32, name: str, at: u64, cells: Vec<Saved>, sheet: Sheet, words: Words }
     RenameTab { tab: u32, name: str }
     MoveTab { tab: u32, at: u64 }
+    /// Puts these names and tables in place of the ones there.
+    Words(Words)
 }
 
 /// One edit, as the steps that reverse it, and the cells it was about.
@@ -302,7 +304,8 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
             tell_rows(mut d, tab)
             .Some(.Layout { tab, sheet: old })
         }
-        .Shape { tab, move_by, cells, sheets } => {
+        .Shape { tab, move_by, cells, sheets, words } => {
+            let known = d.book.words()
             let lost = d.book.reshape(tab, move_by)?
             let old: Vec<(u32, Sheet)> = [(tab, d.sheets[tab.to_u64()].clone())]
             for item in sheets { if item.0 != tab { old.push((item.0, d.sheets[item.0.to_u64()].clone())) } }
@@ -317,8 +320,9 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
                 }
             }
             tell_rows(mut d, tab)
+            if words is .Some(w) { d.book.set_words(w) }
             put_cells(mut d, cells)
-            .Some(.Shape { tab, move_by: opposite(move_by), cells: lost, sheets: old })
+            .Some(.Shape { tab, move_by: opposite(move_by), cells: lost, sheets: old, words: .Some(known) })
         }
         .AddTab { name } => {
             let tab = d.book.add_tab(name)?
@@ -332,13 +336,15 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
             // Formulas elsewhere that name this tab are about to lose their references.
             d.book.each_formula { p, src => if p.tab() != tab && src.contains("!") { cells.push(d.book.save(p)) } }
             let name = d.book.tab_name(tab)
+            let words = d.book.words()
             if !d.book.remove_tab(tab) { return .None }
             let sheet = std.mem.replace(mut d.sheets[tab.to_u64()], Sheet {})
-            .Some(.RestoreTab { tab, name, at, cells, sheet })
+            .Some(.RestoreTab { tab, name, at, cells, sheet, words })
         }
-        .RestoreTab { tab, name, at, cells, sheet } => {
+        .RestoreTab { tab, name, at, cells, sheet, words } => {
             d.book.restore_tab(tab, name, at)
             d.load_sheet(tab, sheet)
+            d.book.set_words(words)
             put_cells(mut d, cells)
             .Some(.RemoveTab { tab })
         }
@@ -360,6 +366,11 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
             let old = d.book.tabs().index_of(tab) catch { NotFound {} => return .None }
             d.book.move_tab(tab, at)
             .Some(.MoveTab { tab, at: old })
+        }
+        .Words(words) => {
+            let old = d.book.words()
+            d.book.set_words(words)
+            .Some(.Words(old))
         }
     }
 }

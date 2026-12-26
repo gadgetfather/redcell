@@ -1,0 +1,78 @@
+namespace calc
+
+priv fn sheet_of(cells: Vec<(str, str)>) -> Doc {
+    let d = Doc.new()
+    for c in cells { let _ = d.type_in(parse_pos(c.0) ?? Pos.new(0, 0), c.1) }
+    d
+}
+
+priv fn named_at(d: Doc, name: str) -> str { d.shown(parse_pos(name) ?? Pos.new(0, 0)) }
+
+test "names stand for cells, numbers and formulas" {
+    let d = sheet_of([("A1", "10"), ("A2", "20"), ("B1", "=SUM(Costs)"), ("B2", "=Costs2*Rate"), ("B3", "=A1*rate+LET(Rate,2,Rate)"), ("C1", "=\u{00DC}ber1+1")])
+    assert named_at(d, "B1") == "#NAME?"
+    assert d.name_cells("Costs", Area.of(Pos.new(0, 0), Pos.new(1, 0))).is_none()
+    assert d.define("Rate", "0.5", .None).is_none()
+    assert d.define("Costs2", "SUM(Costs)", .None).is_none()
+    assert d.define("\u{00DC}ber1", "'Sheet 1'!$$A$$2", .None).is_none()
+    assert named_at(d, "B1") == "30" && named_at(d, "B2") == "15" && named_at(d, "B3") == "7" && named_at(d, "C1") == "21"
+    // A change to the cells behind a name reaches what uses it.
+    let _ = d.type_in(Pos.new(1, 0), "40")
+    assert named_at(d, "B1") == "50" && named_at(d, "B2") == "25"
+    let _ = d.define("Rate", "2", .None)
+    assert named_at(d, "B2") == "100"
+    assert d.undefine("costs", .None) && named_at(d, "B1") == "#NAME?" && named_at(d, "B2") == "#NAME?"
+    let _ = d.undo()
+    assert named_at(d, "B2") == "100"
+    for bad in ["A1", "two words", "2nd", "", "TRUE", "R"] { assert d.define(bad, "1", .None).is_some() }
+    // Nothing can be made of itself.
+    assert d.define("Loop", "Loop+1", .None).is_some()
+    assert d.cells_named("COSTS", 0) == .Some(Area.of(Pos.new(0, 0), Pos.new(1, 0))) && d.cells_named("Rate", 0).is_none()
+    assert d.name_of(Area.of(Pos.new(0, 0), Pos.new(1, 0))) == .Some("Costs")
+}
+
+test "names follow their cells" {
+    let d = sheet_of([("A1", "1"), ("A2", "2"), ("A3", "3"), ("C1", "=SUM(Part)")])
+    let _ = d.name_cells("Part", Area.of(Pos.new(0, 0), Pos.new(2, 0)))
+    assert named_at(d, "C1") == "6"
+    assert d.reshape(0, .InsertRows { at: 1, count: 2 })
+    let _ = d.type_in(Pos.new(1, 0), "10")
+    assert named_at(d, "C1") == "16" && d.names()[0].means == "'Sheet 1'!$$A$$1:$$A$$5"
+    let _ = d.undo()
+    let _ = d.undo()
+    assert named_at(d, "C1") == "6" && d.names()[0].means == "'Sheet 1'!$$A$$1:$$A$$3"
+    // Cells that are cut and pasted take their name along.
+    let _ = d.move_cells(Area.of(Pos.new(0, 0), Pos.new(2, 0)), Pos.new(9, 4), false)
+    assert named_at(d, "C1") == "6" && d.names()[0].means == "'Sheet 1'!$$E$$10:$$E$$12"
+    let _ = d.rename_tab(0, "Costs")
+    assert d.names()[0].means == "Costs!$$E$$10:$$E$$12" && named_at(d, "C1") == "6"
+    let two = d.add_tab("Two") ?? 0
+    let _ = d.type_in(Pos.on(two, 0, 0), "=SUM(Part)")
+    assert d.shown(Pos.on(two, 0, 0)) == "6"
+    assert d.remove_tab(0) && d.shown(Pos.on(two, 0, 0)) == "#REF!"
+    let _ = d.undo()
+    assert d.shown(Pos.on(two, 0, 0)) == "6" && d.names()[0].means == "Costs!$$E$$10:$$E$$12"
+    // Deleting the cells leaves nothing to point at, and undo brings it back.
+    assert d.reshape(0, .DeleteCols { at: 4, count: 1 }) && d.shown(Pos.on(two, 0, 0)) == "#REF!"
+    let _ = d.undo()
+    assert d.shown(Pos.on(two, 0, 0)) == "6"
+    let _ = d.redo()
+    let _ = d.undo()
+    assert d.shown(Pos.on(two, 0, 0)) == "6"
+}
+
+test "a tab's own names, and names that count from the cell" {
+    let d = sheet_of([("A3", "=Below*2"), ("A4", "9"), ("B3", "=Below*2"), ("B4", "4"), ("C1", "=Rate")])
+    let two = d.add_tab("Two") ?? 0
+    // Without marks, it is the cell one below, wherever it is used.
+    assert d.define("Below", "'Sheet 1'!A2", .None).is_none()
+    assert named_at(d, "A3") == "18" && named_at(d, "B3") == "8"
+    // The one to the left counts on from the last column.
+    assert d.define("Below", "'Sheet 1'!XFD1", .None).is_none()
+    assert named_at(d, "B3") == "0" && d.define("Below", "'Sheet 1'!XFD2", .None).is_none() && named_at(d, "B3") == "18"
+    let _ = d.define("Rate", "1", .None)
+    let _ = d.define("Rate", "2", .Some(two))
+    let _ = d.type_in(Pos.on(two, 0, 0), "=Rate")
+    let _ = d.type_in(Pos.on(two, 1, 0), "='Sheet 1'!Rate+Two!Rate*10")
+    assert named_at(d, "C1") == "1" && d.shown(Pos.on(two, 0, 0)) == "2" && d.shown(Pos.on(two, 1, 0)) == "21"
+}

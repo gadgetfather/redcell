@@ -127,6 +127,14 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
         links.push_str("</Relationships>")
         put_part(mut z, "xl/drawings/_rels/drawing$n.xml.rels", links)?
     }
+    for w in d.book.words().names {
+        names.push_str("<definedName")
+        put_attr(mut names, "name", w.name)
+        if w.tab is .Some(t) { names.push_str(" localSheetId=\"${tabs.index_of(t) ?? 0}\"") }
+        names.push_str(if w.hidden { " hidden=\"1\">" } else { ">" })
+        xml.escape_text(mut names, file_formula(d, "=${w.means}"))
+        names.push_str("</definedName>")
+    }
     let n = tabs.len()
     book.push_str("</sheets>")
     if !names.is_empty() { book.push_str("<definedNames>"); book.push_bytes(names.view_of()); book.push_str("</definedNames>") }

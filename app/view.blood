@@ -176,7 +176,7 @@ priv fn draw_bar(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge) })
     v.row("bar", ui.Box { w: .Fill, h: .Fixed(BAR_H), align: .Center, style: bg, pad: ui.Insets.xy(4.0, 0.0), gap: 4.0 }) { mut v =>
         let name = v.style(ui.Style { bg: .Some(c.page), color: .Some(c.text), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(6.0, 0.0) })
-        let shown = s.jump ?? area_name(s)
+        let shown = s.jump ?? s.doc.name_of(s.area) ?? area_name(s)
         v.field("name", "Go to cell", shown, ui.FieldSpec { w: .Fixed(86.0), h: .Fixed(26.0), style: name }, { move t => .Jump(t) })
         v.on_key(.Enter, ui.Mods {}, .JumpGo)
         let rule = v.style(ui.Style { bg: .Some(c.edge) })
@@ -313,7 +313,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Insert => [
             act("Row above", "", .RowAbove), act("Row below", "", .RowBelow), act("Column before", "", .ColBefore), act("Column after", "", .ColAfter), act("Sheet", "\u{2318}T", .NewTab), gap()
             act("Column chart", "", .Chart(.Column)), act("Bar chart", "", .Chart(.Bar)), act("Line chart", "", .Chart(.Line)), act("Area chart", "", .Chart(.Area)), act("Pie chart", "", .Chart(.Pie)), act("Scatter chart", "", .Chart(.Scatter)), gap()
-            act("Function\u{2026}", "", .Panel(.Functions)), act("Link\u{2026}", "\u{2318}K", .Panel(.Link)), act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
+            act("Function\u{2026}", "", .Panel(.Functions)), act("Name\u{2026}", "", .Panel(.Names)), act("Link\u{2026}", "\u{2318}K", .Panel(.Link)), act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
         ]
         .Data => [
             act("Sort A to Z", "", .SortUp), act("Sort Z to A", "", .SortDown), act("Sort by several columns\u{2026}", "", .Panel(.Sort)), gap()
@@ -524,7 +524,7 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
 priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .Fill => "Fill color", .Ink => "Text color", .Border => "Borders", .Page => "Page setup", .Link => "Link", .None => "" }
+    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .Fill => "Fill color", .Ink => "Text color", .Border => "Borders", .Page => "Page setup", .Link => "Link", .Names => "Names", .None => "" }
     v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
             v.text("title", name, title)
@@ -547,6 +547,7 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
                 .Border => draw_border_panel(s, mut v, c)
                 .Page => draw_page_panel(s, mut v, c)
                 .Link => draw_link_panel(s, mut v, c)
+                .Names => draw_name_panel(s, mut v, c)
                 .None => {}
             }
         }

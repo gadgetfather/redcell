@@ -5,7 +5,7 @@ namespace calc
 /// The style for a cell someone typed `src` into, when the cell had no number format yet.
 fn Doc.formula_style(d: Doc, p: Pos, src: str, own: Style) -> Style {
     if !(own.format is .General) { return own }
-    let program = compile(src, d.book.tabs, p.tab())
+    let program = d.book.compile(src, p)
     if program.refused.is_some() { return own }
     let stack: Vec<Option<Style>> = []
     let kept: Map<u32, Option<Style>> = Map.new()
@@ -43,7 +43,7 @@ fn Doc.formula_style(d: Doc, p: Pos, src: str, own: Style) -> Style {
 /// the look it had where it came from.
 fn Doc.spill_styles(d: Doc, p: Pos, src: str, a: Area) -> Vec<(Pos, Style)> {
     let out: Vec<(Pos, Style)> = []
-    for op in compile(src, d.book.tabs, p.tab()).ops {
+    for op in d.book.compile(src, p).ops {
         if op is .Area(from) && from.cols() == a.cols() {
             for i in 1..a.cols().to_u32() {
                 let col = Area { c0: from.c0 + i, c1: from.c0 + i, ..from }

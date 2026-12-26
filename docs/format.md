@@ -24,6 +24,11 @@ with a sheet, `Costs!B2:C9`. Colors are `#rrggbb`. Sizes and places are in point
 
 Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date format in their style.
 
+## Names
+
+`names`, beside `sheets`: `{"name": "Costs", "formula": "='Sheet 1'!$A$1:$A$9"}`, a word that formulas use for cells, a number or a calculation.
+With `sheet`, only that sheet knows it.
+
 ## Styles
 
 `bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font` (a family such as `Georgia`), `align` (`left` `center` `right`), `indent` (steps in from the side, up to 15), `rotate` (degrees, up to 90 either way) or `stacked`, `valign`

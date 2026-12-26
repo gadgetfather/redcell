@@ -223,3 +223,32 @@ test "a chart's panel" {
     h.form(.Color(.None))
     assert h.s.sheet().charts[0].inks.is_empty()
 }
+
+test "names from the panel and from the box beside the formula" {
+    let h = Hand.new([("A1", "4"), ("A2", "6"), ("C1", "x")])
+    h.drag(h.place("A1"), h.place("A2"))
+    h.panel(.Names)
+    h.form(.A("two words")); h.form(.SetName)
+    assert h.s.doc.names().is_empty() && h.s.note.contains("spaces")
+    h.form(.A("Costs")); h.form(.SetName)
+    h.form(.A("Tax")); h.form(.B("=0.5")); h.form(.SetName)
+    assert h.s.doc.names().len() == 2 && h.s.form.a.is_empty()
+    h.click("B2")
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Jump("costs"), mut cmds)
+    update(mut h.s, .JumpGo, mut cmds)
+    assert h.s.area == calc.Area.of(at("A1"), at("A2")) && h.s.doc.names().len() == 2
+    h.click("C1")
+    h.text("=SUM(Co")
+    assert h.s.offers[0].label == "Costs"
+    h.key(.Tab)
+    h.text(")*Tax")
+    h.key(.Enter)
+    assert h.shown("C1") == "5"
+    h.form(.DropName("Tax", .None))
+    assert h.shown("C1") == "#NAME?"
+    h.click("A2")
+    update(mut h.s, .Jump("Last"), mut cmds)
+    update(mut h.s, .JumpGo, mut cmds)
+    assert h.s.doc.name_of(h.s.area) == .Some("Last")
+}

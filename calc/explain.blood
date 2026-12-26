@@ -7,7 +7,7 @@ pub fn Doc.explain(d: Doc, p: Pos) -> Option<str> {
     let at = d.book.filled_by(p) ?? p
     let Content.Formula(src) = d.book.content(at) else { return .Some("It was typed in, or came with the file, as an error.") }
     let tabs = d.tab_names()
-    if e is .Syntax | .Name { if trouble(src, tabs, at.tab()) is .Some(t) { return .Some(t) } }
+    if e is .Syntax | .Name { if trouble(src, tabs, at, d.book.words()) is .Some(t) { return .Some(t) } }
     let reads = named_areas(src, tabs, at.tab())
     // An error passes from cell to cell. The first one is what needs mending.
     if !(e is .Cycle) {

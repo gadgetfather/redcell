@@ -465,6 +465,8 @@ pub struct Program {
     pub sees_rows: bool = false
     /// Some step works on many values at once, so it runs with paper to put them on.
     pub spreads: bool = false
+    /// It uses a name or a table, so it is compiled again when those change.
+    pub worded: bool = false
 }
 
 priv const NO_TAB: u32 = 0xffff_ffff
@@ -472,10 +474,18 @@ priv const NO_TAB: u32 = 0xffff_ffff
 /// Deeper nesting than this is refused, so no formula can exhaust the call stack.
 priv const MAX_DEPTH: u32 = 100
 
+/// More steps than this are refused, so names made of names can't grow without end.
+priv const MAX_STEPS: u64 = 20_000
+
 priv struct Parser {
     s: Vec<u8>
     tabs: Vec<str>
     home: u32
+    /// The formula's cell.
+    cell: Pos = Pos.new(0, 0)
+    words: Words = Words {}
+    /// The names it is inside of.
+    inside: Vec<str> = []
     at: u64 = 0
     depth: u32 = 0
     /// The names `LET` gave, with their numbers.
@@ -490,15 +500,18 @@ priv struct Parser {
 /// Compiles a formula with its leading `=`. A source that does not parse becomes a program that
 /// answers the error, so the cell keeps what was typed.
 /// `home` is the formula's own tab, and `tabs` the names it can refer to.
-pub fn compile(src: str, tabs: Vec<str>, home: u32) -> Program {
-    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: if src.contains("!") { tabs.clone() } else { [] }, home }
+pub fn compile(src: str, tabs: Vec<str>, home: u32) -> Program { compile_at(src, tabs, Pos.on(home, 0, 0), Words {}) }
+
+/// `compile` for the formula of a cell, which can use the words given.
+pub fn compile_at(src: str, tabs: Vec<str>, cell: Pos, words: Words) -> Program {
+    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: if src.contains("!") || !words.names.is_empty() { tabs.clone() } else { [] }, home: cell.tab(), cell, words: words.clone() }
     let failed: Option<Error> = .None
     try {
         parse_compare(mut p)?
         skip_space(mut p)
         if p.at != p.s.len() { fail Error.Syntax }
     } catch { e => failed = .Some(e) }
-    if failed is .Some(e) { return Program { ops: [Op.Err(e)], refused: .Some(e) } }
+    if failed is .Some(e) { return Program { ops: [Op.Err(e)], refused: .Some(e), worded: true } }
     p.out.spreads = spreads(p.out)
     move p.out
 }
@@ -506,8 +519,8 @@ pub fn compile(src: str, tabs: Vec<str>, home: u32) -> Program {
 priv fn name_error(mut p: Parser, name: str) -> Error { p.about = name.clone(); .Name }
 
 /// Why a formula with its leading `=` can't be worked out, for a person, or nothing if it can.
-pub fn trouble(src: str, tabs: Vec<str>, home: u32) -> Option<str> {
-    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: tabs.clone(), home }
+pub fn trouble(src: str, tabs: Vec<str>, cell: Pos, words: Words) -> Option<str> {
+    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: tabs.clone(), home: cell.tab(), cell, words: words.clone() }
     let kind: Error = match try_parse(mut p) { .Err(e) => e, .Ok(_) => { if peek(mut p) == 0 && p.at >= p.s.len() { return .None }; .Syntax } }
     if kind is .Num { return .Some("One of its numbers is too large.") }
     if kind is .Name {
@@ -679,7 +692,7 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
         parse_grid(mut p)?
     } else if b == '#' {
         parse_error(mut p)?
-    } else if is_letter(b) || b == '$' || b == '\'' || b >= 128 {
+    } else if is_letter(b) || b == '$' || b == '\'' || b >= 128 || b == '_' || b == '\\' {
         parse_name(mut p)?
         if peek(mut p) == ':' {
             p.at += 1
@@ -808,6 +821,46 @@ priv fn parse_let(mut p: Parser) fails { Error } {
     p.names.truncate(outside)
 }
 
+/// Puts what a name stands for in its place, as if it had been written there.
+priv fn parse_meaning(mut p: Parser, n: Name) fails { Error } {
+    let key = "${n.tab ?? NO_TAB} ${std.text.lower(n.name)}"
+    if p.inside.contains(key) || p.out.ops.len() > MAX_STEPS { p.about = "\u{201C}${n.name}\u{201D} is made of itself."; fail .Syntax }
+    p.out.worded = true
+    p.inside.push(key)
+    // Cells without `$$` marks count from A1, so they move with the cell that uses the name.
+    let means = if p.cell.row == 0 && p.cell.local_col() == 0 { n.means.clone() } else {
+        rewrite_around(n.means, p.cell.row.to_i64(), p.cell.local_col().to_i64())
+    }
+    let s = std.mem.replace(mut p.s, std.bytes.of_str(means))
+    let given = std.mem.replace(mut p.names, [])
+    let (at, home) = (p.at, p.home)
+    p.at = 0
+    if n.tab is .Some(t) { p.home = t }
+    let done = try_parse(mut p)
+    let whole = peek(mut p) == 0
+    if done.is_err() || !whole {
+        if p.about.is_empty() { p.about = "Redcell can't work out what \u{201C}${n.name}\u{201D} stands for: ${n.means}" }
+        fail match done { .Err(e) => e, .Ok(_) => Error.Syntax }
+    }
+    p.s = s
+    p.names = given
+    p.at = at
+    p.home = home
+    let _ = p.inside.try_pop()
+}
+
+/// The part of a table that its brackets say.
+priv fn parse_part(mut p: Parser, word: str) fails { Error } {
+    let t = p.words.table(word) ?? fail name_error(mut p, word)
+    let part = scan_part(p.s, p.at) ?? fail .Syntax
+    p.out.worded = true
+    p.at = part.end
+    match t.area_of(part, p.cell) {
+        .Ok(a) => p.out.ops.push(if part.here && a.c0 == a.c1 { .Cell(a.first()) } else { .Area(a) })
+        .Err(e) => p.out.ops.push(.Err(e))
+    }
+}
+
 priv fn parse_name(mut p: Parser) fails { Error } {
     let tab = p.home
     let qualified = false
@@ -840,11 +893,17 @@ priv fn parse_name(mut p: Parser) fails { Error } {
             return
         }
     }
-    if qualified { fail .Syntax }
     let from = p.at
-    while p.at < p.s.len() && is_word(p.s[p.at]) { p.at += 1 }
+    while p.at < p.s.len() && is_name_part(p.s[p.at]) { p.at += 1 }
     if p.at == from { fail .Syntax }
-    let name = std.text.ascii_upper_str(std.bytes.to_str(p.s.view_of()[from..p.at]) ?? "")
+    let word = std.bytes.to_str(p.s.view_of()[from..p.at]) ?? ""
+    let name = std.text.ascii_upper_str(word)
+    if qualified {
+        if p.words.name(word, tab) is .Some(n) { return parse_meaning(mut p, n)? }
+        p.at = from
+        fail .Syntax
+    }
+    if p.at < p.s.len() && p.s[p.at] == '[' { return parse_part(mut p, word)? }
     if peek(mut p) != '(' {
         if name == "TRUE" || name == "FALSE" {
             p.out.ops.push(.Bool(name == "TRUE"))
@@ -854,6 +913,8 @@ priv fn parse_name(mut p: Parser) fails { Error } {
             let known = p.names[p.names.len() - 1 - k].clone()
             if known.0 == name { p.out.ops.push(.Kept(known.1)); return }
         }
+        if p.words.name(word, p.home) is .Some(n) { return parse_meaning(mut p, n)? }
+        if p.words.table(word) is .Some(t) { p.out.worded = true; p.out.ops.push(.Area(t.body())); return }
         fail name_error(mut p, name)
     }
     p.at += 1

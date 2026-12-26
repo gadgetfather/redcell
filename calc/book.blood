@@ -97,6 +97,9 @@ pub struct Book {
     priv tabs: Vec<str> = []
     /// The slots of the live tabs, in the order they show.
     priv order: Vec<u32> = []
+    /// Names and tables, and where in the list each word is.
+    priv words: Words = Words {}
+    priv word_slots: Map<str, Vec<u32>> = Map.new()
     /// Every distinct style in use. Slot 0 is the plain one.
     priv looks: Vec<Style> = [Style {}]
     priv look_slots: Map<Style, u32> = Map.new()
@@ -167,6 +170,7 @@ pub fn Book.rename_tab(mut s: Book, tab: u32, name: str) {
     for i in 1..s.formulas.len() {
         if s.formulas[i].src.contains("!") { s.formulas[i].src = rename_tab(s.formulas[i].src, old, new) }
     }
+    for i in 0..s.words.names.len() { s.words.names[i].means = rename_tab(s.words.names[i].means, old, new) }
     recompile_qualified(mut s)
 }
 
@@ -195,17 +199,46 @@ pub fn Book.remove_tab(mut s: Book, tab: u32) -> bool {
         if src != s.formulas[i].src { touched.push(s.formulas[i].pos); s.put(s.formulas[i].pos, .Formula(src)) }
     }
     let _ = s.recalc(touched)
+    // What the tab alone knew goes with it.
+    let words = s.words.clone()
+    words.names.retain { n => n.tab != .Some(tab) }
+    words.tables.retain { t => t.area.tab() != tab }
+    for i in 0..words.names.len() { words.names[i].means = rename_tab(words.names[i].means, old, "") }
+    s.set_words(words)
     true
 }
 
+pub fn Book.words(s: Book) -> Words { s.words.clone() }
+
+/// Puts names and tables in place of the ones there, and works out again whatever uses any.
+pub fn Book.set_words(mut s: Book, w: Words) {
+    if w == s.words { return }
+    s.words = w.clone()
+    s.word_slots = w.slots()
+    recompile_if(mut s) { f => f.program.worded }
+}
+
+/// The program of a formula at `p`, which can use this book's tabs and words.
+fn Book.compile(s: Book, src: str, p: Pos) -> Program {
+    if s.words.is_empty() { return compile(src, s.tabs, p.tab()) }
+    compile_at(src, s.tabs, p, s.words.pick(s.word_slots, src))
+}
+
 /// Compiles formulas that name a tab again, after the names changed.
-priv fn recompile_qualified(mut s: Book) {
+priv fn recompile_qualified(mut s: Book) { recompile_if(mut s) { f => f.src.contains("!") || f.program.roves || f.program.worded } }
+
+priv fn recompile_if(mut s: Book, which: Formula -> bool) {
     let touched: Vec<Pos> = []
     for i in 1..s.formulas.len() {
-        if !(s.formulas[i].src.contains("!") || s.formulas[i].program.roves) || s.formulas[i].imported { continue }
+        if !which(s.formulas[i]) { continue }
         let p = s.formulas[i].pos
+        if own_formula(read_cell(s, p)).to_u64() != i { continue }
+        let program = s.compile(s.formulas[i].src, p)
+        // One that came with a value keeps it for as long as it can't be worked out.
+        if s.formulas[i].imported && program.refused.is_some() { continue }
+        s.formulas[i].imported = false
         unlink(mut s, i.to_u32())
-        s.formulas[i].program = compile(s.formulas[i].src, s.tabs, p.tab())
+        s.formulas[i].program = program
         link(mut s, i.to_u32())
         touched.push(p)
     }
@@ -591,7 +624,7 @@ pub fn Book.put(mut s: Book, p: Pos, content: Content) {
         .Bool(b) => { let _ = store_value(mut s, p, .Bool(b)) }
         .Text(t) => { let _ = store_value(mut s, p, .Text(t.clone())) }
         .Formula(src) => {
-            let f = Formula { pos: p, src: src.clone(), program: compile(src, s.tabs, p.tab()) }
+            let f = Formula { pos: p, src: src.clone(), program: s.compile(src, p) }
             let id = s.formulas.len().to_u32()
             if s.free_formulas.try_pop() is .Some(slot) {
                 id = slot
@@ -619,7 +652,7 @@ pub fn Book.put_imported(mut s: Book, p: Pos, src: str, value: Value) -> bool {
 
 /// Whether a formula that no cell holds would answer TRUE, or a number that isn't 0, at a cell.
 pub fn Book.is_true(s: Book, src: str, at: Pos) -> bool {
-    let program = compile(src, s.tabs, at.tab())
+    let program = s.compile(src, at)
     if program.refused.is_some() { return false }
     let stack: Vec<Value> = []
     let found: Vec<Area> = []
@@ -628,7 +661,7 @@ pub fn Book.is_true(s: Book, src: str, at: Pos) -> bool {
 
 /// What a formula that no cell holds would answer at a cell.
 pub fn Book.answer(s: Book, src: str, at: Pos) -> Value {
-    let program = compile(src, s.tabs, at.tab())
+    let program = s.compile(src, at)
     if program.refused is .Some(e) { return .Err(e) }
     let stack: Vec<Value> = []
     let found: Vec<Area> = []
@@ -1014,7 +1047,7 @@ pub fn Book.reshape(mut s: Book, tab: u32, m: Move) -> Option<Vec<Saved>> {
     }
     for item in sources {
         s.formulas[item.0].src = item.1.clone()
-        if !s.formulas[item.0].imported { s.formulas[item.0].program = compile(item.1, s.tabs, s.formulas[item.0].pos.tab()) }
+        if !s.formulas[item.0].imported { s.formulas[item.0].program = s.compile(item.1, s.formulas[item.0].pos) }
     }
     let moving: Vec<(Pos, Cell)> = Vec.with_capacity(places.len())
     for p in places {
@@ -1030,9 +1063,26 @@ pub fn Book.reshape(mut s: Book, tab: u32, m: Move) -> Option<Vec<Saved>> {
     let first = tab.to_u64() * MAX_COLS
     for c in first..std.num.max(first, std.num.min(first + MAX_COLS, s.cols.len())) { s.cols[c].chunks = [] }
     for item in moving { write_cell(mut s, item.0, item.1) }
+    if !s.words.is_empty() {
+        s.words = moved_words(s, tab, m)
+        s.word_slots = s.words.slots()
+        for i in 1..s.formulas.len() {
+            if s.formulas[i].program.worded && !s.formulas[i].imported { s.formulas[i].program = s.compile(s.formulas[i].src, s.formulas[i].pos) }
+        }
+    }
     relink_all(mut s)
     let _ = s.recalc_all()
     .Some(lost)
+}
+
+/// Names and tables after rows or columns of a tab came in or went out.
+priv fn moved_words(s: Book, tab: u32, m: Move) -> Words {
+    let out = s.words.clone()
+    for i in 0..out.names.len() { out.names[i].means = rewrite(out.names[i].means, m, Scope { tabs: s.tabs.clone(), home: out.names[i].tab ?? 0, target: tab }) }
+    let tables: Vec<Table> = []
+    for t in out.tables { if t.after(m, tab) is .Some(now) { tables.push(now) } }
+    out.tables = tables
+    out
 }
 
 /// Rebuilds the dependency index from the formulas.

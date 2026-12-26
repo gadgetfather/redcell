@@ -57,7 +57,7 @@ pub fn scan_ref(s: [u8], at: u64, columns: bool) -> Option<RefToken> {
         if !columns || row_fixed || (after_letters < s.len && (is_word(s[after_letters]) || s[after_letters] == '(')) { return .None }
         return .Some(RefToken { end: after_letters, col: (col - 1).to_u32(), row: .None, col_fixed })
     }
-    if row == 0 || (i < s.len && (is_word(s[i]) || s[i] == '(' || s[i] == '$')) { return .None }
+    if row == 0 || (i < s.len && (is_name_part(s[i]) || s[i] == '(' || s[i] == '$')) { return .None }
     .Some(RefToken { end: i, col: (col - 1).to_u32(), row: .Some((row - 1).to_u32()), col_fixed, row_fixed })
 }
 
@@ -245,7 +245,22 @@ pub fn named_areas(src: str, tabs: Vec<str>, home: u32) -> Vec<(u64, u64, Area)>
 
 /// What becomes of one reference: how it moves, and the tab to name before it. Nothing leaves the
 /// tab as it is written, and an empty name takes it away.
-priv struct Fate { m: Move, tab: Option<str> = .None }
+priv struct Fate { m: Move, tab: Option<str> = .None, around: bool = false }
+
+/// What a name means for a cell this far from A1. Files count past the last column on from the first,
+/// so that a name can stand for the cell to the left.
+fn rewrite_around(src: str, rows: i64, cols: i64) -> str {
+    rewrite_some(src, Scope { tabs: [], home: 0, target: 0 }) { _tab, _a, _z, _at => .Some(Fate { m: .Copied { rows, cols }, around: true }) }
+}
+
+priv fn RefToken.around(t: RefToken, m: Move) -> RefToken {
+    let out = t
+    if m is .Copied { rows, cols } {
+        if !t.col_fixed && !t.line { out.col = ((t.col.to_i64() + cols) % MAX_COLS.to_i64()).to_u32() }
+        if t.row is .Some(r) && !t.row_fixed { out.row = .Some(((r.to_i64() + rows) % MAX_ROWS.to_i64()).to_u32()) }
+    }
+    out
+}
 
 /// A formula on `home` after cells were picked up from `area` and put down at `to`. `goes` is for a
 /// formula that was among them: what it reads elsewhere stays where it is, even if it is on another tab now.
@@ -288,7 +303,7 @@ priv fn rewrite_some(src: str, scope: Scope, pick: (Option<u32>, RefToken, RefTo
         let rows = scan_rows(s, i)
         if rows.is_none() && i == start && !(is_letter(b) || b == '$') {
             // A number such as 1e5 must not read as a reference from its middle.
-            if is_word(b) { while i < s.len() && is_word(s[i]) { i += 1 } } else { i += 1 }
+            if b == '[' { i = skip_part(s, i) } else if is_name_part(b) { while i < s.len() && is_name_part(s[i]) { i += 1 } } else { i += 1 }
             continue
         }
         let found: Option<RefToken> = if rows is .Some(r) { .Some(r.0) } else { scan_ref(s, i, true) }
@@ -301,7 +316,8 @@ priv fn rewrite_some(src: str, scope: Scope, pick: (Option<u32>, RefToken, RefTo
                     i = z.end
                     continue
                 }
-                if move_ref(a, z, fate.m) is .Some(to) {
+                let placed: Option<(RefToken, RefToken)> = if fate.around { .Some((a.around(fate.m), z.around(fate.m))) } else { move_ref(a, z, fate.m) }
+                if placed is .Some(to) {
                     let before: view str = src[kept..if fate.tab.is_some() { start } else { i }]
                     out.push(before)
                     if fate.tab is .Some(name) { if !name.is_empty() { out.push(quote_tab(name)); out.push_byte('!') } }
@@ -317,8 +333,8 @@ priv fn rewrite_some(src: str, scope: Scope, pick: (Option<u32>, RefToken, RefTo
                 continue
             }
         }
-        if i < s.len() && !(is_word(s[i]) || s[i] == '$') { i += 1; continue }
-        while i < s.len() && (is_word(s[i]) || s[i] == '$') { i += 1 }
+        if i < s.len() && !(is_name_part(s[i]) || s[i] == '$') { i += 1; continue }
+        while i < s.len() && (is_name_part(s[i]) || s[i] == '$') { i += 1 }
     }
     let rest: view str = src[kept..]
     out.push(rest)
@@ -353,6 +369,8 @@ pub fn rename_tab(src: str, old: str, new: str) -> str {
             i += 1
             while i < s.len() && s[i] != '"' { i += 1 }
             i += 1
+        } else if s[i] == '[' {
+            i = skip_part(s, i)
         } else if scan_tab(s, i) is .Some(prefix) {
             if std.text.lower(prefix.0) == want {
                 let before: view str = src[kept..i]
@@ -360,6 +378,8 @@ pub fn rename_tab(src: str, old: str, new: str) -> str {
                 kept = prefix.1
                 if new.is_empty() {
                     out.push("#REF!")
+                    // A name that only that tab knows goes with it.
+                    if scan_ref(s, prefix.1, true).is_none() && scan_rows(s, prefix.1).is_none() { while kept < s.len() && is_name_part(s[kept]) { kept += 1 } }
                     if scan_ref(s, prefix.1, true) is .Some(a) {
                         kept = a.end
                         if a.end < s.len() && s[a.end] == ':' {

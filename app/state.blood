@@ -23,7 +23,7 @@ pub enum Cmd {
 pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number, Fill, Ink, Border, Page, Link }
+pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number, Fill, Ink, Border, Page, Link, Names }
 
 @derive(Copy, Eq)
 pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, TabColor, Choice, Filter }
@@ -519,7 +519,10 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let text: str = s.jump.clone() ?? ""
             s.jump = .None
             if parse_area(s, text) is .Some(a) { s.select_area(a); s.reveal(s.cursor) }
-            else { s.note = "There is no cell called \"$text\"." }
+            else if s.doc.cells_named(text.trim(), s.tab) is .Some(a) { if a.tab() != s.tab { go_to_tab(mut s, a.tab()) }; s.select_area(a); s.reveal(s.cursor) }
+            // A new word becomes the name of the selected cells, as in Excel.
+            else if s.doc.name_cells(text, s.area) is .Some(why) { s.note = why }
+            else { s.note = "These cells are now called \u{201C}${text.trim()}\u{201D}. Formulas can use that name." }
             cmds.focus(grid_id())
         }
         .Do(c) => { s.menu = .None; run(mut s, c, mut cmds) }

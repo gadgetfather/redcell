@@ -31,7 +31,7 @@ priv fn call_reach(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Va
         .Indirect => {
             // The other way of writing references, R1C1, is not one people type here.
             if !flag(s, args, 1, true)? { fail .Ref }
-            let program = compile("=${to_text(s, args[0])?}", s.tabs, at.tab())
+            let program = s.compile("=${to_text(s, args[0])?}", at)
             if program.ops.len() != 1 { fail .Ref }
             match program.ops[0] { .Cell(p) => .Area(Area.of(p, p)), .Area(a) => .Area(a), _ => fail .Ref }
         }

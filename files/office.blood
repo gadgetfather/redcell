@@ -70,18 +70,16 @@ fn to_file(src: str) -> str {
     })
 }
 
-/// A formula from a file, with its `=`. `names` are the names it can use for cells.
-fn from_file(src: str, names: Map<str, str>) -> str {
+/// A formula from a file, with its `=`.
+fn from_file(src: str) -> str {
     let body = src.trim()
-    if names.is_empty() && !body.contains("_xl") { return "=$body" }
+    if !body.contains("_xl") { return "=$body" }
     let out = map_words(body.clone(), { word, next =>
         if next == '(' {
             for prefix in ["_xlfn._xlws.", "_xlfn.", "_xlws."] { if word.starts_with(prefix) { return .Some(word[prefix.len()..].clone()) } }
             return .None
         }
-        if next == '!' || next == '[' { return .None }
-        if word.starts_with("_xlpm.") { return .Some(word[6..].clone()) }
-        names.lookup(std.text.lower(word))
+        if word.starts_with("_xlpm.") { .Some(word[6..].clone()) } else { .None }
     })
     "=$out"
 }

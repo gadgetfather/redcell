@@ -29,6 +29,12 @@ pub fn describe(d: calc.Doc) -> str {
         o.first = false
     }
     o.shut(']')
+    if !d.names().is_empty() {
+        o.key("names")
+        o.open('{')
+        for n in d.names() { o.str(if n.tab is .Some(t) { "${d.book.tab_name(t)}!${n.name}" } else { n.name.clone() }, "=${n.means}") }
+        o.shut('}')
+    }
     o.key("formulas")
     o.b.push_u64(d.book.formula_count())
     let errors: Vec<str> = []
@@ -104,8 +110,9 @@ pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error 
     if !sheet.is_empty() { home = d.book.tab_named(sheet) ?? fail Error.Refused("There is no sheet named \"$sheet\".") }
     if text.is_empty() { return calc.Area.all(home) }
     if d.area_from(text, home) is .Some(a) { return a }
+    if d.cells_named(text, home) is .Some(a) { return a }
     if d.book.tab_named(text) is .Some(tab) { return calc.Area.all(tab) }
-    fail Error.Refused("\"$text\" is not a range such as B2:C9 or Sheet!A1.")
+    fail Error.Refused("\"$text\" is not a range such as B2:C9 or Sheet!A1, or a name.")
 }
 
 /// Makes a list of edits, in order, and answers how many. The first one that cannot be made stops
@@ -191,6 +198,8 @@ priv fn keys_of(op: str) -> str {
         "sort" => "range! header by! descending"
         "filter" => "range! show hide rules match"
         "replace" => "find! with! range matchCase wholeCell formulas everySheet"
+        "name" => "name! range formula"
+        "removeName" => "name!"
         "freeze" => "rows columns"
         "tabColor" => "color"
         "gridlines" => "show"
@@ -352,6 +361,14 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
                 d.dress_tab(tab, color, s.bare)
             }
         }
+        "name" => {
+            let word = text(e, "name")
+            let formula = text(e, "formula")
+            done(formula.is_empty() != text(e, "range").is_empty(), "It needs \"range\", or \"formula\" for a number or a calculation.")?
+            let why = if formula.is_empty() { d.name_cells(word, find_area(d, text(e, "range"), sheet)?) } else { d.define(word, if formula.starts_with("=") { formula[1..].clone() } else { formula }, .None) }
+            if why is .Some(t) { fail Error.Refused(t) }
+        }
+        "removeName" => done(d.undefine(text(e, "name"), .None), "There is no name like that.")?
         "freeze" => {
             let tab = find_area(d, "", sheet)?.tab()
             let s = d.layout(tab)
