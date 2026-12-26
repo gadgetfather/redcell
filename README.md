@@ -14,7 +14,7 @@ A fast, native, open source spreadsheet for macOS, written in [Blood](https://bl
 - **Recalculation that runs only what changed.** Editing one of a million inputs under a `SUM` of the whole column takes milliseconds. [How it works](docs/architecture.md).
 - **Row and column inserts and deletes**, with every formula following along.
 - **An app window** with a grid, formula bar, tabs, formatting, sorting, filters, undo, and Open and Save.
-- **Files**: opens and saves Excel `.xlsx`, CSV, JSON and its own [plain-text format](docs/format.md), opens LibreOffice `.ods`, and writes PDF and Markdown. It tells you what a format can't hold.
+- **Files**: opens and saves Excel `.xlsx`, CSV, JSON and its own [plain-text format](docs/format.md), opens older Excel `.xls` and LibreOffice `.ods`, and writes PDF and Markdown. It tells you what a format can't hold.
 - **Made for agents too**: a [command line tool and MCP server](docs/agents.md) that read and edit spreadsheets as JSON.
 
 ## Build it

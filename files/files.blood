@@ -6,6 +6,8 @@ pub enum Kind {
     /// Redcell's own format: JSON that keeps everything. See `docs/format.md`.
     Redcell
     Xlsx
+    /// Excel 97 to 2003. It can be opened, not saved.
+    Xls
     /// LibreOffice and OpenOffice. It can be opened, not saved.
     Ods
     Csv
@@ -51,6 +53,7 @@ pub fn kind_of(path: str) -> Option<Kind> {
     match ending {
         "redcell" | "json" => .Some(.Redcell)
         "xlsx" | "xlsm" | "xltx" => .Some(.Xlsx)
+        "xls" | "xlt" => .Some(.Xls)
         "ods" | "ots" => .Some(.Ods)
         "csv" => .Some(.Csv)
         "tsv" | "tab" | "txt" => .Some(.Tsv)
@@ -64,18 +67,22 @@ pub fn kind_of(path: str) -> Option<Kind> {
 pub fn Kind.is_lossless(k: Kind) -> bool { k is .Redcell }
 
 /// Whether documents can be saved in a format.
-pub fn Kind.saves(k: Kind) -> bool { !(k is .Ods) }
+pub fn Kind.saves(k: Kind) -> bool { !(k is .Ods | .Xls) }
+
+const TOO_OLD: str = "This file is from Excel 95 or older. Open it in Excel, Numbers or LibreOffice and save it as .xlsx first."
 
 /// Reads a document. The bytes decide the format; the name settles only what they leave open.
 /// What the document cannot hold is listed in its `losses`.
 pub fn open(data: [u8], path: str) -> calc.Doc fails { Error } {
     if starts(data, "PK\x03\x04") { return read_zip(data)? }
     // The container of old Excel files, and of new ones with a password.
-    if data.len > 8 && data[0] == 0xD0 && data[1] == 0xCF && data[2] == 0x11 && data[3] == 0xE0 { fail Error.Unknown }
+    if data.len > 8 && data[0] == 0xD0 && data[1] == 0xCF && data[2] == 0x11 && data[3] == 0xE0 { return read_xls(data)? }
     match kind_of(path) {
         .Some(.Redcell) => read_json(data)?
         .Some(.Tsv) => read_table(data, '\t')?
         .Some(.Csv) => read_table(data, 0)?
+        // Programs often give a table in plain text this name.
+        .Some(.Xls) => if data.len > 8 && data[0] == 9 && data[1] <= 4 { fail Error.Refused(TOO_OLD) } else if data.len > 0 && data[0] == '<' { fail Error.Refused("This .xls file is a web page inside. Open it in a browser and copy the table from there.") } else { read_table(data, 0)? }
         .Some(.Xlsx) | .Some(.Ods) => fail Error.Broken("it is not a workbook inside")
         .Some(.Markdown) | .Some(.Pdf) => fail Error.OneWay
         .None => {
@@ -95,7 +102,7 @@ pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
     match kind {
         .Redcell => write_json(d)
         .Xlsx => write_xlsx(d)?
-        .Ods => fail Error.OnlyOpens
+        .Ods | .Xls => fail Error.OnlyOpens
         .Csv => write_table(d, tab, ',')
         .Tsv => write_table(d, tab, '\t')
         .Markdown => write_markdown(d)
@@ -108,7 +115,7 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
     match kind {
         .Redcell => []
         .Xlsx => xlsx_losses(d)
-        .Ods => []
+        .Ods | .Xls => []
         .Pdf => ["A PDF can't be opened as a spreadsheet again."]
         .Csv | .Tsv | .Markdown => {
             let out: Vec<str> = []

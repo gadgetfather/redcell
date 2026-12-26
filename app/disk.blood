@@ -161,7 +161,7 @@ fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, 
         .Go(.New) => s.show_doc(calc.Doc.new(), .None)
         .Go(.Open) => {
             let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-                directory: folder_of(s.path), allowed_extensions: ["redcell", "xlsx", "xlsm", "xltx", "ods", "ots", "csv", "tsv", "txt", "json"]
+                directory: folder_of(s.path), allowed_extensions: ["redcell", "xlsx", "xlsm", "xltx", "xls", "xlt", "ods", "ots", "csv", "tsv", "txt", "json"]
             }) catch { e => { tell(mut s, "The open window didn't open.", [desk_text(e)]); return true } }
             if picked is .Some(list) && !list.is_empty() { open_path(mut s, list[0]) }
         }

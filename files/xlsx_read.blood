@@ -3,7 +3,7 @@ namespace files
 
 priv const MAX_PART: u64 = 2_000_000_000
 
-priv fn zip_options(size: u64) -> zip.Options {
+fn zip_options(size: u64) -> zip.Options {
     zip.Options { max_archive_bytes: std.num.max(size, 1), max_entry_bytes: MAX_PART, max_inflated_bytes: 2 * MAX_PART, max_inflate_bytes: MAX_PART, ..zip.Options.default() }
 }
 
@@ -242,7 +242,7 @@ priv fn tinted(rgb: u32, tint: f64) -> u32 {
     out
 }
 
-priv fn builtin_code(id: u64) -> str {
+fn builtin_code(id: u64) -> str {
     match id {
         1 => "0", 2 => "0.00", 3 => "#,##0", 4 => "#,##0.00", 9 => "0%", 10 => "0.00%", 11 => "0.00E+00", 12 => "# ?/?", 13 => "# ??/??"
         14 => "m/d/yyyy", 15 => "d-mmm-yy", 16 => "d-mmm", 17 => "mmm-yy", 18 => "h:mm AM/PM", 19 => "h:mm:ss AM/PM", 20 => "h:mm"
@@ -250,6 +250,8 @@ priv fn builtin_code(id: u64) -> str {
         40 => "#,##0.00_);[Red](#,##0.00)", 41 => "_(* #,##0_);_(* (#,##0);_(* \"-\"_);_(@_)"
         42 => "_($$* #,##0_);_($$* (#,##0);_($$* \"-\"_);_(@_)", 43 => "_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)"
         44 => "_($$* #,##0.00_);_($$* (#,##0.00);_($$* \"-\"??_);_(@_)", 45 => "mm:ss", 46 => "[h]:mm:ss", 47 => "mm:ss.0", 48 => "##0.0E+0", 49 => "@"
+        // Dates and times of East Asian versions, which look different in each.
+        32 => "h:mm", 33 => "h:mm:ss", n if (n >= 27 && n <= 36) || (n >= 50 && n <= 58) => "m/d/yyyy"
         _ => "General"
     }
 }
@@ -348,7 +350,7 @@ priv fn read_styles(mut d: calc.Doc, mut p: Pack, path: str) fails { Error } {
 
 /// Column widths count characters of the normal font, 7 points each here, and row heights count
 /// points of 1/72 inch.
-priv const CHAR_WIDTH: f64 = 7.0
+const CHAR_WIDTH: f64 = 7.0
 priv const PER_POINT: f64 = 4.0 / 3.0
 
 /// Which rows a file hides, and why is not said.
@@ -451,7 +453,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
 }
 
 /// Styles the blank cells of rows that have a style of their own, as far as the sheet reaches.
-priv fn fill_rows(mut d: calc.Doc, looks: Vec<(u32, u32)>, tab: u32) {
+fn fill_rows(mut d: calc.Doc, looks: Vec<(u32, u32)>, tab: u32) {
     if looks.is_empty() { return }
     let (_, cols) = d.book.extent(tab)
     for item in looks {
@@ -560,6 +562,11 @@ priv fn read_cell(
         "d" => { let t = calc.parse_input(raw.trim().replace("Z", "")); if t.content is .Num(x) { .Num(x) } else { .Text(raw.clone()) } }
         _ => if number_of(raw) is .Some(x) { .Num(if dated && p.since_1904 { x + 1462.0 } else { x }) } else { .Empty }
     }
+    put_value(mut d, mut p, pos, formula, value)
+}
+
+/// Puts what a file holds for a cell: its formula, if it has one, and its last value.
+fn put_value(mut d: calc.Doc, mut p: Pack, pos: calc.Pos, formula: Option<str>, value: calc.Value) {
     if formula is .Some(src) {
         if !d.book.put_imported(pos, src, value) { note_missing(mut p, src) }
         return
