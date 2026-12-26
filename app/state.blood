@@ -227,7 +227,8 @@ fn State.is_editing(s: State) -> bool { !(s.editing is .No) }
 
 fn grid_id() -> ui.Id { ui.key("root").child("page").child("body").child("grid") }
 fn cell_field_id() -> ui.Id { grid_id().child("over").child("edit").child("cell") }
-fn find_field_id() -> ui.Id { ui.key("root").child("page").child("body").child("panel").child("find") }
+/// A field in the side panel.
+fn panel_field(name: str) -> ui.Id { ui.key("root").child("page").child("body").child("panel").child("body").child(name) }
 fn bar_field_id() -> ui.Id { ui.key("root").child("page").child("bar").child("formula") }
 
 /// Selects cells and makes `p` the active one.
@@ -420,14 +421,15 @@ fn State.update_stats(mut s: State) {
         for k in 0..i { if all[k].contains(p) { return } }
         match s.doc.book.value(p) {
             .Empty => {}
-            .Num(x) => { if count == 0 { first = p }; sum += x; count += 1; filled += 1 }
+            // Adding up dates says nothing, so they only count.
+            .Num(x) => { filled += 1; if !s.doc.book.is_dated(s.doc.style(p)) { if count == 0 { first = p }; sum += x; count += 1 } }
             _ => filled += 1
         }
     } }
     if filled == 0 { return }
     if count > 0 {
-        let style = s.doc.style(if s.doc.book.value(s.cursor) is .Num(_) { s.cursor } else { first })
-        if s.doc.book.is_dated(style) { style.format = .General }
+        let own = s.doc.style(s.cursor)
+        let style = if s.doc.book.value(s.cursor) is .Num(_) && !s.doc.book.is_dated(own) { own } else { s.doc.style(first) }
         s.stats = "Sum ${s.doc.book.show(.Num(sum), style)}    Average ${s.doc.book.show(.Num(sum / count.to_f64()), style)}    Count $filled"
     } else {
         s.stats = "Count $filled"

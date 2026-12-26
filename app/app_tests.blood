@@ -332,3 +332,28 @@ test "a click on a header puts the whole line in a formula" {
     h.key(.Enter)
     assert h.shown("D5") == "5"
 }
+
+test "a panel or a tab's name takes the typing as soon as it opens" {
+    let h = Hand.new([("A1", "Paper"), ("B4", "Rent")])
+    h.cmd('f')
+    h.text("rent")
+    h.key(.Enter)
+    assert h.s.find.text == "rent" && h.s.cursor == at("B4")
+    h.cmd('k')
+    h.text("Home")
+    assert h.s.form.a.ends_with("Home")
+    h.send(.Focus { id: grid_id() })
+    let tab = h.w.rect_of(ui.key("root").child("page").child("tabs").child("tab").index(0)) ?? ui.Rect.zero()
+    for _ in 0..2 { h.send(.Down { x: tab.x + 5.0, y: tab.y + 5.0 }); h.send(.Up { x: tab.x + 5.0, y: tab.y + 5.0 }) }
+    h.text("Costs ")
+    h.key(.Enter)
+    assert h.s.doc.book.tab_name(0).contains("Costs")
+}
+
+test "the sum at the bottom leaves out dates" {
+    let h = Hand.new([("A1", "2026-01-05"), ("B1", "$$120.50"), ("A2", "2026-02-05"), ("B2", "$$79.50")])
+    h.drag(h.place("A1"), h.place("B2"))
+    assert h.s.stats == "Sum $$200.00    Average $$100.00    Count 4"
+    h.drag(h.place("A2"), h.place("A1"))
+    assert h.s.stats == "Count 2"
+}
