@@ -221,3 +221,13 @@ test "charts and pivot tables follow their cells, also from another tab" {
     assert d.reshape(0, .DeleteCols { at: 2, count: 1 })
     assert d.sheet(t).pivot.is_none() && d.sheet(t).charts[0].series.len() == 1
 }
+
+test "the clock moves what reads it" {
+    let d = Doc.new()
+    let _ = d.type_in(Pos.new(0, 0), "=TODAY()+1")
+    let _ = d.type_in(Pos.new(1, 0), "=A1*2")
+    d.mark_saved()
+    d.tick(100.5)
+    assert d.book.value(Pos.new(1, 0)) == .Num(202.0)
+    assert !d.is_changed()
+}

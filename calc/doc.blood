@@ -90,6 +90,9 @@ pub fn Doc.shown(d: Doc, p: Pos) -> str {
     }
 }
 
+/// Moves the clock. Dates that follow it are not a change to the document.
+pub fn Doc.tick(mut d: Doc, now: f64) { if d.book.tick(now) > 0 { d.rev += 1 } }
+
 /// Whether there are changes since `mark_saved`.
 pub fn Doc.is_changed(d: Doc) -> bool { last_id(d) != d.saved_id }
 

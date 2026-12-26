@@ -754,6 +754,18 @@ pub fn Book.recalc_all(mut s: Book) -> u64 {
     s.recalc(all)
 }
 
+/// Moves the clock and recalculates the formulas that read it.
+pub fn Book.tick(mut s: Book, now: f64) -> u64 {
+    s.now = now
+    let due: Vec<Pos> = []
+    for i in 1..s.formulas.len() {
+        let p = s.formulas[i].pos
+        let timed = s.formulas[i].program.ops.any({ op => op is .Call { func, .. } && (func is .Today | .Now) })
+        if timed && read_cell(s, p).formula.to_u64() == i { due.push(p) }
+    }
+    if due.is_empty() { 0 } else { s.recalc(due) }
+}
+
 /// Puts content in one cell and recalculates.
 pub fn Book.set(mut s: Book, p: Pos, content: Content) -> u64 {
     s.put(p, content)

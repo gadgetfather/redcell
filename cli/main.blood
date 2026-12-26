@@ -48,8 +48,7 @@ enum Stop { Because(str) }
 fn load(path: str) -> calc.Doc needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
     let data = std.sys.Fs.read(path) catch { e => fail Stop.Because(io_text(e)) }
     let d = files.open(data, path) catch { e => fail Stop.Because("$path: ${e.text()}") }
-    d.book.now = today()
-    let _ = d.book.recalc_all()
+    d.tick(today())
     d
 }
 
