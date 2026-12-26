@@ -1,0 +1,170 @@
+/// Draws the logo by following a ray from each point of the icon to the scene in `shapes.blood`.
+namespace logo
+
+/// Half the picture's width. Apple's icon grid leaves a margin: the tile is 824 of 1024 points wide.
+const EDGE: f32 = 1024.0 / 824.0
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn sat(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+/// The slope of the scene at `p`: which way its surface faces.
+fn facing(p: math.Vec3, tiny: bool) -> math.Vec3 {
+    let e: f32 = 0.0015
+    let a = v(1.0, -1.0, -1.0)
+    let b = v(-1.0, -1.0, 1.0)
+    let c = v(-1.0, 1.0, -1.0)
+    let d = v(1.0, 1.0, 1.0)
+    a.scale(scene(p.add(a.scale(e)), tiny).d)
+        .add(b.scale(scene(p.add(b.scale(e)), tiny).d))
+        .add(c.scale(scene(p.add(c.scale(e)), tiny).d))
+        .add(d.scale(scene(p.add(d.scale(e)), tiny).d))
+        .normalize_or_zero()
+}
+
+/// How much of a wide light in direction `l` reaches `p`, from 0 to 1.
+fn lit(p: math.Vec3, l: math.Vec3, tiny: bool) -> f32 {
+    let t: f32 = 0.02
+    let least: f32 = 1.0
+    for _ in 0..40u64 {
+        let d = scene(p.add(l.scale(t)), tiny).d
+        least = lo(least, d * 5.0 / t)
+        if least < 0.005 || t > 1.6 { break }
+        t += std.f32.clamp(d, 0.012, 0.1)
+    }
+    let s = sat(least)
+    s * s * (3.0 - 2.0 * s)
+}
+
+/// How open the space above `p` is.
+fn open(p: math.Vec3, n: math.Vec3, tiny: bool) -> f32 {
+    let shut: f32 = 0.0
+    let weight: f32 = 1.0
+    for i in 1..=5u64 {
+        let h = i.to_f32() * 0.05
+        shut += (h - scene(p.add(n.scale(h)), tiny).d) * weight
+        weight *= 0.75
+    }
+    sat(1.0 - shut * 1.5)
+}
+
+/// A soft rectangular lamp above and to the left, as a reflection sees it.
+fn lamp(r: math.Vec3) -> f32 {
+    if r.z < 0.05 { return 0.0 }
+    let x = r.x / r.z + 0.55
+    let y = r.y / r.z - 1.0
+    let edge = slab(x, y, 0.62, 0.34, 0.12)
+    1.0 - std.f32.smoothstep(-0.1, 0.12, edge)
+}
+
+/// The light that reaches the eye from the scene at (x, y).
+fn shade(x: f32, y: f32, tiny: bool) -> math.Vec3 {
+    let p = v(x, y, 1.25)
+    let near = scene(p, tiny)
+    for _ in 0..140u64 {
+        if near.d < 0.0006 { break }
+        p.z -= near.d * 0.8
+        near = scene(p, tiny)
+    }
+    let n = facing(p, tiny)
+    let key = v(-0.42, 0.72, 0.62).normalize_or_zero()
+    let shadow = lit(p.add(n.scale(0.004)), key, tiny)
+    let air = open(p, n, tiny)
+    let sun = sat(n.dot(key)) * shadow
+    let sky = (0.5 + 0.5 * n.y) * air
+    let rim = 1.0 - sat(n.z)
+    let mirror = v(2.0 * n.z * n.x, 2.0 * n.z * n.y, 2.0 * n.z * n.z - 1.0)
+    let shine = lamp(mirror) * (0.35 + 0.65 * shadow)
+    let edge = rim * rim * rim * air
+    let height = sat(0.5 + 0.5 * y)
+    match near.stuff {
+        .Tile => v(0.0045, 0.0009, 0.0012).lerp(v(0.030, 0.0045, 0.0045), height).scale(0.25 + 0.75 * air * (0.35 + 0.65 * shadow))
+        .Blood => blood(v(1.0, 0.030, 0.012), sun, sky, air, shine, edge)
+        .Pale => blood(v(1.25, 0.62, 0.42), sun, sky, air, shine, edge)
+    }
+}
+
+/// Glossy red that stays saturated in shadow, as light through a cell does.
+fn blood(c: math.Vec3, sun: f32, sky: f32, air: f32, shine: f32, edge: f32) -> math.Vec3 {
+    c.scale(0.04 * air + 1.15 * sun + 0.30 * sky)
+        .add(v(0.07, 0.0, 0.004).scale(0.6 + 0.4 * air))
+        .add(v(1.0, 0.32, 0.24).scale(shine * 0.42))
+        .add(v(1.0, 0.16, 0.10).scale(edge * 0.35))
+}
+
+fn encode(x: f32) -> f32 {
+    let c = 1.0 - std.f32.exp(-1.55 * hi(x, 0.0))
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }
+}
+
+/// One row of straight RGBA pixels. Each is the average of `n` by `n` points.
+fn row(size: u32, j: u32, n: u32) -> Vec<u8> {
+    let tiny = size <= 32
+    let out: Vec<u8> = []
+    let px = 2.0 * EDGE / size.to_f32()
+    for i in 0..size {
+        let sum = math.Vec3.ZERO
+        let cover: f32 = 0.0
+        for s in 0..n * n {
+            let x = (i.to_f32() + ((s % n).to_f32() + 0.5) / n.to_f32()) * px - EDGE
+            let y = EDGE - (j.to_f32() + ((s / n).to_f32() + 0.5) / n.to_f32()) * px
+            let d = outline(x, y)
+            if d < 0.0 {
+                let c = shade(x, y, tiny)
+                // A hairline of light along the top edge, as on Apple's own icons.
+                let line = sat(1.0 + d / 0.012) * sat(y) * 0.10
+                sum = sum.add(v(encode(c.x + line), encode(c.y + line * 0.45), encode(c.z + line * 0.4)))
+                cover += 1.0
+            }
+        }
+        let k = 255.0 / hi(cover, 1.0)
+        out.push(std.f32.round(sum.x * k).to_u8())
+        out.push(std.f32.round(sum.y * k).to_u8())
+        out.push(std.f32.round(sum.z * k).to_u8())
+        out.push(std.f32.round(cover * 255.0 / (n * n).to_f32()).to_u8())
+    }
+    out
+}
+
+/// The icon at `size` by `size` pixels.
+pub fn draw(size: u32) -> image.Image needs { std.tasks.Tasks } requires size > 0 && size <= 2048 {
+    // Small pictures cost little, so they get more points per pixel.
+    let n = std.num.clamp(1024 / size, 3u32, 16u32)
+    let rows: Vec<u32> = []
+    for j in 0..size { rows.push(j) }
+    let lines = std.tasks.par_map(rows.view_of(), |j: u32| -> Vec<u8> { row(size, j, n) })
+    let pixels: Vec<u8> = []
+    for line in move lines { pixels.append_move(move line) }
+    image.Image { w: size, h: size, pixels }
+}
+
+/// The widths of the pictures in a Mac icon.
+pub const ICON_SIZES: [u32; 7] = [16, 32, 64, 128, 256, 512, 1024]
+
+/// A Mac `.icns` file: each picture as a PNG after a four-letter name that says its size.
+pub fn icns(pictures: [image.Image]) -> Vec<u8> fails { image.Error } {
+    let body = std.bytes.Bytes.new()
+    for p in pictures {
+        let png = image.png_encode(p)?
+        // Sizes that serve both an ordinary and a Retina screen have a name for each.
+        let names: Vec<str> = match p.w {
+            16 => ["icp4"]
+            32 => ["icp5", "ic11"]
+            64 => ["ic12"]
+            128 => ["ic07"]
+            256 => ["ic08", "ic13"]
+            512 => ["ic09", "ic14"]
+            1024 => ["ic10"]
+            _ => []
+        }
+        for name in names {
+            body.push_str(name)
+            body.push_u32_be((png.len() + 8).to_u32())
+            body.push_bytes(png)
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("icns")
+    out.push_u32_be((body.len() + 8).to_u32())
+    out.push_bytes(body.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
