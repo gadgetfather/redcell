@@ -12,7 +12,10 @@ int32_t redcell_print_pdf(const uint8_t *pdf, uint64_t len, const uint8_t *title
         NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy];
         // The pages have margins of their own.
         info.topMargin = info.bottomMargin = info.leftMargin = info.rightMargin = 0;
-        NSPrintOperation *run = [doc printOperationForPrintInfo:info scalingMode:kPDFPrintPageScaleToFit autoRotate:YES];
+        // Fitting would shrink every page into the printer's own margins, so only a page that is too big for the paper is fitted.
+        NSSize page = [[doc pageAtIndex:0] boundsForBox:kPDFDisplayBoxMediaBox].size, paper = info.paperSize;
+        BOOL fits = MIN(page.width, page.height) <= MIN(paper.width, paper.height) + 1 && MAX(page.width, page.height) <= MAX(paper.width, paper.height) + 1;
+        NSPrintOperation *run = [doc printOperationForPrintInfo:info scalingMode:fits ? kPDFPrintPageScaleNone : kPDFPrintPageScaleDownToFit autoRotate:YES];
         if (!run) return -1;
         run.jobTitle = [[NSString alloc] initWithBytes:title length:(NSUInteger)title_len encoding:NSUTF8StringEncoding] ?: @"Redcell";
         run.showsPrintPanel = YES;

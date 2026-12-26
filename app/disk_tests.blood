@@ -1,7 +1,10 @@
 namespace redcell
 
 /// Carries out everything the window asked for. Answers false once it asked to quit.
-fn settle(mut s: State) -> bool needs { std.sys.Fs, ui.desktop.Host, mac.Printer } {
+/// A computer with nothing to print with.
+layer NoPrinter: mac.Desk { fn print(_pdf: [u8], _title: [u8]) -> i32 { -1 } }
+
+fn settle(mut s: State) -> bool needs { std.sys.Fs, ui.desktop.Host, mac.Desk } {
     let on = true
     while !s.asks.is_empty() { for a in std.mem.replace(mut s.asks, []) { if !carry_out(mut s, a) { on = false } } }
     on
@@ -20,7 +23,7 @@ fn choose(mut s: State, label: str) {
 fn typed(text: str) -> State { let s = State {}; let _ = s.doc.type_in(at("A1"), text); s }
 
 test "save, open again, and save in place" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory, mac.Printer } {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory, NoPrinter } {
         ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/book.redcell"))
         let s = typed("=6*7")
         tap(mut s, .Do(.Save))
@@ -40,7 +43,7 @@ test "save, open again, and save in place" {
 }
 
 test "unsaved changes are never dropped without asking" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory, mac.Printer } {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory, NoPrinter } {
         let s = typed("precious")
         tap(mut s, .CloseWindow)
         assert settle(mut s)
@@ -61,7 +64,7 @@ test "unsaved changes are never dropped without asking" {
 }
 
 test "a format that loses something asks first, once" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory, mac.Printer } {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory, NoPrinter } {
         ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/a.csv"))
         let s = typed("=1+1")
         tap(mut s, .Do(.Save))
@@ -78,7 +81,7 @@ test "a format that loses something asks first, once" {
 }
 
 test "a file that won't open leaves the window alone" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory, mac.Printer } {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory, NoPrinter } {
         let s = typed("here")
         std.sys.Fs.write_atomic("/bad.xlsx", std.bytes.of_str("PK not really"))?
         for path in ["/bad.xlsx", "/missing.csv"] {
@@ -107,7 +110,7 @@ test "the sheet waits while a question is open" {
 }
 
 test "a PDF is exported, and never becomes the document's file" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory, mac.Printer } {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory, NoPrinter } {
         let s = typed("on paper")
         ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/page.pdf"))
         tap(mut s, .Do(.Export(4)))
@@ -115,7 +118,7 @@ test "a PDF is exported, and never becomes the document's file" {
         let data = std.sys.Fs.read("/page.pdf")?
         assert data.len() > 500 && data[0] == '%' && data[1] == 'P'
         assert s.path.is_none() && s.doc.is_changed() && s.note.starts_with("Exported page.pdf.")
-        // Nothing to print with here, and an empty document: both say so.
+        // No printer, and then an empty document: both say so.
         tap(mut s, .Do(.Print))
         let _ = settle(mut s)
         assert s.dialog.is_some()

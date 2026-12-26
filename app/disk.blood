@@ -74,8 +74,7 @@ fn as_pdf(mut s: State, trouble: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let fonts: Vec<Vec<u8>> = []
     if !odd.is_empty() { for p in files.FONT_PATHS { fonts.push(std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }) } }
     let out = files.print(s.doc, .None, files.plain_name(s.path ?? "Untitled"), fonts) catch { e => { tell(mut s, trouble, [e.text()]); return .None } }
-    let gone = files.missing_letters(odd, files.open_fonts(fonts))
-    if !gone.is_empty() { s.note = " It shows a question mark for letters that no font here has: $gone" }
+    for t in files.letter_losses(odd, fonts) { s.note.push(" "); s.note.push(t) }
     .Some(out)
 }
 
@@ -141,7 +140,7 @@ fn finish_save(mut s: State, path: str, then: Option<Next>) needs { std.sys.Fs }
 priv const EXPORTS: [str; 5] = ["xlsx", "csv", "json", "md", "pdf"]
 
 /// Carries out a request that needs files or a file window. Answers false when the app should quit.
-fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, mac.Printer } {
+fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, mac.Desk } {
     match a {
         .Command(.Save) => save(mut s, false, .None)
         .Command(.SaveAs) => save(mut s, true, .None)
@@ -154,7 +153,7 @@ fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, 
         .Command(.Print) => {
             if as_pdf(mut s, "Redcell can't print this.") is .Some(data) {
                 let title = files.plain_name(s.path ?? "Untitled")
-                if mac.Printer.print_pdf(data, std.bytes.of_str(title)) < 0 { tell(mut s, "The print window didn't open.", ["Export a PDF and print that instead."]) }
+                if mac.Desk.print(data, std.bytes.of_str(title)) < 0 { tell(mut s, "The print window didn't open.", ["Export a PDF and print that instead."]) }
             }
         }
         .Save { path, then } => { s.agreed = path.clone(); finish_save(mut s, path, then) }

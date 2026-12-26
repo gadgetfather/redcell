@@ -2,7 +2,7 @@
 namespace redcell
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.Printer } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.Printer, mac.Desk.Live } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.

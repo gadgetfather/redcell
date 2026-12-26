@@ -11,6 +11,15 @@ pub extern service Bar {
     fn next() -> i32 = "redcell_menu_next"
 }
 
+/// What the app prints with. Tests put their own in its place, so none waits for a person.
+pub service Desk {
+    fn print(pdf: [u8], title: [u8]) -> i32
+}
+
+pub layer Desk.Live: Desk needs { Printer } {
+    fn print(pdf: [u8], title: [u8]) -> i32 { Printer.print_pdf(pdf, title) }
+}
+
 pub extern service Printer {
     @target(os = "macos", os = "linux")
     fn print_pdf(pdf: [u8], title: [u8]) -> i32 = "redcell_print_pdf"

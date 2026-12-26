@@ -33,9 +33,20 @@ pub fn odd_letters(pages: Vec<calc.Page>) -> Vec<u32> {
 }
 
 /// The letters none of the fonts has. They print as a question mark.
-pub fn missing_letters(odd: Vec<u32>, fonts: Vec<TrueType>) -> str {
+fn missing_letters(odd: Vec<u32>, fonts: Vec<TrueType>) -> str {
     let out: str = ""
     for c in odd { if fonts.all({ f => f.glyph(c) == 0 }) { out.push_scalar(c) } }
+    out
+}
+
+/// What a PDF with these letters doesn't show as it should, in sentences.
+pub fn letter_losses(odd: Vec<u32>, fonts: Vec<Vec<u8>>) -> Vec<str> {
+    let out: Vec<str> = []
+    let gone = missing_letters(odd, open_fonts(fonts))
+    if !gone.is_empty() { out.push("No font here has these letters, so they print as question marks: $gone") }
+    // Each letter is drawn alone, from left to right.
+    if odd.any({ c => (c >= 0x590 && c < 0x8ff) || (c >= 0xfb1d && c < 0xfeff) }) { out.push("Arabic and Hebrew print in the wrong direction and unjoined for now.") }
+    if odd.any({ c => (c >= 0x900 && c < 0xdff) || (c >= 0xf00 && c < 0x109f) || (c >= 0x1780 && c < 0x17ff) }) { out.push("Hindi and other scripts with joined letters print some of them apart for now.") }
     out
 }
 

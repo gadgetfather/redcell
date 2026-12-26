@@ -85,8 +85,7 @@ fn dropped(d: calc.Doc, path: str) -> Vec<str> needs { std.sys.Fs } {
     let out = d.losses.clone()
     if files.kind_of(path) is .Some(kind) { for t in files.save_losses(d, kind) { out.push(t.clone()) } }
     if files.kind_of(path) is .Some(.Pdf) {
-        let gone = files.missing_letters(files.odd_letters(d.pages(calc.Paper {}, .None)), files.open_fonts(extra_fonts(d, .None)))
-        if !gone.is_empty() { out.push("No font here has these letters, so they print as question marks: $gone") }
+        for t in files.letter_losses(files.odd_letters(d.pages(calc.Paper {}, .None)), extra_fonts(d, .None)) { out.push(t.clone()) }
     }
     out
 }
