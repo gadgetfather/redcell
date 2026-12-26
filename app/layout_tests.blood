@@ -1,0 +1,41 @@
+/// The window at many sizes: everything has to stay inside it and out from under macOS's own buttons.
+namespace redcell
+
+/// macOS draws its close, minimize and zoom buttons here, over the window.
+priv const LIGHTS: (f32, f32) = (80.0, 32.0)
+
+priv fn shown_at(s: State, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.open<Msg>(1024, w, h)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
+    move scene
+}
+
+test "the toolbar fits, and leaves room for the window's own buttons" {
+    let page = ui.key("root").child("page")
+    for w in [600.0f32, 640.0, 699.0, 700.0, 735.0, 819.0, 820.0, 1180.0, 1470.0, 2560.0] {
+        let scene = shown_at(State {}, w, 700.0)
+        let last: f32 = 0.0
+        for id in [page.child("menubar").child("View"), page.child("tools").child("align"), page.child("tools").child("undo"), page.child("tools").child("find"), page.child("menubar").child("File")] {
+            // Buttons that made room are not there at all.
+            let Some(r) = scene.rect_of(id) else { continue }
+            assert r.right() <= w - 4.0
+            assert r.w > 20.0
+            assert r.x >= LIGHTS.0 || r.y >= LIGHTS.1
+            last = std.num.max(last, r.right())
+        }
+        assert last > 300.0
+        let grid = scene.rect_of(grid_id()) ?? ui.Rect.zero()
+        assert grid.w == w
+        assert grid.bottom() <= 700.0 - 30.0
+    }
+}
+
+test "panels stay inside a small window" {
+    for p in [Panel.Find, .Highlight, .Input, .Pivot] {
+        let scene = shown_at(State { panel: p }, 600.0, 400.0)
+        let r = scene.rect_of(ui.key("root").child("page").child("body").child("panel")) ?? ui.Rect.zero()
+        assert r.w > 200.0
+        assert r.right() <= 600.5
+    }
+}

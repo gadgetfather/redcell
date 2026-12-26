@@ -6,15 +6,18 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.
-        let s = State { still: std.os.args().contains("--headless-render") }
+        let args = std.os.args()
+        let s = State { still: args.contains("--headless-render"), dark: args.contains("--dark") }
+        let size = window_size(args)
         s.doc.tick(clock_now())
-        if file_argument(std.os.args()) is .Some(path) { open_path(mut s, path) }
+        if file_argument(args) is .Some(path) { open_path(mut s, path) }
+        if after(args, "--show") is .Some(name) { pose(mut s, name) }
         let started = false
         let ticked = clock_now()
         while r.next(mut s, { s, mut shell =>
             let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
             shell.window_with(ui.app.MAIN, "$name${if s.doc.is_changed() { " (edited)" } else { "" }}", ui.app.WindowSpec {
-                kind: .Standard { initial_size: ui.app.Size.new(1180.0, 760.0), min: .Some(ui.app.Size.new(640.0, 400.0)), close: if s.still { .Close } else { .Ask } }
+                kind: .Standard { initial_size: size, min: .Some(ui.app.Size.new(600.0, 400.0)), close: if s.still { .Close } else { .Ask } }
                 theme: if s.dark { .Dark } else { .Light }
             })
             if !s.still { shell.on_close(.CloseWindow) }
@@ -49,8 +52,38 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
 fn file_argument(args: Vec<str>) -> Option<str> {
     let i: u64 = 0
     while i < args.len() {
+        if args[i] == "--dark" { i += 1; continue }
         if args[i].starts_with("-") { i += 2; continue }
         return .Some(args[i].clone())
     }
     .None
+}
+
+fn after(args: Vec<str>, flag: str) -> Option<str> {
+    for i in 1..args.len() { if args[i - 1] == flag { return .Some(args[i].clone()) } }
+    .None
+}
+
+/// The window's size, or the one in `--size 735x856`.
+fn window_size(args: Vec<str>) -> ui.app.Size {
+    if after(args, "--size") is .Some(t) {
+        let parts = t.split("x")
+        let w = std.num.parse_f64(parts[0]) ?? 1180.0
+        let h = (if parts.len() > 1 { std.num.parse_f64(parts[1]) ?? 760.0 } else { 760.0 })
+        return ui.app.Size.new(std.num.clamp(w, 200.0, 8000.0).to_f32(), std.num.clamp(h, 200.0, 8000.0).to_f32())
+    }
+    ui.app.Size.new(1180.0, 760.0)
+}
+
+/// Opens a menu or panel by name, so a picture can show it: `--show File` or `--show Chart`.
+fn pose(mut s: State, name: str) {
+    let menus: [(str, MenuKind); 14] = [
+        ("File", .File), ("Edit", .Edit), ("Insert", .Insert), ("FormatMenu", .FormatMenu), ("Data", .Data), ("View", .View), ("Format", .Format)
+        ("Size", .Size), ("Ink", .Ink), ("Fill", .Fill), ("Border", .Border), ("Align", .Align), ("Cell", .Cell), ("Tab", .Tab)
+    ]
+    for m in menus { if m.0 == name { s.menu = .Some(MenuAt { kind: m.1, x: 120.0, y: 100.0 }) } }
+    let panels: [(str, Panel); 4] = [("Find", .Find), ("Highlight", .Highlight), ("Input", .Input), ("Pivot", .Pivot)]
+    for p in panels { if p.0 == name { s.panel = p.1 } }
+    if name == "Chart" && !s.sheet().charts.is_empty() { let id = s.sheet().charts[0].id; pick_chart(mut s, .Some(id)); s.panel = .Chart }
+    if name == "Unsaved" { let _ = s.doc.type_in(s.cursor, "Changed"); leave(mut s, .Quit) }
 }

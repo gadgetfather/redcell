@@ -1,9 +1,15 @@
 /// The window around the grid: toolbar, formula bar, tabs, menus and panels.
 namespace redcell
 
-const TOOL_H: f32 = 42.0
+/// Left empty for macOS, which puts its close, minimize and zoom buttons over the window's top and
+/// lets the window be dragged by it.
+const TITLE_H: f32 = 32.0
+const MENU_H: f32 = 30.0
+const TOOL_H: f32 = 40.0
 const BAR_H: f32 = 32.0
 const TABS_H: f32 = 32.0
+/// Everything but the grid and the panel beside it.
+const FRAME_H: f32 = TITLE_H + MENU_H + TOOL_H + BAR_H + TABS_H
 const PANEL_W: f32 = 270.0
 
 fn theme_of(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
@@ -18,10 +24,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         shortcuts(mut v)
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            draw_tools(s, mut v, c)
+            draw_title(s, mut v, c)
+            draw_menus(s, mut v, c)
+            draw_tools(s, mut v, c, w)
             draw_bar(s, mut v, c)
-            v.row("body", ui.Box { w: .Fill, h: .Fixed(std.num.max(h - TOOL_H - BAR_H - TABS_H, 0.0)) }) { mut v =>
-                draw_grid(s, mut v, std.num.max(w - side, 80.0), std.num.max(h - TOOL_H - BAR_H - TABS_H, 60.0))
+            v.row("body", ui.Box { w: .Fill, h: .Fixed(std.num.max(h - FRAME_H, 0.0)) }) { mut v =>
+                draw_grid(s, mut v, std.num.max(w - side, 80.0), std.num.max(h - FRAME_H, 60.0))
                 if !(s.panel is .None) { draw_panel(s, mut v, c) }
             }
             draw_tabs(s, mut v, c)
@@ -100,34 +108,62 @@ fn format_name(s: calc.Style) -> str {
     }
 }
 
-priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors) {
+priv fn draw_title(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
+    let st = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center) })
+    v.row("title", ui.Box { w: .Fill, h: .Fixed(TITLE_H), align: .Center, justify: .Center, pad: ui.Insets.xy(84.0, 0.0) }) { mut v =>
+        v.text("name", if s.doc.is_changed() { "$name (edited)" } else { name }, st)
+    }
+}
+
+priv const MENUS: [(MenuKind, str, f32); 6] = [(.File, "File", 44.0), (.Edit, "Edit", 44.0), (.Insert, "Insert", 54.0), (.FormatMenu, "Format", 60.0), (.Data, "Data", 48.0), (.View, "View", 48.0)]
+
+priv fn draw_menus(s: State, mut v: ui.View<Msg>, c: Colors) {
+    v.row("menubar", ui.Box { w: .Fill, h: .Fixed(MENU_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let x: f32 = 8.0
+        for m in MENUS { tool(mut v, c, mut x, m.1, m.1, m.2, is_open(s, m.0), 0, .Menu(MenuAt { kind: m.0, x, y: TITLE_H + MENU_H - 2.0 })) }
+    }
+}
+
+/// A toolbar button with a picture.
+priv fn icon(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str, label: str, symbol: str, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 6.0, color: .Some(c.text), hover_bg: .Some(c.hover), bg: .Some(c.panel) })
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.system_symbol("icon", symbol, 18.0, 13.0, 1, .StyleInk)
+    }
+    x += 30.0
+}
+
+/// The formatting buttons. In a narrow window the ones that menus also have make room.
+priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
     let look = s.doc.style(s.cursor)
     let line = v.style(ui.Style { bg: .Some(c.panel) })
+    let y = TITLE_H + MENU_H + TOOL_H - 4.0
     v.row("tools", ui.Box { w: .Fill, h: .Fixed(TOOL_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: line }) { mut v =>
         let x: f32 = 8.0
-        let menus: [(MenuKind, str, f32); 5] = [(.File, "File", 44.0), (.Edit, "Edit", 44.0), (.Insert, "Insert", 52.0), (.Data, "Data", 46.0), (.View, "View", 48.0)]
-        for m in menus {
-            tool(mut v, c, mut x, m.1, m.1, m.2, is_open(s, m.0), 0, .Menu(MenuAt { kind: m.0, x, y: TOOL_H - 4.0 }))
-        }
-        split(mut v, c, mut x, "s1")
-        tool(mut v, c, mut x, "undo", "\u{21B6}", 28.0, false, 0, .Do(.Undo))
-        tool(mut v, c, mut x, "redo", "\u{21B7}", 28.0, false, 0, .Do(.Redo))
+        icon(mut v, c, mut x, "undo", "Undo", "arrow.counterclockwise", .Do(.Undo))
+        icon(mut v, c, mut x, "redo", "Redo", "arrow.clockwise", .Do(.Redo))
         split(mut v, c, mut x, "s2")
-        tool(mut v, c, mut x, "format", "${format_name(look)} \u{25BE}", 118.0, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y: TOOL_H - 4.0 }))
-        tool(mut v, c, mut x, "less", ".0", 28.0, false, 0, .Do(.FewerDecimals))
-        tool(mut v, c, mut x, "more", ".00", 32.0, false, 0, .Do(.MoreDecimals))
+        tool(mut v, c, mut x, "format", "${format_name(look)} \u{25BE}", if w < 700.0 { 100.0 } else { 118.0 }, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y }))
+        if w >= 700.0 {
+            tool(mut v, c, mut x, "less", ".0", 28.0, false, 0, .Do(.FewerDecimals))
+            tool(mut v, c, mut x, "more", ".00", 32.0, false, 0, .Do(.MoreDecimals))
+        }
         split(mut v, c, mut x, "s3")
         tool(mut v, c, mut x, "bold", "B", 28.0, look.bold, ui.FACE_BOLD, .Do(.Bold))
         tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ui.FACE_USER, .Do(.Italic))
         tool(mut v, c, mut x, "underline", "U", 28.0, look.underline, 0, .Do(.Underline))
-        tool(mut v, c, mut x, "size", "${text_size(look).to_u32()} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y: TOOL_H - 4.0 }))
-        tool(mut v, c, mut x, "ink", "Text \u{25BE}", 52.0, is_open(s, .Ink), 0, .Menu(MenuAt { kind: .Ink, x, y: TOOL_H - 4.0 }))
-        tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y: TOOL_H - 4.0 }))
-        tool(mut v, c, mut x, "border", "Borders \u{25BE}", 76.0, is_open(s, .Border), 0, .Menu(MenuAt { kind: .Border, x, y: TOOL_H - 4.0 }))
-        tool(mut v, c, mut x, "align", "Align \u{25BE}", 60.0, is_open(s, .Align), 0, .Menu(MenuAt { kind: .Align, x, y: TOOL_H - 4.0 }))
-        split(mut v, c, mut x, "s4")
-        tool(mut v, c, mut x, "filter", "Filter", 50.0, s.sheet().filter.is_some(), 0, .Do(.Filter))
-        tool(mut v, c, mut x, "find", "Find", 44.0, s.panel is .Find, 0, .Do(.Find))
+        tool(mut v, c, mut x, "size", "${text_size(look).to_u32()} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y }))
+        tool(mut v, c, mut x, "ink", "Text \u{25BE}", 52.0, is_open(s, .Ink), 0, .Menu(MenuAt { kind: .Ink, x, y }))
+        tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y }))
+        tool(mut v, c, mut x, "border", "Borders \u{25BE}", 76.0, is_open(s, .Border), 0, .Menu(MenuAt { kind: .Border, x, y }))
+        tool(mut v, c, mut x, "align", "Align \u{25BE}", 60.0, is_open(s, .Align), 0, .Menu(MenuAt { kind: .Align, x, y }))
+        if w >= 820.0 {
+            split(mut v, c, mut x, "s4")
+            tool(mut v, c, mut x, "filter", "Filter", 50.0, s.sheet().filter.is_some(), 0, .Do(.Filter))
+            tool(mut v, c, mut x, "find", "Find", 44.0, s.panel is .Find, 0, .Do(.Find))
+        }
     }
 }
 
@@ -252,6 +288,13 @@ priv fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             act("Show hidden rows and columns", "", .ShowHidden), gap()
             Item { on: s.dark, ..act("Dark", "", .Dark) }
         ]
+        .FormatMenu => [
+            Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
+            Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
+            act("More decimals", "\u{2318}]", .MoreDecimals), act("Fewer decimals", "\u{2318}[", .FewerDecimals), gap()
+            act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge), gap()
+            act("Highlight cells\u{2026}", "", .Panel(.Highlight))
+        ]
         .Format => [
             Item { on: look.format is .General, ..act("Automatic", "", .Format(.General)) }, Item { on: look.format is .Number, ..act("Number", "1,234.50", .Format(.Number)) }
             Item { on: look.format is .Percent, ..act("Percent", "12%", .Format(.Percent)) }, gap()
@@ -373,8 +416,8 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
 priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let field = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
-    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .None => "" }
+    let field = field_style(mut v, c)
+    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .None => "" }
     v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
             v.text("title", name, title)
@@ -386,13 +429,61 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
                 v.field("find", "Find", s.find.text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field }, { move t => .FindText(t) })
                 v.on_key(.Enter, ui.Mods {}, .FindNext)
                 v.field("with", "Replace with", s.with, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field }, { move t => .WithText(t) })
-                ui.kit.switch(mut v, "case", "Match case", s.find.match_case, .FindCase, theme_of(s.dark))
+                tick(mut v, c, "case", "Match case", s.find.match_case, .FindCase)
                 let st = ui.kit.ButtonStyle { fill: true }
                 ui.kit.button(mut v, "next", "Find next", st, theme_of(s.dark), .FindNext)
                 ui.kit.button(mut v, "one", "Replace", st, theme_of(s.dark), .ReplaceOne)
                 ui.kit.button(mut v, "all", "Replace all", st, theme_of(s.dark), .ReplaceAll)
             }
+            .Chart => draw_chart_panel(s, mut v, c)
             _ => {}
         }
+    }
+}
+
+fn field_style(mut v: ui.View<Msg>, c: Colors) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
+}
+
+/// A box to tick, with its label.
+fn tick(mut v: ui.View<Msg>, c: Colors, key: str, label: str, on: bool, move msg: Msg) {
+    let row = v.style(ui.Style { radius: 6.0, hover_bg: .Some(c.hover), bg: .Some(c.panel) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        let box = v.style(ui.Style {
+            radius: 4.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.muted }), bg: .Some(if on { c.accent } else { c.page })
+            color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center)
+        })
+        v.text_box("box", if on { "\u{2713}" } else { "" }, .Fixed(16.0), .Fixed(16.0), box)
+        v.text("label", label, ui.StyleId.none())
+    }
+}
+
+/// A small heading inside a panel.
+fn section(mut v: ui.View<Msg>, c: Colors, title: str) {
+    v.text(title, title, v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }))
+}
+
+/// One of a few things to choose from.
+struct Pick { label: str, on: bool, msg: Msg }
+
+/// Buttons in rows, for picking one or some of a few things.
+fn choices(mut v: ui.View<Msg>, c: Colors, key: str, across: u64, list: Vec<Pick>) {
+    let room = PANEL_W - 28.0
+    let w = (room - 6.0 * (across - 1).to_f32()) / across.to_f32()
+    let i: u64 = 0
+    while i < list.len() {
+        v.row_at(key, i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0 }) { mut v =>
+            for k in i..std.num.min(i + across, list.len()) {
+                let on = list[k].on
+                let st = v.style(ui.Style {
+                    radius: 6.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.edge }), font: ui.Font.aligned(12.5, if on { ui.FACE_MEDIUM } else { 0 }, .Center)
+                    color: .Some(if on { c.accent } else { c.text }), bg: .Some(if on { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover)
+                })
+                v.button_box("c$k", list[k].label, .Fixed(w), .Fixed(28.0), st, list[k].msg.clone())
+            }
+        }
+        i += across
     }
 }
