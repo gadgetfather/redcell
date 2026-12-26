@@ -160,9 +160,21 @@ fn finish(mut d: calc.Doc, p: Pack) {
 
 /// Names that stand for cells or a number are put into formulas directly. Others stay, and the
 /// formulas that use them keep their values.
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.02 }
+
+/// Whether margins are the ones that Excel or LibreOffice gives every sheet, in inches.
+priv fn usual_margins(n: Node) -> bool {
+    let (l, r, t, b) = (n.num("left") ?? 0.7, n.num("right") ?? 0.7, n.num("top") ?? 0.75, n.num("bottom") ?? 0.75)
+    let usual: [(f64, f64); 5] = [(0.7, 0.75), (0.75, 1.0), (0.7875, 1.05), (0.7875, 0.7875), (0.7, 0.7875)]
+    for x in usual { if near(l, x.0) && near(r, x.0) && near(t, x.1) && near(b, x.1) { return true } }
+    false
+}
+
 priv fn read_names(mut p: Pack, book: Node) {
     for n in book.at("definedNames").kids {
         let name = std.text.lower(n.attr("name"))
+        if name == "_xlnm.print_area" { p.lose("Print areas") }
+        if name == "_xlnm.print_titles" { p.lose("Rows and columns that repeat on each page") }
         if name.starts_with("_xlnm.") || name.is_empty() || n.has("localSheetId") { continue }
         let body = n.text.trim()
         let plain = number_of(body).is_some()
@@ -273,10 +285,12 @@ fn builtin_code(id: u64) -> str {
 }
 
 /// Puts what a `font`, `fill` or `border` element says into a style.
-priv fn Pack.font(p: Pack, mut s: calc.Style, n: Node) {
+priv fn Pack.font(mut p: Pack, mut s: calc.Style, n: Node) {
     if n.kid("b") is .Some(k) { s.bold = k.flag("val", true) }
     if n.kid("i") is .Some(k) { s.italic = k.flag("val", true) }
     if n.kid("strike") is .Some(k) { s.strike = k.flag("val", true) }
+    if n.kid("vertAlign") is .Some(k) && k.attr("val") != "baseline" { p.lose("Raised and lowered text") }
+    if n.kid("u") is .Some(k) && k.attr("val").starts_with("double") { p.lose("Double underlines, which show as single ones") }
     if n.kid("u") is .Some(k) { s.underline = k.attr("val") != "none" }
     if n.kid("color") is .Some(k) {
         // The theme's own text color follows light and dark.
@@ -348,6 +362,7 @@ priv fn read_styles(mut d: calc.Doc, mut p: Pack, path: str) fails { Error } {
                 _ => {}
             }
             if (a.num("textRotation") ?? 0.0) != 0.0 { p.lose("Rotated text, which shows upright") }
+            if a.flag("shrinkToFit", false) { p.lose("Text that shrinks to fit its cell") }
             if (a.num("indent") ?? 0.0) != 0.0 { p.lose("Indents") }
         }
         p.looks.push(d.book.look_of(s))
@@ -391,7 +406,14 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
             "worksheet" => {}
             "sheetData" => if t.kind is .StartTag { read_cells(mut d, mut p, mut r, mut rows, tab, s.rows.normal)? }
             // Fitting to a number of pages is off unless the first of these says so.
-            "sheetPr" => fits = r.node(t, 0)?.at("pageSetUpPr").num("fitToPage") == .Some(1.0)
+            "sheetPr" => {
+                let n = r.node(t, 0)?
+                fits = n.at("pageSetUpPr").num("fitToPage") == .Some(1.0)
+                if n.kid("tabColor").is_some() { p.lose("Colors on sheet tabs") }
+            }
+            "pageMargins" => { let n = r.node(t, 0)?; if !usual_margins(n) { p.lose("Page margins") } }
+            "headerFooter" => { let n = r.node(t, 0)?; if n.kids.any({ k => !k.text.trim().is_empty() }) { p.lose("Page headers and footers") } }
+            "rowBreaks" | "colBreaks" => { if !r.node(t, 0)?.kids.is_empty() { p.lose("Page breaks set by hand") } }
             "pageSetup" => {
                 let n = r.node(t, 0)?
                 for p in calc.PAPERS { if n.num("paperSize") == .Some(p.excel.to_f64()) { s.page.paper = p.kind } }
@@ -401,6 +423,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
             "sheetViews" => {
                 let views = r.node(t, 0)?
                 s.zoom = percent(views.at("sheetView").num("zoomScale") ?? 100.0)
+                if !views.at("sheetView").flag("showGridLines", true) { p.lose("Hidden gridlines, which show") }
                 let pane = views.at("sheetView/pane")
                 if pane.attr("state") == "frozen" || pane.attr("state") == "frozenSplit" {
                     s.frozen_cols = std.num.clamp(pane.num("xSplit") ?? 0.0, 0.0, 1000.0).to_u32()
@@ -461,7 +484,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     for l in links {
         match l.kind {
             "comments" => if s.comments.is_empty() { read_notes(mut s, p.tree(l.path)?, tab) }
-            "table" => p.lose("Table styles")
+            "table" => p.lose("Excel tables, which become plain cells")
             "pivotTable" => p.lose("Pivot tables, which keep their values")
             "threadedComment" => {
                 let people: Option<Node> = .None
@@ -831,6 +854,8 @@ priv fn read_chart(d: calc.Doc, mut p: Pack, root: Node, tab: u32) -> Option<cal
         }
         if plot.name.contains("3D") || plot.name == "doughnutChart" { p.lose("3D and ring charts, which show as flat ones") }
         if out.is_some() { p.lose("Charts that mix two kinds, which show only the first"); break }
+        for axis in chart.at("plotArea").kids { if axis.name.ends_with("Ax") && axis.kid("title").is_some() { p.lose("Names of chart axes") } }
+        if plot.at("grouping").attr("val") == "percentStacked" { p.lose("Charts stacked to 100%, which show stacked amounts") }
         let grouping = plot.at("grouping").attr("val")
         let c = calc.Chart { id: 0, kind, title: deep_text(chart.at("title")), stacked: grouping == "stacked" || grouping == "percentStacked" }
         for s in plot.kids {

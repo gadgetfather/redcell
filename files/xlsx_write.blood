@@ -46,7 +46,7 @@ priv fn put_part(mut z: zip.Archive, path: str, b: std.bytes.Bytes) fails { Erro
     z.put(path, b.view_of(), .Deflated) catch { e => fail Error.Refused("This document is too large for an Excel file ($path: $e).") }
 }
 
-pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
+fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
     let z = zip.Archive.new()
     let styles = Styles {}
     let strings = Strings {}
@@ -54,7 +54,7 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
     let types = std.bytes.Bytes.new()
     types.push_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>")
     let spread = "application/vnd.openxmlformats-officedocument.spreadsheetml"
-    types.push_str("<Override PartName=\"/xl/workbook.xml\" ContentType=\"$spread.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"$spread.styles+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"$spread.sharedStrings+xml\"/>")
+    types.push_str("<Override PartName=\"/xl/workbook.xml\" ContentType=\"${match kind { .Xlsm => "application/vnd.ms-excel.sheet.macroEnabled.main+xml", .Xltx => "$spread.template.main+xml", _ => "$spread.sheet.main+xml" }}\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"$spread.styles+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"$spread.sharedStrings+xml\"/>")
     let book = std.bytes.Bytes.new()
     book.push_str("$HEAD<workbook xmlns=\"$MAIN\" xmlns:r=\"$REL\"><workbookPr/><bookViews><workbookView activeTab=\"${tabs.index_of(d.visible_tabs()[0]) ?? 0}\"/></bookViews><sheets>")
     let rels = std.bytes.Bytes.new()

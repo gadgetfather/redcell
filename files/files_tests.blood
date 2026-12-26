@@ -77,7 +77,7 @@ test "formulas that fill cells keep doing so in every file that can say it" {
     let d = calc.Doc.new()
     let put = [("A1", "pear"), ("A2", "fig"), ("A3", "apple"), ("B1", "$$3.00"), ("B2", "$$1.00"), ("B3", "$$2.00"), ("D1", "=SORT(FILTER(A1:B3,B1:B3>1))"), ("G1", "=LET(x,A2,big,2,x&big)"), ("H1", "=SUM(IF(A1:A3=\"fig\",10,1))")]
     for c in put { let _ = d.type_in(calc.parse_pos(c.0) ?? calc.Pos.new(0, 0), c.1) }
-    let book = write_xlsx(d)?
+    let book = write_xlsx(d, .Xlsx)?
     for again in [open(book, "a.xlsx")?, open(write_json(d), "a.redcell")?] {
         let shown: str = ""
         for c in ["D1", "E1", "D2", "E2", "D3", "G1", "H1"] { shown.push(again.shown(calc.parse_pos(c) ?? calc.Pos.new(0, 0))); shown.push(" ") }
