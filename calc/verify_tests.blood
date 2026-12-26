@@ -237,3 +237,73 @@ test "formulas that fill cells end the same step by step as from nothing" {
         good
     }
 }
+
+/// A formula that reads single cells, so that it has the same value wherever they lie.
+priv fn draw_reader(mut t: std.Tape) -> Content {
+    let a = draw_pos(mut t).name()
+    let b = draw_pos(mut t).name()
+    match t.pick(5) {
+        0 => .Num(t.pick(9).to_f64())
+        1 => .Formula("=$a+1")
+        2 => .Formula("=$$${a[0..1]}$$${a[1..2]}*2-$b")
+        3 => .Formula("=IF('Sheet 1'!$a>3,$b,SUM($a:$a))")
+        _ => .Text("word")
+    }
+}
+
+priv fn draw_doc(mut t: std.Tape) -> Doc {
+    let d = Doc.new()
+    for _i in 0..t.pick(14) + 2 {
+        let p = draw_pos(mut t)
+        let content = draw_reader(mut t)
+        let _ = d.put_all([(p, content)])
+    }
+    d
+}
+
+test "cells that move keep every formula's value, on this tab and on another" {
+    verify.property(seed: 41, trials: 300) { mut t =>
+        let d = draw_doc(mut t)
+        let _ = d.add_tab("It's two")
+        let before = d.book.clone()
+        let from = Area.of(draw_pos(mut t), draw_pos(mut t))
+        // Past the cells in use, so that nothing is written over.
+        let to = Pos.on(if t.bool() { 1 } else { 0 }, SPAN.to_u32() + 3 + t.pick(4).to_u32(), t.pick(9).to_u32())
+        if d.move_cells(from, to, false).is_none() { return false }
+        for r in 0..SPAN.to_u32() { for c in 0..SPAN.to_u32() {
+            let p = Pos.new(r, c)
+            let q = if from.contains(p) { landed(p, from, to) ?? p } else { p }
+            if before.value(p) != d.book.value(q) { return false }
+            if q != p && !d.book.is_blank(p) { return false }
+        } }
+        let _ = d.undo()
+        same(d.book, before)
+    }
+}
+
+test "rows and columns that move keep every formula's value, and undo is one step" {
+    verify.property(seed: 43, trials: 300) { mut t =>
+        let d = draw_doc(mut t)
+        let before = d.book.clone()
+        let cols = t.bool()
+        let n = t.pick(3).to_u32() + 1
+        let at = t.pick(5).to_u32()
+        let to = t.pick(9).to_u32()
+        let area = whole_lines(0, cols, n, at)
+        let Some(now) = d.move_lines(area, to) else { return to >= at && to <= at + n && same(d.book, before) }
+        let new = if cols { now.c0 } else { now.r0 }
+        // Where each line should be: the moved ones at `new`, and the others in their old order.
+        let order: Vec<u32> = []
+        for x in 0..20u32 { if x < at || x >= at + n { order.push(x) } }
+        for r in 0..SPAN.to_u32() { for c in 0..SPAN.to_u32() {
+            let x = if cols { c } else { r }
+            let y = if x >= at && x < at + n { new + (x - at) } else {
+                let i = (order.index_of(x) ?? 0).to_u32()
+                if i < new { i } else { i + n }
+            }
+            if before.value(Pos.new(r, c)) != d.book.value(if cols { Pos.new(r, y) } else { Pos.new(y, c) }) { return false }
+        } }
+        let _ = d.undo()
+        same(d.book, before)
+    }
+}

@@ -73,6 +73,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
                 "Return, or just type: edit the cell. Escape: leave it as it was."
                 "Tab and the arrow keys: move. Hold shift to select, or \u{2318} to jump to the edge of the data."
                 "\u{2318}-click: select separate cells, rows or columns."
+                "Drag the outline of selected cells to move them, with \u{2325} to copy. Drag the letters or numbers of selected columns or rows to move those."
                 "\u{2318}C, \u{2318}X, \u{2318}V: copy, cut, paste. \u{21E7}\u{2318}V: paste only the values."
                 "\u{2318}Z, \u{21E7}\u{2318}Z: undo, redo. \u{2318}F: find."
                 "\u{2318}B, \u{2318}I, \u{2318}U: bold, italic, underline. \u{2318}] and \u{2318}[: more and fewer decimals."

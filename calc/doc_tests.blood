@@ -392,3 +392,26 @@ test "cutting merged cells within a sheet moves the merge" {
     let _ = d.undo()
     assert d.sheet(0).merges == [span("A1", "B1")]
 }
+
+test "what belongs to cells goes with them when they move" {
+    let d = Doc.new()
+    for c in [("A1", "1"), ("B1", "2"), ("C1", "3"), ("E1", "=SUM(A1:C1)&$$B$$1"), ("E2", "=SUM(B:B)")] { let _ = d.type_in(parse_pos(c.0) ?? Pos.new(0, 0), c.1) }
+    let b = Area { r0: 0, c0: 1, r1: (MAX_ROWS - 1).to_u32(), c1: 1 }
+    let s = d.layout(0)
+    s.cols.resize(1, 1, 33.0)
+    s.col_looks = [(1, d.book.look_of(Style { bold: true }))]
+    s.inputs = [InputRule { area: Area.of(Pos.new(0, 1), Pos.new(3, 1)), accept: .Checkbox }]
+    s.charts = [Chart { series: [Series { values: Area.of(Pos.new(0, 1), Pos.new(3, 1)) }], ..d.new_chart(b, .Column) }]
+    s.frozen_cols = 1
+    let _ = d.set_sheet(0, s, b)
+    assert d.move_lines(b, 0) == .Some(Area { c0: 0, c1: 0, ..b })
+    assert d.shown(Pos.new(0, 0)) == "2" && d.shown(Pos.new(0, 1)) == "1"
+    assert d.book.content(Pos.new(1, 4)) == .Formula("=SUM(A:A)")
+    let s = d.layout(0)
+    assert s.cols.size(0) == 33.0 && s.cols.size(1) == 100.0 && s.frozen_cols == 1
+    assert d.style(Pos.new(9, 0)).bold && !d.style(Pos.new(9, 1)).bold
+    assert s.inputs.len() == 1 && s.inputs[0].area == Area.of(Pos.new(0, 0), Pos.new(3, 0))
+    assert s.charts[0].series[0].values == Area.of(Pos.new(0, 0), Pos.new(3, 0))
+    let _ = d.undo()
+    assert d.shown(Pos.new(0, 0)) == "1" && d.layout(0).cols.size(1) == 33.0
+}

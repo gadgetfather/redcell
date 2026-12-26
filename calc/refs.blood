@@ -114,6 +114,15 @@ pub enum Move {
     InsertCols { at: u32, count: u32 }
     DeleteRows { at: u32, count: u32 }
     DeleteCols { at: u32, count: u32 }
+    /// These cells were picked up and put down with their top left corner at `to`. What lies wholly
+    /// within them goes along.
+    Relocate { area: Area, to: Pos }
+}
+
+/// A place in cells that were picked up, after they are put down.
+fn landed(p: Pos, area: Area, to: Pos) -> Option<Pos> {
+    let row = moved(p.row, to.row.to_i64() - area.r0.to_i64(), MAX_ROWS)?
+    .Some(Pos.on(to.tab(), row, moved(p.local_col(), to.local_col().to_i64() - area.first().local_col().to_i64(), MAX_COLS)?))
 }
 
 priv fn moved(x: u32, by: i64, limit: u64) -> Option<u32> {
@@ -175,6 +184,15 @@ priv fn move_ref(a: RefToken, b: RefToken, m: Move) -> Option<(RefToken, RefToke
             x.col = if ordered { lo } else { hi }
             y.col = if ordered { hi } else { lo }
         }
+        .Relocate { area, to } => {
+            // A whole column has no rows of its own, and moves only sideways.
+            let p = landed(Pos.new(x.row ?? area.r0, x.col), area, to)?
+            let q = landed(Pos.new(y.row ?? area.r0, y.col), area, to)?
+            if x.row.is_some() { x.row = .Some(p.row) }
+            if y.row.is_some() { y.row = .Some(q.row) }
+            x.col = p.local_col()
+            y.col = q.local_col()
+        }
     }
     .Some((x, y))
 }
@@ -185,11 +203,31 @@ pub struct Scope { pub tabs: Vec<str>, pub home: u32, pub target: u32 }
 
 /// Rewrites the references in a formula's source to follow `m`. Text in quotes is left alone.
 pub fn rewrite(src: str, m: Move, scope: Scope) -> str {
-    rewrite_some(src, m, scope) { tab, _a, _z => m is .Copied { .. } || tab == .Some(scope.target) }
+    rewrite_some(src, scope) { tab, _a, _z => if m is .Copied { .. } || tab == .Some(scope.target) { .Some(Fate { m }) } else { .None } }
 }
 
-/// `rewrite` for only the references, from one corner to another on a tab, that `wanted` picks.
-priv fn rewrite_some(src: str, m: Move, scope: Scope, wanted: (Option<u32>, RefToken, RefToken) -> bool) -> str {
+/// What becomes of one reference: how it moves, and the tab to name before it. Nothing leaves the
+/// tab as it is written, and an empty name takes it away.
+priv struct Fate { m: Move, tab: Option<str> = .None }
+
+/// A formula on `home` after cells were picked up from `area` and put down at `to`. `goes` is for a
+/// formula that was among them: what it reads elsewhere stays where it is, even if it is on another tab now.
+fn rewrite_relocated(src: str, home: u32, area: Area, to: Pos, tabs: Vec<str>, goes: bool) -> str {
+    let (from, new) = (area.tab(), to.tab())
+    let c0 = area.first().local_col()
+    let c1 = c0 + (area.c1 - area.c0)
+    rewrite_some(src, Scope { tabs: tabs.clone(), home, target: from }) { tab, a, z =>
+        if tab != .Some(from) { return .None }
+        let last = (MAX_ROWS - 1).to_u32()
+        let inside = std.num.min(a.row ?? 0, z.row ?? 0) >= area.r0 && std.num.max(a.row ?? last, z.row ?? last) <= area.r1
+            && std.num.min(a.col, z.col) >= c0 && std.num.max(a.col, z.col) <= c1
+        if inside { return .Some(Fate { m: .Relocate { area, to }, tab: if from == new { .None } else if goes || home == new { .Some("") } else { .Some(tabs[new.to_u64()].clone()) } }) }
+        if goes && from != new { .Some(Fate { m: .Copied { rows: 0, cols: 0 }, tab: .Some(tabs[from.to_u64()].clone()) }) } else { .None }
+    }
+}
+
+/// `rewrite` for only the references, from one corner to another on a tab, that `pick` has a fate for.
+priv fn rewrite_some(src: str, scope: Scope, pick: (Option<u32>, RefToken, RefToken) -> Option<Fate>) -> str {
     let s = std.bytes.of_str(src)
     let out: str = ""
     let i: u64 = 0
@@ -220,13 +258,14 @@ priv fn rewrite_some(src: str, m: Move, scope: Scope, wanted: (Option<u32>, RefT
             let pair = second is .Some(q) && q.row.is_some() == a.row.is_some()
             if a.row.is_some() || pair {
                 let z = if pair { second ?? a } else { a }
-                if !wanted(tab, a, z) {
+                let Some(fate) = pick(tab, a, z) else {
                     i = z.end
                     continue
                 }
-                if move_ref(a, z, m) is .Some(to) {
-                    let before: view str = src[kept..i]
+                if move_ref(a, z, fate.m) is .Some(to) {
+                    let before: view str = src[kept..if fate.tab.is_some() { start } else { i }]
                     out.push(before)
+                    if fate.tab is .Some(name) { if !name.is_empty() { out.push(quote_tab(name)); out.push_byte('!') } }
                     push_ref(mut out, to.0)
                     if pair { out.push_byte(':'); push_ref(mut out, to.1) }
                 } else {
@@ -254,12 +293,12 @@ pub fn rewrite_sorted(src: str, area: Area, by: i64, tabs: Vec<str>) -> str {
     let home = area.tab()
     let c0 = area.first().local_col()
     let c1 = c0 + (area.c1 - area.c0)
-    rewrite_some(src, .Copied { rows: by, cols: 0 }, Scope { tabs: tabs.clone(), home, target: home }) { tab, a, z =>
+    rewrite_some(src, Scope { tabs: tabs.clone(), home, target: home }) { tab, a, z =>
         let r0 = std.num.min(a.row ?? 0, z.row ?? 0)
         let r1 = std.num.max(a.row ?? 0, z.row ?? 0)
         let within = a.row.is_some() && tab == .Some(home) && r0 >= area.r0 && r1 <= area.r1
             && std.num.min(a.col, z.col) >= c0 && std.num.max(a.col, z.col) <= c1
-        within && !(r0 == area.r0 && r1 == area.r1 && r0 != r1)
+        if within && !(r0 == area.r0 && r1 == area.r1 && r0 != r1) { .Some(Fate { m: .Copied { rows: by, cols: 0 } }) } else { .None }
     }
 }
 

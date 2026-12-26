@@ -48,6 +48,11 @@ pub enum Drag {
     /// Where the pointer took hold, and how far it has moved.
     MoveChart { grab: (f32, f32), by: (f32, f32) }
     SizeChart { grab: (f32, f32), by: (f32, f32) }
+    /// Carrying the selected cells by the one the pointer took hold of.
+    MoveCells(calc.Pos)
+    /// Carrying the selected columns or rows by one of them, and the line they would go before.
+    MoveCols { by: u32, to: Option<u32> }
+    MoveRows { by: u32, to: Option<u32> }
     /// Putting a reference into the formula being typed.
     Refer
 }

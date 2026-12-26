@@ -410,6 +410,8 @@ priv fn draw_heads(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
     let (o2, i2) = open_at(mut v, "guides", 0.0, 0.0, p.x + p.w, p.y + p.h)
     if fc > 0 { rect_mark(mut v, p.x - 1.0, 0.0, 1.0, p.y + p.h, c.muted) }
     if fr > 0 { rect_mark(mut v, 0.0, p.y - 1.0, p.x + p.w, 1.0, c.muted) }
+    if s.drag is .MoveCols { by: _, to: .Some(k) } { rect_mark(mut v, s.x_of(k) - 2.0, 0.0, 3.0, p.y + p.h, c.accent) }
+    if s.drag is .MoveRows { by: _, to: .Some(k) } { rect_mark(mut v, 0.0, s.y_of(k) - 2.0, p.x + p.w, 3.0, c.accent) }
     if s.drag is .SizeCol { col, .. } { rect_mark(mut v, s.x_of(col) + s.sizing - 1.0, 0.0, 1.0, p.y + p.h, c.accent) }
     if s.drag is .SizeRow { row, .. } { rect_mark(mut v, 0.0, s.y_of(row) + s.sizing - 1.0, p.x + p.w, 1.0, c.accent) }
     v.end(move i2)

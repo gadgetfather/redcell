@@ -172,6 +172,8 @@ pub fn Doc.border(mut d: Doc, area: Area, edges: Edges, rgb: u32) -> bool {
 pub struct Clip {
     pub text: str
     pub area: Area
+    /// What was asked for, of which `area` is the part in use.
+    pub asked: Area
     pub cut: bool = false
     priv cells: Vec<Saved> = []
     priv merges: Vec<Area> = []
@@ -212,7 +214,7 @@ pub fn Doc.clip(d: Doc, area: Area, cut: bool) -> Clip {
     for m in d.sheet(a.tab()).merges { if a.contains(m.first()) { merges.push(m) } }
     let comments: Vec<Comment> = []
     for c in d.sheet(a.tab()).comments { if a.contains(c.at) { comments.push(c.clone()) } }
-    Clip { text: d.tsv(a), area: a, cut, cells, merges, comments }
+    Clip { text: d.tsv(a), area: a, asked: area, cut, cells, merges, comments }
 }
 
 @derive(Copy, Eq, Show)
@@ -245,6 +247,9 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
     }
     let sheet = if same { source.clone() } else { d.layout(target.tab()) }
     if what is .All { sheet.comments.retain { c => !target.contains(c.at) } }
+    // Where the first of what was asked for lands, which is above the target if only part of it is in use.
+    let moved_by = (clip.asked, Pos.new(first.row.saturating_sub(clip.area.r0 - clip.asked.r0), first.col.saturating_sub(clip.area.c0 - clip.asked.c0)))
+    let m = Move.Relocate { area: moved_by.0, to: moved_by.1 }
     let cells: Vec<Saved> = Vec.with_capacity(target.rows() * target.cols())
     let merges: Vec<Area> = []
     for i in 0..down {
@@ -258,7 +263,7 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
                 let content = match what {
                     .Styles => d.book.content(p)
                     .Values => as_content(d.book.value(c.pos))
-                    .All => if clip.cut { c.content.clone() } else { shifted(d, c.content, c.pos, p) }
+                    .All => if clip.cut { relocated(d, c.content, c.pos.tab(), moved_by, true) } else { shifted(d, c.content, c.pos, p) }
                 }
                 cells.push(Saved { pos: p, content, look: if what is .Values { d.book.look(p) } else { c.look } })
             }
@@ -280,9 +285,109 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
         sheet.merges.retain { m => !m.overlaps(target) }
         sheet.merges.append_copy(merges)
     }
+    if clip.cut {
+        // Whatever reads the cells from elsewhere finds them at their new place.
+        let readers: Vec<Saved> = []
+        d.book.each_formula { p, src =>
+            if clip.area.contains(p) || target.contains(p) { return }
+            let new = rewrite_relocated(src, p.tab(), moved_by.0, moved_by.1, tab_names(d), false)
+            if new != src { readers.push(Saved { pos: p, content: .Formula(new), look: d.book.look(p) }) }
+        }
+        if !readers.is_empty() { steps.push(.Cells(readers)) }
+        let lights: Vec<Highlight> = []
+        for h in source.highlights { if h.area.within(clip.asked) { lights.push(Highlight { area: h.area.after(m) ?? h.area, ..h.clone() }) } }
+        let rules: Vec<InputRule> = []
+        for r in source.inputs { if r.area.within(clip.asked) { rules.push(InputRule { area: r.area.after(m) ?? r.area, ..r.clone() }) } }
+        if same {
+            sheet.highlights.retain { h => !h.area.within(clip.asked) }
+            sheet.inputs.retain { r => !r.area.within(clip.asked) }
+        } else {
+            source.highlights.retain { h => !h.area.within(clip.asked) }
+            source.inputs.retain { r => !r.area.within(clip.asked) }
+        }
+        for h in lights { sheet.highlights.push(h.clone()) }
+        for r in rules { sheet.inputs.push(r.clone()) }
+        if same && sheet.filter is .Some(f) && f.area.within(clip.asked) { if f.area.after(m) is .Some(a) { sheet.filter = .Some(f.moved_to(a, m)) } }
+        let from = clip.area.tab()
+        for t in d.book.tabs() {
+            if t == from || t == target.tab() { continue }
+            let other = d.layout(t)
+            if follow_sheet(mut other, m, from) { steps.push(.Layout { tab: t, sheet: other }) }
+        }
+        let _ = follow_sheet(mut sheet, m, from)
+        if !same { let _ = follow_sheet(mut source, m, from) }
+    }
     if clip.cut && !same && source != d.layout(clip.area.tab()) { steps.push(.Layout { tab: clip.area.tab(), sheet: source }) }
     if sheet != d.layout(target.tab()) { steps.push(.Layout { tab: target.tab(), sheet }) }
     if d.apply(steps, target) { .Some(target) } else { .None }
+}
+
+/// Content of a cell that was picked up, or of one that stays, after cells moved.
+priv fn relocated(d: Doc, c: Content, home: u32, by: (Area, Pos), goes: bool) -> Content {
+    if c is .Formula(src) { .Formula(rewrite_relocated(src, home, by.0, by.1, tab_names(d), goes)) } else { c.clone() }
+}
+
+priv fn tab_names(d: Doc) -> Vec<str> {
+    // Formulas know tabs by their slots, also those that are gone.
+    let out: Vec<str> = []
+    let last: u32 = 0
+    for t in d.book.tabs() { last = std.num.max(last, t) }
+    for t in 0..last + 1 { out.push(d.book.tab_name(t)) }
+    out
+}
+
+/// Moves cells, or copies them, to a place with its top left corner at `to`.
+pub fn Doc.move_cells(mut d: Doc, from: Area, to: Pos, copy: bool) -> Option<Area> {
+    if to == from.first() { return .None }
+    d.paste(Area.of(to, to), d.clip(from, !copy), .All)
+}
+
+/// Moves whole rows or columns to before line `to`, and everything that reads them follows.
+/// Answers where they are now, or nothing if they can't go there.
+pub fn Doc.move_lines(mut d: Doc, area: Area, to: u32) -> Option<Area> {
+    let tab = area.tab()
+    let cols = area.is_cols()
+    let n = if cols { area.cols().to_u32() } else { area.rows().to_u32() }
+    let at = if cols { area.first().local_col() } else { area.r0 }
+    if to >= at && to <= at + n { return .None }
+    // Merged cells that reach over an edge would be torn.
+    for m in d.sheet(tab).merges {
+        let (lo, hi) = if cols { (Pos.new(0, m.c0).local_col(), Pos.new(0, m.c1).local_col()) } else { (m.r0, m.r1) }
+        if (lo < to && hi >= to) || (lo < at && hi >= at) || (lo < at + n && hi >= at + n) { return .None }
+    }
+    let before = d.edits()
+    let old = d.layout(tab)
+    if !d.reshape(tab, if cols { .InsertCols { at: to, count: n } } else { .InsertRows { at: to, count: n } }) { return .None }
+    let from = if to <= at { at + n } else { at }
+    let clip = d.clip(whole_lines(tab, cols, n, from), true)
+    let by = if cols { Pos.new(clip.area.r0, whole_lines(tab, cols, n, to).c0 + (clip.area.c0 - clip.asked.c0)) } else { Pos.new(to + (clip.area.r0 - clip.asked.r0), clip.area.c0) }
+    let done = d.paste(Area.of(by, by), clip, .All).is_some()
+    // Sizes and column styles belong to the lines, not to the cells.
+    let sheet = d.layout(tab)
+    let axis = if cols { old.cols.clone() } else { old.rows.clone() }
+    for i in 0..n {
+        let l = axis.line(at + i)
+        let new = if cols { sheet.cols.clone() } else { sheet.rows.clone() }
+        if l.size > 0.0 { new.resize(to + i, to + i, l.size) }
+        if l.hidden { new.hide(to + i, to + i, true) }
+        if cols { sheet.cols = new } else { sheet.rows = new }
+        if cols { for item in old.col_looks { if item.0 == at + i { sheet.col_looks.retain { x => x.0 != to + i }; sheet.col_looks.push((to + i, item.1)) } } }
+    }
+    let _ = d.set_sheet(tab, sheet, whole_lines(tab, cols, n, to))
+    let _ = d.reshape(tab, if cols { .DeleteCols { at: from, count: n } } else { .DeleteRows { at: from, count: n } })
+    // What is frozen is a place on screen, whichever lines are there.
+    let after = d.layout(tab)
+    after.frozen_rows = old.frozen_rows
+    after.frozen_cols = old.frozen_cols
+    if after != d.layout(tab) { let _ = d.set_sheet(tab, after, whole_lines(tab, cols, n, to)) }
+    d.join(d.edits() - before)
+    if !done { let _ = d.undo(); return .None }
+    .Some(whole_lines(tab, cols, n, if to <= at { to } else { to - n }))
+}
+
+/// `n` whole rows or columns from line `x`.
+priv fn whole_lines(tab: u32, cols: bool, n: u32, x: u32) -> Area {
+    if cols { Area.of(Pos.on(tab, 0, x), Pos.on(tab, (MAX_ROWS - 1).to_u32(), x + n - 1)) } else { Area.of(Pos.on(tab, x, 0), Pos.on(tab, x + n - 1, (MAX_COLS - 1).to_u32())) }
 }
 
 fn as_content(v: Value) -> Content {
@@ -697,7 +802,7 @@ pub fn Doc.reshape(mut d: Doc, tab: u32, m: Move) -> bool {
         .InsertCols { at, count } => Area.of(Pos.on(tab, 0, at), Pos.on(tab, (MAX_ROWS - 1).to_u32(), at + count - 1))
         .DeleteRows { at, .. } => Area.of(Pos.on(tab, at, 0), Pos.on(tab, at, (MAX_COLS - 1).to_u32()))
         .DeleteCols { at, .. } => Area.of(Pos.on(tab, 0, at), Pos.on(tab, (MAX_ROWS - 1).to_u32(), at))
-        .Copied { .. } => return false
+        .Copied { .. } | .Relocate { .. } => return false
     }
     // Merged areas on other tabs stay; only this tab's layout moves.
     d.apply([.Shape { tab, move_by: m, cells: [], sheets: [] }], area)
