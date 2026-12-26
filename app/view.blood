@@ -144,7 +144,7 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         icon(mut v, c, mut x, "redo", "Redo", "arrow.clockwise", .Do(.Redo))
         split(mut v, c, mut x, "s2")
         tool(mut v, c, mut x, "format", "${format_name(look)} \u{25BE}", if w < 700.0 { 100.0 } else { 118.0 }, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y }))
-        if w >= 700.0 {
+        if w >= 800.0 {
             tool(mut v, c, mut x, "less", ".0", 28.0, false, 0, .Do(.FewerDecimals))
             tool(mut v, c, mut x, "more", ".00", 32.0, false, 0, .Do(.MoreDecimals))
         }
@@ -152,7 +152,7 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         tool(mut v, c, mut x, "bold", "B", 28.0, look.bold, ui.FACE_BOLD, .Do(.Bold))
         tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ITALIC, .Do(.Italic))
         tool(mut v, c, mut x, "underline", "U", 28.0, look.underline, 0, .Do(.Underline))
-        if w >= 940.0 {
+        if w >= 960.0 {
             tool(mut v, c, mut x, "font", "${if look.font == 0 { "Font" } else { shorten(s.doc.book.font_at(look.font), 14) }} \u{25BE}", if look.font == 0 { 54.0 } else { 118.0 }, is_open(s, .Font), 0, .Menu(MenuAt { kind: .Font, x, y }))
         }
         tool(mut v, c, mut x, "size", "${if look.size == 0 { 10u32 } else { look.size }} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y }))
@@ -160,11 +160,12 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y }))
         tool(mut v, c, mut x, "border", "Borders \u{25BE}", 76.0, is_open(s, .Border), 0, .Menu(MenuAt { kind: .Border, x, y }))
         tool(mut v, c, mut x, "align", "Align \u{25BE}", 60.0, is_open(s, .Align), 0, .Menu(MenuAt { kind: .Align, x, y }))
-        if w >= 820.0 {
+        if w >= 740.0 {
             split(mut v, c, mut x, "s4")
-            tool(mut v, c, mut x, "filter", "Filter", 50.0, s.sheet().filter.is_some(), 0, .Do(.Filter))
-            tool(mut v, c, mut x, "find", "Find", 44.0, s.panel is .Find, 0, .Do(.Find))
+            tool(mut v, c, mut x, "insert", "Insert \u{25BE}", 62.0, is_open(s, .Insert), 0, .Menu(MenuAt { kind: .Insert, x, y }))
+            tool(mut v, c, mut x, "data", "Data \u{25BE}", 54.0, is_open(s, .Data) || s.sheet().filter.is_some(), 0, .Menu(MenuAt { kind: .Data, x, y }))
         }
+        if w >= 860.0 { tool(mut v, c, mut x, "find", "Find", 44.0, s.panel is .Find, 0, .Do(.Find)) }
     }
 }
 
@@ -421,6 +422,9 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Filter => {
             let out: Vec<Item> = []
             if s.filter is .Some(f) {
+                out.push(act("Sort A to Z", "", .SortTable { col: f.col, down: false }))
+                out.push(act("Sort Z to A", "", .SortTable { col: f.col, down: true }))
+                out.push(gap())
                 let all = f.on.all({ x => x })
                 out.push(Item { label: "Show all", on: all, msg: .Tick(.None) })
                 out.push(gap())

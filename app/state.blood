@@ -12,7 +12,7 @@ pub enum Cmd {
     Fill(Option<u32>), Ink(Option<u32>), Border(calc.Edges)
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
-    SortUp, SortDown, Filter
+    SortUp, SortDown, SortTable { col: u32, down: bool }, Filter
     NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight
     Zoom(u32), ZoomIn, ZoomOut, Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
     Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete

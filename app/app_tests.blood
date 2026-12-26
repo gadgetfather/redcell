@@ -302,3 +302,19 @@ test "arrow keys point at cells while a formula waits for one" {
     h.key(.Down)
     assert h.shown("C2") == "9" && h.s.cursor == at("C3")
 }
+
+test "a column's filter menu sorts the table under its header" {
+    let h = Hand.new([("A1", "Name"), ("B1", "Cost"), ("A2", "a"), ("B2", "1"), ("A3", "b"), ("B3", "3"), ("A4", "c"), ("B4", "2")])
+    h.click("B3")
+    h.s.sync_field()
+    let c = ui.Cmds.new<Msg>()
+    run(mut h.s, .Filter, mut c)
+    open_filter(mut h.s, at("B1"), 200.0, 150.0)
+    h.show()
+    for want in [("Sort Z to A", "bca"), ("Sort A to Z", "acb")] {
+        open_filter(mut h.s, at("B1"), 200.0, 150.0)
+        for item in menu_items(h.s, .Filter) { if item.label == want.0 { update(mut h.s, item.msg.clone(), mut c) } }
+        assert h.shown("B1") == "Cost" && "${h.shown("A2")}${h.shown("A3")}${h.shown("A4")}" == want.1
+        assert h.s.menu.is_none()
+    }
+}

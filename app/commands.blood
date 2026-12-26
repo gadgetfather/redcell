@@ -168,7 +168,8 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             sheet.frozen_cols = 0
             let _ = s.doc.set_sheet(tab, sheet, a)
         }
-        .SortUp | .SortDown => sort(mut s, c is .SortDown)
+        .SortUp | .SortDown => sort(mut s, table_at(s), s.cursor.col, c is .SortDown)
+        .SortTable { col, down } => { if s.sheet().filter is .Some(f) { sort_rows(mut s, calc.Area { r0: f.area.r0 + 1, ..f.area }, col, down) } }
         .Filter => {
             if s.sheet().filter.is_some() { let _ = s.doc.set_filter(tab, .None) }
             else {
@@ -287,12 +288,13 @@ fn table_at(s: State) -> calc.Area {
     s.doc.region(s.cursor)
 }
 
-priv fn sort(mut s: State, down: bool) {
-    let a = table_at(s)
-    let key = s.cursor.col
+priv fn sort(mut s: State, a: calc.Area, key: u32, down: bool) {
     // A first row of plain text over a column of anything else is a header.
     let head = a.rows() > 1 && s.doc.has_header(a)
-    let body = if head { calc.Area { r0: a.r0 + 1, ..a } } else { a }
+    sort_rows(mut s, if head { calc.Area { r0: a.r0 + 1, ..a } } else { a }, key, down)
+}
+
+priv fn sort_rows(mut s: State, body: calc.Area, key: u32, down: bool) {
     if !s.doc.sort(body, [(key, down)]) { s.note = "Split the merged cells before sorting."; return }
     let filter = s.doc.layout(s.tab).filter
     if filter is .Some(f) { let _ = s.doc.set_filter(s.tab, .Some(f)) }
