@@ -21,13 +21,21 @@ for an agent to read, compare or write by hand is [`.redcell`](format.md), which
 When a format can't hold something, or a file had something Redcell can't read, the answer has a
 `losses` list that says what. Pass it on to the person you work for.
 
+## In the Mac app
+
+The app has the command inside it: `/Applications/Redcell.app/Contents/Helpers/redcell`, if the app is in Applications.
+
+The person can keep the file open in the window meanwhile. The window shows your changes about a second after you save.
+If the person has changes of their own that are not saved, the window keeps those and asks before it replaces yours.
+Read the file again before each round of edits, since the person may have saved something new.
+
 ## MCP server
 
 `redcell mcp` serves the same work as tools over standard input and output: `info`, `read`, `find`,
 `edit` and `convert`.
 
 ```json
-{"mcpServers": {"redcell": {"command": "/path/to/redcell", "args": ["mcp"]}}}
+{"mcpServers": {"redcell": {"command": "/Applications/Redcell.app/Contents/Helpers/redcell", "args": ["mcp"]}}}
 ```
 
 It can read and write any file your account can, so start it only for agents you trust with that.

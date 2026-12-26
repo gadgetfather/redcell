@@ -151,3 +151,34 @@ test "a PDF is exported, and never becomes the document's file" {
         assert empty.dialog.is_some()
     }
 }
+
+test "what another program writes to the open file shows, and saving never undoes it unasked" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory, NoPrinter } {
+        let s = typed("mine")
+        assert store(mut s, "/book.redcell", false) && !follow_file(mut s)
+        s.select(at("C3"), at("C3"))
+        let agent = State {}
+        open_path(mut agent, "/book.redcell")
+        let _ = agent.doc.type_in(at("B1"), "from the agent")
+        assert store(mut agent, "/book.redcell", false)
+        assert follow_file(mut s) && s.doc.shown(at("B1")) == "from the agent"
+        assert s.cursor == at("C3") && !s.doc.is_changed() && !follow_file(mut s)
+        // With changes in the window, the file is left alone until someone chooses.
+        let _ = s.doc.type_in(at("A2"), "kept")
+        let _ = agent.doc.type_in(at("B2"), "a longer line from the agent")
+        assert store(mut agent, "/book.redcell", false)
+        assert !follow_file(mut s) && s.doc.shown(at("A2")) == "kept"
+        tap(mut s, .Do(.Save))
+        assert settle(mut s) && s.doc.is_changed()
+        choose(mut s, "Cancel")
+        let there = State {}
+        open_path(mut there, "/book.redcell")
+        assert there.doc.shown(at("B2")) == "a longer line from the agent"
+        tap(mut s, .Do(.Save))
+        assert settle(mut s)
+        choose(mut s, "Replace its changes")
+        assert settle(mut s) && !s.doc.is_changed()
+        open_path(mut there, "/book.redcell")
+        assert there.doc.shown(at("A2")) == "kept" && there.doc.shown(at("B2")).is_empty()
+    }
+}

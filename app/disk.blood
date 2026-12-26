@@ -38,16 +38,58 @@ fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
 
 /// Opens a file, or says why not and leaves the window as it was.
 fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
+    // Looked at before reading, so that a change in between is noticed later.
+    let seen = stamp_of(path)
     let data = std.sys.Fs.read(path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", [files.unread(path, "$e")]); return } }
     let d = files.open(data, path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", [e.text()]); return } }
     let losses = d.losses.clone()
     s.show_doc(move d, .Some(path.clone()))
+    s.seen = seen
     remember(mut s, path)
     if !losses.is_empty() {
         // Formats that only open never lose their file.
         if s.can_save() { losses.push("If you save over the file, those parts are gone. Save as another file to keep the original.") }
         tell(mut s, "Redcell could not read all of ${file_name(path)}.", losses)
     }
+}
+
+priv fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let t = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(Stamp { len: t.len, at: t.modified.ns, inode: t.inode })
+}
+
+/// Whether another program has written the document's file since the window read or wrote it.
+/// A file that is gone doesn't count: saving puts it back.
+fn State.is_stale(s: State) -> bool needs { std.sys.Fs } {
+    if s.path is .Some(p) && s.seen is .Some(old) && stamp_of(p) is .Some(now) { now != old } else { false }
+}
+
+/// Shows what another program, such as an AI agent, wrote to the open file. The window's loop calls
+/// this whenever it wakes. Changes made in the window are never dropped: then saving asks.
+/// Answers whether there is something new to show.
+fn follow_file(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.doc.is_changed() || s.is_editing() || s.dialog.is_some() || !s.asks.is_empty() || !s.is_stale() { return false }
+    let Some(path) = s.path.clone() else { return false }
+    let seen = stamp_of(path)
+    if seen == s.tried { return false }
+    // Once is enough for a version that doesn't open, such as half a file from a program still writing.
+    s.tried = seen
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return false }
+    let d = files.open(data, path) catch { e => { s.note = "Another program changed this file, and Redcell can't read it now. ${e.text()}"; return true } }
+    let old = (s.cursor, s.area, s.tab)
+    let view = (s.scroll_x, s.scroll_y)
+    s.show_doc(move d, .Some(path))
+    s.seen = seen
+    if s.doc.visible_tabs().contains(old.2) {
+        s.tab = old.2
+        s.select(old.0, old.0)
+        s.area = old.1
+        s.scroll_x = view.0
+        s.scroll_y = view.1
+        s.sync_field()
+    }
+    s.note = "Another program changed this file. You see its new version."
+    true
 }
 
 /// Whether plain Save can write back to where the document came from.
@@ -66,6 +108,7 @@ fn store(mut s: State, path: str, export: bool) -> bool needs { std.sys.Fs, mac.
     // A PDF is a print of the document, never the document.
     if export || kind is .Pdf { s.note = "Exported $name.${s.note}"; return true }
     s.path = .Some(path.clone())
+    s.seen = stamp_of(path)
     s.doc.mark_saved()
     remember(mut s, path)
     true
@@ -121,6 +164,14 @@ fn warn_losses(mut s: State, path: str, lost: Vec<str>, then: Option<Next>) {
     })
 }
 
+/// Asks before a save that would undo what another program wrote.
+priv fn warn_stale(mut s: State, path: str, then: Option<Next>) {
+    s.dialog = .Some(Dialog {
+        title: "Another program changed ${file_name(path)}.", lines: ["Saving here replaces its changes with yours."]
+        buttons: [("Save as another file\u{2026}", .SaveElsewhere(then)), ("Replace its changes", .SaveOver(then)), ("Cancel", .Answer)]
+    })
+}
+
 /// A name for a new file, from the one the document has.
 fn State.suggest(s: State, ending: str) -> str {
     let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
@@ -157,6 +208,7 @@ fn save(mut s: State, elsewhere: bool, then: Option<Next>) needs { std.sys.Fs, m
         let Some(p) = ask_where(mut s, ["redcell", "xlsx", "csv", "tsv", "json", "md"]) else { return }
         path = p
     }
+    if !elsewhere && s.is_stale() { warn_stale(mut s, path, then); return }
     let lost = s.would_lose(path)
     if !lost.is_empty() { warn_losses(mut s, path, lost, then); return }
     finish_save(mut s, path, then)
@@ -190,6 +242,7 @@ fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, 
             ui.desktop.open_url(page) catch { e => tell(mut s, "Your browser didn't open.", [page, "$e"]) }
         }
         .Save { path, then } => { s.agreed = path.clone(); finish_save(mut s, path, then) }
+        .SaveOver(then) => { if s.path is .Some(p) { s.seen = stamp_of(p) }; save(mut s, false, then) }
         .SaveThen { then, elsewhere } => save(mut s, elsewhere, then)
         .Command(.ForgetRecent) => { s.recent = []; write_recent(mut s) }
         .Go(.Coming) => { let path = std.mem.replace(mut s.coming, ""); open_path(mut s, path) }

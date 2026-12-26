@@ -3,8 +3,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 app=dist/Redcell.app
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
 blood build --release redcell.main -o "$app/Contents/MacOS/Redcell"
+# The command line tool, for scripts and AI agents. In MacOS/ its name would clash with the app's own.
+blood build --release cli_app.main -o "$app/Contents/Helpers/redcell"
 cp logo/Redcell.icns "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,12 +42,15 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 # Without REDCELL_IDENTITY (a "Developer ID Application" certificate) the app is only for this Mac.
 if [ -z "${REDCELL_IDENTITY:-}" ]; then
+  codesign --force --sign - "$app/Contents/Helpers/redcell"
   codesign --force --sign - "$app"
   echo "$app"
   exit
 fi
-codesign --force --options runtime --timestamp --sign "$REDCELL_IDENTITY" "$app"
-codesign --verify --strict "$app"
+for part in "$app/Contents/Helpers/redcell" "$app"; do
+  codesign --force --options runtime --timestamp --sign "$REDCELL_IDENTITY" "$part"
+done
+codesign --verify --deep --strict "$app"
 # REDCELL_PROFILE names a login saved with `xcrun notarytool store-credentials`. Apple checks the app and
 # its answer is attached, so that it opens on other Macs without a warning, even offline.
 if [ -n "${REDCELL_PROFILE:-}" ]; then

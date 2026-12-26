@@ -72,6 +72,7 @@ pub enum Ask {
     Go(Next)
     /// Save there, whatever the format leaves out.
     Save { path: str, then: Option<Next> }
+    SaveOver(Option<Next>)
     SaveThen { then: Option<Next>, elsewhere: bool }
     Recover(bool)
 }
@@ -120,6 +121,7 @@ pub enum Msg {
     Leave(Next)
     SaveAnyway(str, Option<Next>)
     SaveElsewhere(Option<Next>)
+    SaveOver(Option<Next>)
     /// Opens the copy an earlier Redcell left, or deletes it.
     Recover(bool)
 }
@@ -166,6 +168,9 @@ pub struct State {
     pub with: str = ""
     pub note: str = ""
     pub path: Option<str> = .None
+    /// What the file looked like when the window last read or wrote it.
+    pub seen: Option<Stamp> = .None
+    pub tried: Option<Stamp> = .None
     /// The file whose format the person agreed to save in, though it leaves something out.
     pub agreed: str = ""
     pub dialog: Option<Dialog> = .None
@@ -388,7 +393,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         // The sheet waits for an answer. Its own keys still arrive here, so Return and Escape are read too.
         let answer: Option<Msg> = match move msg {
             .Answer => .Some(.Answer), .SaveThen(n) => .Some(.SaveThen(n)), .Leave(n) => .Some(.Leave(n))
-            .SaveAnyway(p, n) => .Some(.SaveAnyway(p, n)), .SaveElsewhere(n) => .Some(.SaveElsewhere(n)), .Recover(x) => .Some(.Recover(x))
+            .SaveAnyway(p, n) => .Some(.SaveAnyway(p, n)), .SaveElsewhere(n) => .Some(.SaveElsewhere(n)), .SaveOver(n) => .Some(.SaveOver(n)), .Recover(x) => .Some(.Recover(x))
             .Grid(e) => match e.kind {
                 .Key { key: .Enter, .. } => .Some(d.buttons[0].1.clone())
                 .Key { key: .Escape, .. } => .Some(.Answer)
@@ -489,6 +494,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SaveThen(n) => { s.dialog = .None; s.asks.push(.SaveThen { then: .Some(n), elsewhere: false }) }
         .Leave(n) => { s.dialog = .None; s.asks.push(.Go(n)) }
         .SaveAnyway(path, then) => { s.dialog = .None; s.asks.push(.Save { path, then }) }
+        .SaveOver(then) => { s.dialog = .None; s.asks.push(.SaveOver(then)) }
         .SaveElsewhere(then) => { s.dialog = .None; s.asks.push(.SaveThen { then, elsewhere: true }) }
         .Recover(open) => { s.dialog = .None; s.asks.push(.Recover(open)) }
         .Choose(t) => {
@@ -593,5 +599,9 @@ fn open_filter(mut s: State, p: calc.Pos, x: f32, y: f32) {
     s.filter = .Some(FilterMenu { col: p.col, texts, on })
     s.menu_row = .None; s.menu = .Some(MenuAt { kind: .Filter, x, y })
 }
+
+/// Tells two versions of a file apart without reading it.
+@derive(Copy, Eq)
+pub struct Stamp { pub len: u64, pub at: i64, pub inode: u64 }
 
 fn file_name(path: str) -> str { let parts = path.split("/"); parts[parts.len() - 1].clone() }

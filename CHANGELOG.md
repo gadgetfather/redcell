@@ -15,6 +15,8 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - PDF files, and printing on a Mac, with the paper and its direction chosen for each sheet.
 - Light and dark, following the Mac.
 - Unsaved work comes back after a crash.
+- The window shows what another program, such as an AI agent, writes to the open file, and saving asks before it replaces that.
+- The `redcell` command comes inside the Mac app.
 - Comments on cells, also from and to other apps' files.
 - Hiding sheets.
 - Opening files from the Finder and the Dock, and a list of recent files.
