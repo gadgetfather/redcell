@@ -1,3 +1,5 @@
+<img src="logo/redcell.png" alt="" width="128">
+
 # Redcell
 
 A fast, native, open source spreadsheet for macOS, written in [Blood](https://blood-lang.org).
