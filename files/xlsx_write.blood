@@ -56,7 +56,7 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
     let spread = "application/vnd.openxmlformats-officedocument.spreadsheetml"
     types.push_str("<Override PartName=\"/xl/workbook.xml\" ContentType=\"$spread.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"$spread.styles+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"$spread.sharedStrings+xml\"/>")
     let book = std.bytes.Bytes.new()
-    book.push_str("$HEAD<workbook xmlns=\"$MAIN\" xmlns:r=\"$REL\"><workbookPr/><bookViews><workbookView/></bookViews><sheets>")
+    book.push_str("$HEAD<workbook xmlns=\"$MAIN\" xmlns:r=\"$REL\"><workbookPr/><bookViews><workbookView activeTab=\"${tabs.index_of(d.visible_tabs()[0]) ?? 0}\"/></bookViews><sheets>")
     let rels = std.bytes.Bytes.new()
     rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
     let names = std.bytes.Bytes.new()
@@ -70,6 +70,7 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
         types.push_str("<Override PartName=\"/xl/worksheets/sheet$n.xml\" ContentType=\"$spread.worksheet+xml\"/>")
         book.push_str("<sheet")
         put_attr(mut book, "name", file_name(d, tab))
+        if !d.visible_tabs().contains(tab) { book.push_str(" state=\"hidden\"") }
         book.push_str(" sheetId=\"$n\" r:id=\"rId$n\"/>")
         rels.push_str("<Relationship Id=\"rId$n\" Type=\"$REL/worksheet\" Target=\"worksheets/sheet$n.xml\"/>")
         if d.sheet(tab).filter is .Some(f) {

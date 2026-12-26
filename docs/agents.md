@@ -65,6 +65,7 @@ cells, the others have a `filledBy` with the name of that cell.
 | `copySheet` | | `name` |
 | `moveSheet` | `to` (1 is first) | |
 | `deleteSheet` | | |
+| `hideSheet` `showSheet` | | |
 | `merge` `unmerge` | `range` | |
 | `fill` | `from`, `to` (contains `from`) | |
 | `sort` | `range`, `by` (a column, or a list of `{"column", "descending"}`) | `header` `descending` |

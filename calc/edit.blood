@@ -691,8 +691,24 @@ pub fn Doc.add_tab(mut d: Doc, name: str) -> Option<u32> {
 }
 
 pub fn Doc.remove_tab(mut d: Doc, tab: u32) -> bool {
-    if d.book.tabs().len() < 2 { return false }
+    if d.visible_tabs().all({ t => t == tab }) { return false }
     d.apply([.RemoveTab { tab }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
+/// The tabs that show, in order. A file may hide every tab, and then the first one shows after all.
+pub fn Doc.visible_tabs(d: Doc) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for t in d.book.tabs() { if !d.sheet(t).hidden { out.push(t) } }
+    if out.is_empty() { out.push(d.book.tabs()[0]) }
+    out
+}
+
+/// Hides a tab, unless it is the last one that shows, or shows it.
+pub fn Doc.hide_tab(mut d: Doc, tab: u32, hidden: bool) -> bool {
+    if hidden && d.visible_tabs().all({ t => t == tab }) { return false }
+    let s = d.layout(tab)
+    s.hidden = hidden
+    d.set_sheet(tab, s, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
 }
 
 pub fn Doc.rename_tab(mut d: Doc, tab: u32, name: str) -> bool {
@@ -744,6 +760,7 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
     let cells: Vec<Saved> = []
     for p in used_places(d, Area.all(tab)) { cells.push(Saved { pos: Pos.on(new, p.row, p.local_col()), ..d.book.save(p) }) }
     let sheet = d.layout(tab)
+    sheet.hidden = false
     for i in 0..sheet.merges.len() { sheet.merges[i] = sheet.merges[i].on_tab(new) }
     if sheet.filter is .Some(f) {
         let hidden: Vec<(u32, Vec<str>)> = []

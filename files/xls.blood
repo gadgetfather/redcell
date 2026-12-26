@@ -227,9 +227,10 @@ fn read_xls(data: [u8]) -> calc.Doc fails { Error } {
     for i in 8u64..64 { old.palette.push(palette_color(i) ?? 0) }
     read_globals(mut d, mut p, mut old, all[..])?
     let tabs: Vec<(u32, u64)> = []
+    let hidden: Vec<u32> = []
     for s in old.sheets {
         if s.2 != 0 { p.lose("Chart, dialog or macro sheets"); continue }
-        if s.3 { p.lose("Hidden sheets, which show as ordinary tabs") }
+        if s.3 { hidden.push(tabs.len().to_u32()) }
         let tab = tabs.len().to_u32()
         if tab == 0 { d.book.rename_tab(0, s.0) } else if d.book.add_tab(s.0).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} sheets") }
         tabs.push((tab, s.1))
@@ -242,6 +243,7 @@ fn read_xls(data: [u8]) -> calc.Doc fails { Error } {
         read_old_sheet(mut d, mut p, old, all[..], i, seen)?
         seen += 1
     }
+    for tab in hidden { hide(mut d, tab) }
     finish(mut d, p)
     d
 }

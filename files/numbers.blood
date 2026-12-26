@@ -279,14 +279,13 @@ priv fn Apple.find_tables(mut a: Apple, mut d: calc.Doc, mut p: Pack, root: Part
             }
         }
         if found.is_empty() { p.lose("Sheets without a table"); continue }
-        if a.f.num(sheet, 25) == 1 { p.lose("Hidden sheets, which show as ordinary tabs") }
         for t in found {
             let m = t.1
             let own = a.f.text(m, 8)
             let name = if found.len() == 1 { "$title" } else { "$title - $own" }
             let tab = a.tables.len().to_u32()
             if tab == 0 { d.book.rename_tab(0, name) } else if d.book.add_tab(name).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} tables") }
-            d.load_sheet(tab, calc.Sheet {})
+            d.load_sheet(tab, calc.Sheet { hidden: a.f.num(sheet, 25) == 1 })
             a.names.push(calc.quote_tab(d.book.tab_name(tab)))
             let owner = a.f.uid(a.f.sub(a.f.sub(m, 84), 1))
             let rows = std.num.min(a.f.num(m, 6), calc.MAX_ROWS)

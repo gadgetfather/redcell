@@ -14,6 +14,8 @@ pub struct Sheet {
     pub frozen_rows: u32 = 0
     pub frozen_cols: u32 = 0
     pub page: PageSetup = PageSetup {}
+    /// Left out of the list of tabs. Ask `visible_tabs`, which always has one.
+    pub hidden: bool = false
     /// Cells shown as one. The top left cell holds the content.
     pub merges: Vec<Area> = []
     /// Styles of whole columns, by local column: a cell without a style of its own shows this.

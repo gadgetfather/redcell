@@ -29,7 +29,7 @@ fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
     let keeper = std.mem.replace(mut s.keeper, Keeper {})
     s = State { doc: move d, keeper: move keeper, own: s.own.clone(), recent: s.recent.clone(), coming: s.coming.clone(), path: path.clone(), look: s.look, dark: s.dark, paper: s.paper, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
     s.doc.tick(now)
-    s.tab = s.doc.book.tabs()[0]
+    s.tab = s.doc.visible_tabs()[0]
     let first = calc.Pos.on(s.tab, 0, 0)
     s.select(first, first)
     let _ = s.doc.refresh_pivot(s.tab)

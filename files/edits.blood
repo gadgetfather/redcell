@@ -22,6 +22,7 @@ pub fn describe(d: calc.Doc) -> str {
         o.num("columns", cols.to_f64())
         let s = d.sheet(tab)
         if !s.charts.is_empty() { o.num("charts", s.charts.len().to_f64()) }
+        o.yes("hidden", !d.visible_tabs().contains(tab))
         o.yes("filtered", s.filter.is_some())
         o.yes("pivot", s.pivot.is_some())
         o.b.push_byte('}')
@@ -96,7 +97,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
 /// The area a caller names: `B2:C9`, `Costs!A:A`, a tab's name for all of it, or nothing for all of
 /// the first tab.
 pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error } {
-    let home = d.book.tabs()[0]
+    let home = d.visible_tabs()[0]
     if !sheet.is_empty() { home = d.book.tab_named(sheet) ?? fail Error.Refused("There is no sheet named \"$sheet\".") }
     if text.is_empty() { return calc.Area.all(home) }
     if d.area_from(text, home) is .Some(a) { return a }
@@ -276,6 +277,8 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
         "addSheet" => done(d.add_tab(text(e, "name")).is_some(), "The document has as many sheets as it can hold.")?
         "renameSheet" => done(!text(e, "name").is_empty() && d.rename_tab(find_area(d, "", sheet)?.tab(), text(e, "name")), "The sheet can't be renamed.")?
         "deleteSheet" => done(d.remove_tab(find_area(d, "", sheet)?.tab()), "A document needs at least one sheet.")?
+        "hideSheet" => done(d.hide_tab(find_area(d, "", sheet)?.tab(), true), "One sheet has to show.")?
+        "showSheet" => { let _ = d.hide_tab(find_area(d, "", sheet)?.tab(), false) }
         "copySheet" => {
             let Some(tab) = d.copy_tab(find_area(d, "", sheet)?.tab()) else { fail Error.Refused("The document has as many sheets as it can hold.") }
             if !text(e, "name").is_empty() { let _ = d.rename_tab(tab, text(e, "name")) }

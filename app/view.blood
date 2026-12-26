@@ -206,7 +206,7 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     v.row("tabs", ui.Box { w: .Fill, h: .Fixed(TABS_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: bg }) { mut v =>
         tool(mut v, c, mut 0.0, "add", "+", 26.0, false, 0, .Do(.NewTab))
-        for t in s.doc.book.tabs() {
+        for t in s.doc.visible_tabs() {
             let name = s.doc.book.tab_name(t)
             if s.renaming is .Some(r) && r.0 == t {
                 let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.accent), radius: 5.0, pad: ui.Insets.xy(6.0, 0.0) })
@@ -310,9 +310,16 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         ]
         .View => [
             act("Freeze above and left of this cell", "", .Freeze), act("Unfreeze", "", .Unfreeze), gap()
-            act("Show hidden rows and columns", "", .ShowHidden), gap()
+            act("Show hidden rows and columns", "", .ShowHidden), under("Hidden sheets", .HiddenTabs), gap()
             under("Appearance", .Look)
         ]
+        .HiddenTabs => {
+            let out: Vec<Item> = []
+            let shown = s.doc.visible_tabs()
+            for t in s.doc.book.tabs() { if !shown.contains(t) { out.push(act("Show \u{201C}${s.doc.book.tab_name(t)}\u{201D}", "", .ShowTab(t))) } }
+            if out.is_empty() { out.push(Item { label: "None" }) }
+            out
+        }
         .Look => [
             Item { on: s.look is .Auto, ..act("Same as the Mac", "", .Look(.Auto)) }, Item { on: s.look is .Light, ..act("Light", "", .Look(.Light)) }, Item { on: s.look is .Dark, ..act("Dark", "", .Look(.Dark)) }
         ]
@@ -393,7 +400,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             out.push(act("Sort Z to A", "", .SortDown))
             out
         }
-        .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), gap(), act("Delete", "", .DeleteTab)]
+        .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Hide", "", .HideTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), gap(), act("Delete", "", .DeleteTab)]
         .Choice => {
             let out: Vec<Item> = []
             let now = s.doc.shown(s.cursor)

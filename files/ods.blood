@@ -302,9 +302,8 @@ priv fn page_from(n: Node) -> calc.PageSetup {
 
 /// Reads one tab, up to its end tag.
 priv fn read_table_part(mut d: calc.Doc, mut p: Pack, mut r: Reader, mut kit: Kit, tag: xml.Token, tab: u32) fails { Error } {
-    if kit.hidden.contains(r.attr(tag, "style-name") ?? "") { p.lose("Hidden sheets, which show as ordinary tabs") }
     if r.attr(tag, "protected") == .Some("true") { p.lose("Sheet protection") }
-    let s = calc.Sheet { page: kit.pages.lookup("tab ${r.attr(tag, "style-name") ?? ""}") ?? calc.PageSetup {} }
+    let s = calc.Sheet { hidden: kit.hidden.contains(r.attr(tag, "style-name") ?? ""), page: kit.pages.lookup("tab ${r.attr(tag, "style-name") ?? ""}") ?? calc.PageSetup {} }
     let cols: Vec<Stretch> = []
     let rows: Vec<Stretch> = []
     let (col, row): (u64, u64) = (0, 0)

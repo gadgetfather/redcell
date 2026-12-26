@@ -70,6 +70,7 @@ fn sample() -> calc.Doc {
     d.load_sheet(0, s)
     d.refilter(0)
     let _ = d.add_pivot(calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), rows: [0], value: 2 })
+    let _ = d.hide_tab(two, true)
     d
 }
 
@@ -115,6 +116,7 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
         if s.rows != t.rows { return "tab $i: ${s.rows} became ${t.rows}" }
         if s.cols != t.cols { return "tab $i: ${s.cols} became ${t.cols}" }
         if (s.frozen_rows, s.frozen_cols) != (t.frozen_rows, t.frozen_cols) { return "tab $i: its frozen panes changed" }
+        if s.hidden != t.hidden { return "tab $i: it was hidden or shown" }
         if s.page != t.page { return "tab $i: ${s.page} became ${t.page}" }
         if s.merges != t.merges { return "tab $i: ${s.merges} became ${t.merges}" }
         if s.filter != t.filter { return "tab $i: ${s.filter} became ${t.filter}" }

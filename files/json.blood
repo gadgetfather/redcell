@@ -203,6 +203,7 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
     o.key("name"); std.json.push_str(mut o.b, d.book.tab_name(tab))
     if s.frozen_rows > 0 { o.key("frozenRows"); o.b.push_u64(s.frozen_rows.to_u64()) }
     if s.frozen_cols > 0 { o.key("frozenColumns"); o.b.push_u64(s.frozen_cols.to_u64()) }
+    o.yes("hidden", s.hidden)
     if s.page != (calc.PageSetup {}) {
         o.key("page")
         o.open('{')
@@ -475,7 +476,7 @@ priv fn look(n: std.json.DocNode, styles: Vec<u32>) -> u32 {
 }
 
 priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u32>) fails { Error } {
-    let s = calc.Sheet { frozen_rows: count(n, "frozenRows", 1000), frozen_cols: count(n, "frozenColumns", 1000) }
+    let s = calc.Sheet { hidden: yes(n, "hidden"), frozen_rows: count(n, "frozenRows", 1000), frozen_cols: count(n, "frozenColumns", 1000) }
     if n.get("page") is .Some(p) { s.page = page_of(p) }
     if number(n, "rowHeight") is .Some(h) && h >= 1.0 && h < 5000.0 { s.rows.normal = h.to_f32() }
     if number(n, "columnWidth") is .Some(w) && w >= 1.0 && w < 5000.0 { s.cols.normal = w.to_f32() }

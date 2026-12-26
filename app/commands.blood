@@ -124,14 +124,21 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .NewTab => { if s.doc.add_tab("Sheet ${s.doc.book.tabs().len() + 1}") is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .CopyTab => { if s.doc.copy_tab(tab) is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .DeleteTab => {
-            let order = s.doc.book.tabs()
-            let at = order.index_of(tab) ?? 0
-            if s.doc.remove_tab(tab) { go_to_tab(mut s, if at > 0 { order[at - 1] } else { order[1] }) } else { s.note = "A document needs at least one sheet." }
+            let next = beside(s, tab)
+            if s.doc.remove_tab(tab) { go_to_tab(mut s, next) } else { s.note = "A document needs at least one sheet that shows." }
         }
+        .HideTab => {
+            let next = beside(s, tab)
+            if s.doc.hide_tab(tab, true) { go_to_tab(mut s, next); s.note = "The sheet is hidden. View > Hidden sheets shows it again." } else { s.note = "A document needs at least one sheet that shows." }
+        }
+        .ShowTab(t) => { if s.doc.hide_tab(t, false) { go_to_tab(mut s, t) } }
         .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); cmds.focus(ui.key("root").child("page").child("tabs").child("rename")); return }
         .TabLeft | .TabRight => {
-            let at = s.doc.book.tabs().index_of(tab) ?? 0
-            let _ = s.doc.move_tab(tab, if c is .TabLeft { at.saturating_sub(1) } else { at + 1 })
+            // It moves past the next tab that shows, and any hidden ones on the way.
+            let shown = s.doc.visible_tabs()
+            let at = shown.index_of(tab) ?? 0
+            let past = if c is .TabLeft { at.saturating_sub(1) } else { std.num.min(at + 1, shown.len() - 1) }
+            if past != at { let _ = s.doc.move_tab(tab, s.doc.book.tabs().index_of(shown[past]) ?? 0) }
         }
         // The window's loop asks the Mac when this leaves the choice to it.
         .Look(l) => { s.look = l; s.dark = l is .Dark }
@@ -169,9 +176,16 @@ priv fn plain_patch() -> calc.Patch {
     }
 }
 
+/// The tab to go to when this one goes: the one before it, or else after it.
+priv fn beside(s: State, tab: u32) -> u32 {
+    let shown = s.doc.visible_tabs()
+    let at = shown.index_of(tab) ?? 0
+    if at > 0 { shown[at - 1] } else if shown.len() > 1 { shown[1] } else { tab }
+}
+
 /// Moves to what an undo or redo changed. The tab may be gone.
 priv fn show_change(mut s: State, a: calc.Area) {
-    let order = s.doc.book.tabs()
+    let order = s.doc.visible_tabs()
     let t = if order.contains(a.tab()) { a.tab() } else { order[0] }
     if t != a.tab() || !order.contains(s.tab) {
         pick_chart(mut s, .None)

@@ -222,13 +222,14 @@ priv fn spans(a: Axis, count: u32, frozen: u32, room: f64, keep: Vec<(f64, f64)>
     out
 }
 
-/// Every page of a document, or of one tab.
+/// Every page of the tabs that show, or of one tab.
 pub fn Doc.pages(d: Doc, paper: Paper, only: Option<u32>) -> Vec<Page> { d.pages_in(paper, only, Meter {}) }
 
 /// The same, with the widths of the document's own fonts.
 pub fn Doc.pages_in(d: Doc, paper: Paper, only: Option<u32>, meter: Meter) -> Vec<Page> {
     let out: Vec<Page> = []
-    for tab in d.book.tabs() { if only is .None || only == .Some(tab) { tab_pages(d, paper, tab, meter, mut out) } }
+    let tabs = if only is .Some(tab) { Vec.filled(1, tab) } else { d.visible_tabs() }
+    for tab in tabs { tab_pages(d, paper, tab, meter, mut out) }
     out
 }
 
