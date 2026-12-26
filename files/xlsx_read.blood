@@ -458,10 +458,15 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     }
     for l in links {
         match l.kind {
-            "comments" => p.lose("Comments")
+            "comments" => if s.comments.is_empty() { read_notes(mut s, p.tree(l.path)?, tab) }
             "table" => p.lose("Table styles")
             "pivotTable" => p.lose("Pivot tables, which keep their values")
-            "threadedComment" | "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
+            "threadedComment" => {
+                let people: Option<Node> = .None
+                for path in ["xl/persons/person.xml", "xl/persons/person1.xml", "xl/persons/person0.xml"] { if people.is_none() && p.find(path).is_some() { people = .Some(p.tree(path)?) } }
+                read_threads(mut s, p.tree(l.path)?, people, tab)
+            }
+            "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
             _ => p.lose("Embedded objects")
         }
     }

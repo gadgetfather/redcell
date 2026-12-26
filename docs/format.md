@@ -40,6 +40,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `columns`: `{"column": "B", "width": 120}`, with the same extras
 - `hidden`: `true` when the sheet has no tab
 - `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page
+- `comments`: `{"cell": "B2", "author": "Ann", "text": "Is this right?\nBob: yes"}`, with replies on lines of their own
 - `merged`: a list of ranges
 - `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column
 - `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`

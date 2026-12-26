@@ -71,7 +71,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             let shown = d.shown(p)
             let plain = v.show_as(calc.Style {})
             let from = d.book.filled_by(p)
-            if !full || (from.is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
+            if !full || (from.is_none() && d.comment_at(p).is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
                 if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
                 continue
             }
@@ -81,6 +81,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             o.near("value")
             if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
             if content is .Formula(src) { o.str("formula", src) }
+            if d.comment_at(p) is .Some(c) { o.str("comment", c.text) }
             if from is .Some(q) { o.str("filledBy", q.name()) }
             if shown != plain { o.str("shown", shown) }
             o.b.push_byte('}')
@@ -190,6 +191,7 @@ priv fn keys_of(op: str) -> str {
         "replace" => "find! with! range matchCase wholeCell formulas"
         "freeze" => "rows columns"
         "size" => "row column to size hidden"
+        "comment" => "cell! text! author"
         "page" => "paper orientation fitWidth"
         "chart" => "range! kind! labels title stacked x y width height"
         "pivot" => "range! rows! columns value! summary name"
@@ -335,6 +337,10 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
             s.frozen_rows = count(e, "rows", 100)
             s.frozen_cols = count(e, "columns", 100)
             let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
+        }
+        "comment" => {
+            let at = find_area(d, text(e, "cell"), sheet)?.first()
+            let _ = d.set_comment(calc.Comment { at, text: text(e, "text"), author: text(e, "author") })
         }
         "page" => {
             let tab = find_area(d, "", sheet)?.tab()

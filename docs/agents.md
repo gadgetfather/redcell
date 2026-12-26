@@ -73,6 +73,7 @@ cells, the others have a `filledBy` with the name of that cell.
 | `clearFilter` | | |
 | `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
 | `freeze` | | `rows` `columns` |
+| `comment` | `cell`, `text` (empty takes it away) | `author` |
 | `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth`, for PDFs and printing |
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
 | `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `x` `y` `width` `height` |

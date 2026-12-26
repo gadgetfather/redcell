@@ -175,6 +175,7 @@ pub struct Clip {
     pub cut: bool = false
     priv cells: Vec<Saved> = []
     priv merges: Vec<Area> = []
+    priv comments: Vec<Comment> = []
 }
 
 /// An area as lines of tab-separated text, the way spreadsheets put it on the clipboard.
@@ -209,7 +210,9 @@ pub fn Doc.clip(d: Doc, area: Area, cut: bool) -> Clip {
     }
     let merges: Vec<Area> = []
     for m in d.sheet(a.tab()).merges { if a.contains(m.first()) { merges.push(m) } }
-    Clip { text: d.tsv(a), area: a, cut, cells, merges }
+    let comments: Vec<Comment> = []
+    for c in d.sheet(a.tab()).comments { if a.contains(c.at) { comments.push(c.clone()) } }
+    Clip { text: d.tsv(a), area: a, cut, cells, merges, comments }
 }
 
 @derive(Copy, Eq, Show)
@@ -233,12 +236,15 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
         let gone: Vec<Saved> = []
         for c in clip.cells { gone.push(Saved { pos: c.pos, content: .Empty, look: 0 }) }
         steps.push(.Cells(gone))
-        let mine: Vec<Area> = []
-        for m in d.sheet(clip.area.tab()).merges { if !clip.area.contains(m.first()) { mine.push(m) } }
-        if mine.len() != d.sheet(clip.area.tab()).merges.len() {
-            steps.push(.Layout { tab: clip.area.tab(), sheet: Sheet { merges: mine, ..d.layout(clip.area.tab()) } })
-        }
     }
+    let same = clip.area.tab() == target.tab()
+    let source = d.layout(clip.area.tab())
+    if clip.cut {
+        source.merges.retain { m => !clip.area.contains(m.first()) }
+        source.comments.retain { c => !clip.area.contains(c.at) }
+    }
+    let sheet = if same { source.clone() } else { d.layout(target.tab()) }
+    if what is .All { sheet.comments.retain { c => !target.contains(c.at) } }
     let cells: Vec<Saved> = Vec.with_capacity(target.rows() * target.cols())
     let merges: Vec<Area> = []
     for i in 0..down {
@@ -256,6 +262,9 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
                 }
                 cells.push(Saved { pos: p, content, look: if what is .Values { d.book.look(p) } else { c.look } })
             }
+            if what is .All {
+                for c in clip.comments { sheet.comments.push(Comment { at: Pos.new((c.at.row.to_i64() + by.0).to_u32(), (c.at.col.to_i64() + by.1).to_u32()), ..c.clone() }) }
+            }
             if !(what is .Values) {
                 for m in clip.merges {
                     merges.push(Area {
@@ -267,12 +276,12 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
         }
     }
     steps.push(.Cells(cells))
-    if !merges.is_empty() && !(clip.cut && clip.area.tab() == target.tab()) {
-        let sheet = d.layout(target.tab())
+    if !merges.is_empty() {
         sheet.merges.retain { m => !m.overlaps(target) }
         sheet.merges.append_copy(merges)
-        steps.push(.Layout { tab: target.tab(), sheet })
     }
+    if clip.cut && !same && source != d.layout(clip.area.tab()) { steps.push(.Layout { tab: clip.area.tab(), sheet: source }) }
+    if sheet != d.layout(target.tab()) { steps.push(.Layout { tab: target.tab(), sheet }) }
     if d.apply(steps, target) { .Some(target) } else { .None }
 }
 
@@ -578,7 +587,18 @@ pub fn Doc.sort(mut d: Doc, area: Area, keys: Vec<(u32, bool)>) -> bool {
         }
     }
     if cells.is_empty() { return true }
-    d.apply([.Cells(cells)], a)
+    let steps: Vec<Step> = [.Cells(cells)]
+    let sheet = d.layout(a.tab())
+    if sheet.comments.any({ c => a.contains(c.at) }) {
+        let places: Vec<u32> = Vec.filled(rows.len(), 0u32)
+        for i in 0..rows.len() { places[rows[i].to_u64()] = i.to_u32() }
+        for i in 0..sheet.comments.len() {
+            let at = sheet.comments[i].at
+            if a.contains(at) { sheet.comments[i].at = Pos.new(a.r0 + places[(at.row - a.r0).to_u64()], at.col) }
+        }
+        steps.push(.Layout { tab: a.tab(), sheet })
+    }
+    d.apply(steps, a)
 }
 
 /// Sets, changes or removes a tab's filter.
@@ -695,6 +715,21 @@ pub fn Doc.remove_tab(mut d: Doc, tab: u32) -> bool {
     d.apply([.RemoveTab { tab }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
 }
 
+pub fn Doc.comment_at(d: Doc, p: Pos) -> Option<Comment> {
+    for c in d.sheet(p.tab()).comments { if c.at == p { return .Some(c.clone()) } }
+    .None
+}
+
+/// Puts a comment on a cell in place of the one there. An empty one takes it away.
+pub fn Doc.set_comment(mut d: Doc, c: Comment) -> bool {
+    let sheet = d.layout(c.at.tab())
+    sheet.comments.retain { x => x.at != c.at }
+    if !c.text.trim().is_empty() { sheet.comments.push(c.clone()) }
+    sheet.comments.sort_by { a, b => if a.at.row == b.at.row { a.at.col.cmp(b.at.col) } else { a.at.row.cmp(b.at.row) } }
+    if sheet.comments == d.sheet(c.at.tab()).comments { return false }
+    d.set_sheet(c.at.tab(), sheet, Area.of(c.at, c.at))
+}
+
 /// The tabs that show, in order. A file may hide every tab, and then the first one shows after all.
 pub fn Doc.visible_tabs(d: Doc) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -767,6 +802,7 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
         for item in f.hidden { hidden.push((Pos.on(new, 0, Pos.new(0, item.0).local_col()).col, item.1.clone())) }
         sheet.filter = .Some(Filter { area: f.area.on_tab(new), hidden })
     }
+    for i in 0..sheet.comments.len() { sheet.comments[i].at = Pos.on(new, sheet.comments[i].at.row, sheet.comments[i].at.local_col()) }
     for i in 0..sheet.highlights.len() { sheet.highlights[i].area = sheet.highlights[i].area.on_tab(new) }
     for i in 0..sheet.inputs.len() { sheet.inputs[i].area = sheet.inputs[i].area.on_tab(new) }
     for i in 0..sheet.inputs.len() { if sheet.inputs[i].accept is .OneIn(a) { sheet.inputs[i].accept = .OneIn(moved_tab(tab, new, a)) } }

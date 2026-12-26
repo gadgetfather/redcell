@@ -23,7 +23,7 @@ pub enum Cmd {
 pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Find, Highlight, Input, Pivot, Chart }
+pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment }
 
 @derive(Copy, Eq)
 pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Cell, Tab, Choice, Filter }
@@ -216,6 +216,7 @@ fn State.select_area(mut s: State, a: calc.Area) {
 /// Shows the active cell's content in the formula bar.
 fn State.sync_field(mut s: State) {
     if s.is_editing() { return }
+    if s.panel is .Comment && s.form.at != .Some(s.cursor) { open_form(mut s) }
     let text = s.doc.edit_text(s.cursor)
     if s.field.value != text { s.field.set(text) }
 }

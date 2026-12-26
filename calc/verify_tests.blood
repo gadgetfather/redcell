@@ -171,7 +171,7 @@ priv fn draw_edit(mut t: std.Tape, mut d: Doc) {
     let a = draw_area(mut t)
     let at = t.pick(SPAN).to_u32()
     let count = t.pick(3).to_u32() + 1
-    match t.pick(16) {
+    match t.pick(17) {
         0 => { let _ = d.clear(a) }
         1 => { let _ = d.style_area(a, Patch { bold: .Some(t.bool()), fill: .Some(.Some(t.pick(3).to_u32())) }) }
         2 => { let clip = d.clip(a, t.bool()); let _ = d.paste(draw_area(mut t), clip, .All) }
@@ -184,6 +184,7 @@ priv fn draw_edit(mut t: std.Tape, mut d: Doc) {
         9 => { let _ = d.reshape(0, .DeleteCols { at, count }) }
         10 => { let s = d.layout(0); s.rows.resize(at, at + count, 40.0); s.frozen_rows = at; let _ = d.set_sheet(0, s, a) }
         11 => { let _ = d.set_filter(0, .Some(Filter { area: a, hidden: [(a.c0, ["3", "word"])] })) }
+        12 => { let _ = d.set_comment(Comment { at: draw_pos(mut t), text: "note $count" }) }
         _ => { let p = draw_pos(mut t); let c = draw_content(mut t); let _ = d.type_in(p, c.input()) }
     }
 }

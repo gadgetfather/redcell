@@ -409,7 +409,7 @@ priv fn read_row(
         while it.next(r.scan.buffer()) is .Some(a) { n.attrs.push((std.text.from_utf8_lossy(a.local(r.scan.buffer())), a.value(r.scan.buffer()))) }
         let wide = std.num.clamp(n.num("number-columns-repeated") ?? 1.0, 1.0, 16384.0).to_u64()
         let at = calc.Pos.on(tab, std.num.min(row, calc.MAX_ROWS - 1).to_u32(), std.num.min(col, calc.MAX_COLS - 1).to_u32())
-        let held = if t.kind is .StartTag { read_held(mut p, mut r, mut frames, at)? } else { Held {} }
+        let held = if t.kind is .StartTag { read_held(mut p, mut r, mut s, mut frames, at)? } else { Held {} }
         let from = col
         col += wide
         if from >= calc.MAX_COLS || row >= calc.MAX_ROWS { continue }
@@ -475,7 +475,7 @@ priv fn read_row(
 }
 
 /// Reads what is inside a cell, up to its end tag.
-priv fn read_held(mut p: Pack, mut r: Reader, mut frames: Vec<(Node, calc.Pos)>, at: calc.Pos) -> Held fails { Error } {
+priv fn read_held(mut p: Pack, mut r: Reader, mut s: calc.Sheet, mut frames: Vec<(Node, calc.Pos)>, at: calc.Pos) -> Held fails { Error } {
     let out = Held {}
     while r.next()? is .Some(t) {
         if t.kind is .EndTag { break }
@@ -486,7 +486,7 @@ priv fn read_held(mut p: Pack, mut r: Reader, mut frames: Vec<(Node, calc.Pos)>,
                 out.any = true
                 if t.kind is .StartTag { read_line(mut p, mut r, mut out.text)? }
             }
-            "annotation" => { let _ = r.node(t, 0)?; p.lose("Comments") }
+            "annotation" => { let n = r.node(t, 0)?; add_comment(mut s, at, n.at("creator").text, note_text(n)) }
             "frame" => frames.push((r.node(t, 0)?, at))
             "detective" => { let _ = r.node(t, 0)? }
             _ => { let _ = r.node(t, 0)?; p.lose("Shapes and other drawings") }

@@ -52,7 +52,7 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
     let strings = Strings {}
     let tabs = d.book.tabs()
     let types = std.bytes.Bytes.new()
-    types.push_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>")
+    types.push_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>")
     let spread = "application/vnd.openxmlformats-officedocument.spreadsheetml"
     types.push_str("<Override PartName=\"/xl/workbook.xml\" ContentType=\"$spread.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"$spread.styles+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"$spread.sharedStrings+xml\"/>")
     let book = std.bytes.Bytes.new()
@@ -78,10 +78,19 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
             xml.escape_text(mut names, fixed(d, f.area))
             names.push_str("</definedName>")
         }
-        if d.sheet(tab).charts.is_empty() { continue }
+        if d.sheet(tab).charts.is_empty() && d.sheet(tab).comments.is_empty() { continue }
         let sheet_rels = std.bytes.Bytes.new()
-        sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\"><Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/></Relationships>")
+        sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
+        if !d.sheet(tab).charts.is_empty() { sheet_rels.push_str("<Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/>") }
+        if !d.sheet(tab).comments.is_empty() {
+            sheet_rels.push_str("<Relationship Id=\"rId2\" Type=\"$REL/vmlDrawing\" Target=\"../drawings/notes$n.vml\"/><Relationship Id=\"rId3\" Type=\"$REL/comments\" Target=\"../comments$n.xml\"/>")
+            put_part(mut z, "xl/comments$n.xml", write_notes(d.layout(tab)))?
+            put_part(mut z, "xl/drawings/notes$n.vml", write_note_boxes(d.layout(tab)))?
+            types.push_str("<Override PartName=\"/xl/comments$n.xml\" ContentType=\"$spread.comments+xml\"/>")
+        }
+        sheet_rels.push_str("</Relationships>")
         put_part(mut z, "xl/worksheets/_rels/sheet$n.xml.rels", sheet_rels)?
+        if d.sheet(tab).charts.is_empty() { continue }
         types.push_str("<Override PartName=\"/xl/drawings/drawing$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>")
         let links = std.bytes.Bytes.new()
         links.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
@@ -332,6 +341,7 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
         o.push_str("/>")
     }
     if !s.charts.is_empty() { o.push_str("<drawing r:id=\"rId1\"/>") }
+    if !s.comments.is_empty() { o.push_str("<legacyDrawing r:id=\"rId2\"/>") }
     o.push_str("</worksheet>")
     o
 }

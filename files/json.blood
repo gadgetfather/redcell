@@ -218,6 +218,21 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
     let looks: Map<u32, u32> = Map.new()
     for item in s.col_looks { looks.insert(item.0, slots.get(item.1) ?? 0) }
     write_axis(mut o, s.cols, looks, false)
+    if !s.comments.is_empty() {
+        o.key("comments")
+        o.open('[')
+        for c in s.comments {
+            o.key("")
+            o.b.push_byte('{')
+            o.first = true
+            o.str("cell", c.at.name())
+            if !c.author.is_empty() { o.str("author", c.author) }
+            o.str("text", c.text)
+            o.b.push_byte('}')
+            o.first = false
+        }
+        o.shut(']')
+    }
     if !s.merges.is_empty() {
         o.key("merged")
         o.b.push_byte('[')
@@ -488,6 +503,10 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
     })?
     rows.sort_by({ a, b => a.ix.cmp(b.ix) })
     s.rows.put(rows)
+    each<Error>(n, "comments", { x =>
+        let Some(p) = calc.parse_pos(text(x, "cell")) else { fail Error.Broken("a comment is on no cell") }
+        add_comment(mut s, calc.Pos.on(tab, p.row, p.local_col()), text(x, "author"), text(x, "text"))
+    })?
     let cols: Vec<calc.Line> = []
     each<Error>(n, "columns", { x =>
         let name = text(x, "column")

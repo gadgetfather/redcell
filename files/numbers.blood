@@ -353,6 +353,7 @@ priv struct Kinds {
     formulas: Map<u64, Part>
     formats: Map<u64, Part>
     rich: Map<u64, Part>
+    comments: Map<u64, Part>
     controls: Map<u64, Part>
     /// The styles of cells without one, by place in the table.
     cells: Vec<Part>
@@ -376,7 +377,7 @@ priv fn Apple.read_table(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
     let store = a.f.sub(t.model, 4)
     let k = Kinds {
         strings: a.f.entries(store, 4), styles: a.f.entries(store, 5), formulas: a.f.entries(store, 6)
-        formats: a.f.entries(store, if a.f.has(store, 22) { 22 } else { 11 }), rich: a.f.entries(store, 17), controls: a.f.entries(store, 21)
+        formats: a.f.entries(store, if a.f.has(store, 22) { 22 } else { 11 }), rich: a.f.entries(store, 17), comments: a.f.entries(store, 19), controls: a.f.entries(store, 21)
         cells: [a.f.follow(t.model, 18), a.f.follow(t.model, 19), a.f.follow(t.model, 20), a.f.follow(t.model, 21)]
         texts: [a.f.follow(t.model, 24), a.f.follow(t.model, 25), a.f.follow(t.model, 26), a.f.follow(t.model, 27)]
     }
@@ -443,7 +444,7 @@ priv struct Bytes {
     formula: u32 = 0
     control: u32 = 0
     format: u32 = 0
-    comment: bool = false
+    comment: u32 = 0
 }
 
 priv fn Iwa.new_cell(f: Iwa, c: Part) -> Bytes {
@@ -469,7 +470,7 @@ priv fn Iwa.new_cell(f: Iwa, c: Part) -> Bytes {
     let as_span = s.take(f, 0x10000)
     let as_text = s.take(f, 0x20000)
     let as_bool = s.take(f, 0x40000)
-    b.comment = s.flags & 0x80000 != 0
+    b.comment = s.take(f, 0x80000)
     b.format = match b.kind { 2 => if as_number != 0 { as_number } else { as_money }, 10 => as_money, 3 | 9 => as_text, 5 => as_date, 6 => as_bool, 7 => as_span, _ => 0 }
     b
 }
@@ -487,7 +488,7 @@ priv fn Iwa.old_cell(f: Iwa, c: Part) -> Bytes {
     b.formula = s.take(f, 0x8)
     let _ = s.take(f, 0x100)
     b.rich = s.take(f, 0x200)
-    b.comment = s.take(f, 0x1000) != 0
+    b.comment = s.take(f, 0x1000)
     let _ = s.take(f, 0x2000)
     b.string = s.take(f, 0x10)
     if s.flags & 0x20 != 0 { b.number = std.f64.from_bits(f.word(s.at, 8)); s.at += 8 }
@@ -498,7 +499,7 @@ priv fn Iwa.old_cell(f: Iwa, c: Part) -> Bytes {
 priv fn Apple.read_cell(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table, mut k: Kinds, b: Bytes, row: u64, col: u64) {
     let pos = calc.Pos.on(t.tab, row.to_u32(), col.to_u32())
     if b.rules != 0 { k.ruled.mark(b.rules, pos.row, pos.col) }
-    if b.comment { p.lose("Comments") }
+    if b.comment != 0 && k.comments.lookup(b.comment.to_u64()) is .Some(e) { a.read_comment(mut d, a.f.follow(e, 10), pos, 0) }
     let value: calc.Value = match b.kind {
         2 | 10 => .Num(b.number)
         3 => .Text(if k.strings.lookup(b.string.to_u64()) is .Some(e) { a.lines_of(a.f.sub(e, 3)) } else { "" })
@@ -528,6 +529,15 @@ priv fn Apple.lines_of(a: Apple, part: Part) -> str {
 }
 
 /// The text of a cell whose words differ in look.
+/// Text, date, writer, and the replies.
+priv fn Apple.read_comment(a: Apple, mut d: calc.Doc, c: Part, at: calc.Pos, depth: u32) {
+    let s = d.layout(at.tab())
+    add_comment(mut s, at, a.f.text(a.f.follow(c, 3), 1), a.f.text(c, 1))
+    d.load_sheet(at.tab(), s)
+    if depth > 0 { return }
+    for r in a.f.all(c, 4) { a.read_comment(mut d, a.f.object(a.f.num(r, 1)).1, at, 1) }
+}
+
 priv fn Apple.rich_text(a: Apple, mut p: Pack, payload: Part) -> str {
     let body = a.f.follow(payload, 1)
     let out: str = ""

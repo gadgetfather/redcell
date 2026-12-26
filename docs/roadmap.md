@@ -22,7 +22,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Copies of unsaved work every few seconds, so it comes back after a crash
 - [x] Opening files from the Finder and the Dock, and a list of recent files
 - [x] Hiding sheets
-- [ ] Comments on cells
+- [x] Comments on cells
 - [ ] Zoom
 - [ ] Selecting separate cells, rows and columns with ⌘-click
 - [ ] Moving cells, rows and columns by dragging

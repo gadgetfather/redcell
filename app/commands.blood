@@ -145,6 +145,12 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page })
         .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page })
         .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, ..s.sheet().page })
+        .Panel(.Comment) => {
+            s.panel = .Comment
+            open_form(mut s)
+            cmds.focus(ui.key("root").child("page").child("body").child("panel").child("body").child("a"))
+            return
+        }
         .Panel(p) => { s.panel = if s.panel == p { .None } else { p }; open_form(mut s) }
         .Chart(k) => insert_chart(mut s, k)
         .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })

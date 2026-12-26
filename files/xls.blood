@@ -602,6 +602,9 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
     let filter: Option<Node> = .None
     let anchor: Vec<u64> = []
     let charts: Vec<(calc.Chart, Vec<u64>)> = []
+    // The number of the last box, and the texts of all of them by their numbers.
+    let last_box: u64 = 0
+    let boxes: Vec<(u64, str)> = []
     let frozen = false
     let fits = false
     let pane: (u64, u64) = (0, 0)
@@ -712,7 +715,23 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
                 }
                 s.page.fit = fits && r.u16(6) == 1
             }
-            0x1C => p.lose("Comments")
+            // Row, column, flags, the number of the box with the text, and who wrote it.
+            0x1C => {
+                let at = calc.Pos.on(tab, std.num.min(r.u16(0), 0xFFFF).to_u32(), std.num.min(r.u16(2), 0xFF).to_u32())
+                let box = r.u16(6)
+                r.at = 8
+                let author = r.text(2).0
+                if !boxes.any({ b => b.0 == box }) { p.lose("Comments") }
+                for b in boxes { if b.0 == box { add_comment(mut s, at, author, plain_note(author, b.1)) } }
+            }
+            // The text of the box before it.
+            0x1B6 => {
+                let count = r.u16(10)
+                if count > 0 && !r.cuts.is_empty() {
+                    r.at = r.cuts[0]
+                    boxes.push((last_box, r.chars(count, false)))
+                }
+            }
             0x1B8 => p.lose("Links on cells")
             0xB0 => p.lose("Pivot tables, which keep their values")
             0x9D => for n in old.names {
@@ -730,11 +749,11 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
             0x87A => marks.push(old.mark(mut p, r, 12, places, base))
             0x1BE => read_validation(d, mut p, mut s, old.input_rule(r, d, tab), tab)
             0xEC => anchor = anchor_in(r.data[..]) ?? anchor
-            0x5D => match r.u16(4) {
+            0x5D => { last_box = r.u16(6); match r.u16(4) {
                 5 | 0x14 | 0x19 => {}
                 8 => p.lose("Pictures")
                 _ => p.lose("Shapes and other drawings")
-            }
+            } }
             _ => {}
         }
     }

@@ -24,6 +24,8 @@ pub struct Sheet {
     pub highlights: Vec<Highlight> = []
     pub inputs: Vec<InputRule> = []
     pub charts: Vec<Chart> = []
+    /// At most one for each cell.
+    pub comments: Vec<Comment> = []
     /// Set on a tab that a pivot table fills.
     pub pivot: Option<Pivot> = .None
 }
@@ -215,6 +217,9 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
         inputs.push(rule)
     }
     s.inputs = inputs
+    let comments: Vec<Comment> = []
+    for c in s.comments { if Area.of(c.at, c.at).after(m) is .Some(a) { comments.push(Comment { at: a.first(), ..c.clone() }) } }
+    s.comments = comments
 }
 
 /// Moves what a layout reads from `tab`, which can be another tab. Answers whether any of it moved.
