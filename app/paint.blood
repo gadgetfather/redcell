@@ -450,19 +450,25 @@ priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
         v.stack("edit", ui.Box { w: .Fixed(w), h: .Fixed(r.h + 1.0) }) { mut v =>
             let st = v.style(box)
             v.text_field("cell", "Cell ${s.cursor.name()}", s.field, ui.FieldSpec { w: .Fill, h: .Fill, style: st }, { move ch => .Field(ch, false) })
-            editor_keys(mut v, s.editing is .Quick)
+            editor_keys(mut v, s.editing is .Quick, s.can_refer())
         }
     }
 }
 
 /// What finishes an edit, on the cell's field and the formula bar alike.
-fn editor_keys(mut v: ui.View<Msg>, arrows: bool) {
+///
+/// With `arrows`, the arrow keys finish too. Where a formula can take a reference they point at a cell instead.
+fn editor_keys(mut v: ui.View<Msg>, arrows: bool, points: bool) {
     v.on_key(.Enter, ui.Mods {}, .Commit(.Down))
     v.on_key(.Enter, ui.Mods { shift: true }, .Commit(.Up))
     v.on_key(.Tab, ui.Mods {}, .Commit(.Right))
     v.on_key(.Tab, ui.Mods { shift: true }, .Commit(.Left))
     v.on_key(.Escape, ui.Mods {}, .CancelEdit)
-    if arrows {
+    if arrows && points {
+        for k in [(ui.KeyIn.Down, Way.Down), (ui.KeyIn.Up, Way.Up), (ui.KeyIn.Left, Way.Left), (ui.KeyIn.Right, Way.Right)] {
+            for shift in [false, true] { for cmd in [false, true] { v.on_key(k.0, ui.Mods { shift, cmd }, .Point { way: k.1, shift, cmd }) } }
+        }
+    } else if arrows {
         v.on_key(.Down, ui.Mods {}, .Commit(.Down))
         v.on_key(.Up, ui.Mods {}, .Commit(.Up))
         v.on_key(.Left, ui.Mods {}, .Commit(.Left))

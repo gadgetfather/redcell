@@ -864,14 +864,35 @@ pub fn Doc.region(d: Doc, p: Pos) -> Area {
     let out = d.merged(p)
     let Some(limit) = d.used(Area.all(p.tab())) else { return out }
     let first = Pos.on(p.tab(), 0, 0).col
+    let sides = [Blank {}, Blank {}, Blank {}, Blank {}]
     loop {
         let before = out
-        if out.r0 > 0 && any_filled(d, Area { r0: out.r0 - 1, c0: std.num.max(out.c0.saturating_sub(1), first), r1: out.r0 - 1, c1: std.num.min(out.c1 + 1, limit.c1) }) { out.r0 -= 1 }
-        if out.r1 < limit.r1 && any_filled(d, Area { r0: out.r1 + 1, c0: std.num.max(out.c0.saturating_sub(1), first), r1: out.r1 + 1, c1: std.num.min(out.c1 + 1, limit.c1) }) { out.r1 += 1 }
-        if out.c0 > first && any_filled(d, Area { r0: out.r0.saturating_sub(1), c0: out.c0 - 1, r1: std.num.min(out.r1 + 1, limit.r1), c1: out.c0 - 1 }) { out.c0 -= 1 }
-        if out.c1 < limit.c1 && any_filled(d, Area { r0: out.r0.saturating_sub(1), c0: out.c1 + 1, r1: std.num.min(out.r1 + 1, limit.r1), c1: out.c1 + 1 }) { out.c1 += 1 }
+        let (c0, c1) = (std.num.max(out.c0.saturating_sub(1), first), std.num.min(out.c1 + 1, limit.c1))
+        if out.r0 > 0 && sides[0].filled(d, true, out.r0 - 1, c0, c1) { out.r0 -= 1 }
+        if out.r1 < limit.r1 && sides[1].filled(d, true, out.r1 + 1, c0, c1) { out.r1 += 1 }
+        let (r0, r1) = (out.r0.saturating_sub(1), std.num.min(out.r1 + 1, limit.r1))
+        if out.c0 > first && sides[2].filled(d, false, out.c0 - 1, r0, r1) { out.c0 -= 1 }
+        if out.c1 < limit.c1 && sides[3].filled(d, false, out.c1 + 1, r0, r1) { out.c1 += 1 }
         if out == before { return out }
     }
+}
+
+/// The part of a row or column that is known to be blank, so that a table which grows line by line
+/// doesn't look at it again.
+priv struct Blank { line: u32 = 0, lo: u32 = 1, hi: u32 = 0 }
+
+priv fn line_part(row: bool, line: u32, lo: u32, hi: u32) -> Area { if row { Area { r0: line, c0: lo, r1: line, c1: hi } } else { Area { r0: lo, c0: line, r1: hi, c1: line } } }
+
+/// Whether anything is in a line from `lo` to `hi`.
+priv fn Blank.filled(mut b: Blank, d: Doc, row: bool, line: u32, lo: u32, hi: u32) -> bool {
+    if b.line != line || b.lo > b.hi || lo > b.hi || hi < b.lo {
+        if any_filled(d, line_part(row, line, lo, hi)) { return true }
+        b = Blank { line, lo, hi }
+        return false
+    }
+    if lo < b.lo { if any_filled(d, line_part(row, line, lo, b.lo - 1)) { return true }; b.lo = lo }
+    if hi > b.hi { if any_filled(d, line_part(row, line, b.hi + 1, hi)) { return true }; b.hi = hi }
+    false
 }
 
 priv fn any_filled(d: Doc, a: Area) -> bool {

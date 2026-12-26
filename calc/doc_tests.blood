@@ -415,3 +415,14 @@ test "what belongs to cells goes with them when they move" {
     let _ = d.undo()
     assert d.shown(Pos.new(0, 0)) == "1" && d.layout(0).cols.size(1) == 33.0
 }
+
+test "a table is found without looking at blank cells beside it twice" {
+    let d = Doc.new()
+    for r in 0..30_000u32 { d.book.put(Pos.new(r, 0), .Num(r.to_f64())) }
+    let _ = d.type_in(Pos.new(0, 3), "beside")
+    let _ = d.type_in(Pos.new(29_990, 1), "part")
+    let t = std.perf.now_ns()
+    assert d.region(Pos.new(9, 0)) == Area.of(Pos.new(0, 0), Pos.new(29_999, 1))
+    // Each cell looked at once is a few milliseconds. Again for each row, it is many seconds.
+    assert std.perf.now_ns() - t < 1_000_000_000
+}

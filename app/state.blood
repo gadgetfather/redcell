@@ -86,6 +86,8 @@ pub enum Ask {
 pub enum Way { Stay, Down, Up, Right, Left }
 
 pub enum Msg {
+    /// An arrow key while a formula waits for a reference.
+    Point { way: Way, shift: bool, cmd: bool }
     Grid(ui.InputEvent)
     Field(ui.FieldChange, bool)
     Commit(Way)
@@ -152,6 +154,8 @@ pub struct State {
     pub field: ui.TextField = ui.TextField {}
     /// The reference being put in the formula: its bytes, and the cell it started from.
     pub refer: Option<(u64, u64, calc.Pos)> = .None
+    /// The other end of that reference.
+    pub refer_to: calc.Pos = calc.Pos.new(0, 0)
     pub drag: Drag = .None
     /// While filling: the area it would fill.
     pub fill_to: Option<calc.Area> = .None
@@ -374,6 +378,7 @@ fn State.put_reference(mut s: State, from: calc.Pos, to: calc.Pos) {
     s.field.select(lo, hi)
     let _ = s.field.paste(name)
     s.refer = .Some((lo, lo + name.len(), from))
+    s.refer_to = to
 }
 
 fn State.update_stats(mut s: State) {
@@ -438,6 +443,12 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if bar { s.editing = .Full { bar: true } }
             s.refer = .None
             let _ = s.field.apply_change(change)
+        }
+        .Point { way, shift, cmd } => {
+            let at = if s.refer.is_some() { s.refer_to } else { s.cursor }
+            let to = if cmd { s.leap(at, way) } else { s.step(at, way) }
+            if shift && s.refer is .Some(r) { s.put_reference(r.2, to) } else { s.put_reference(to, to) }
+            if to.tab() == s.tab { s.reveal(to) }
         }
         .Commit(way) => {
             if s.finish() {
