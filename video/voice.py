@@ -13,12 +13,16 @@ import sherpa_onnx
 import soundfile
 
 LINES = [
-    "This is an Excel file.",
+    "This is a Numbers file.",
     "A hundred thousand rows.",
     "Let's open it.",
     "That was Redcell.",
+    "That was Numbers, on home ground.",
+    "Redcell needs less than half the time.",
+    "Now the same rows, from Excel.",
+    "About half a second.",
     "Apple Numbers converts it first.",
-    "Its own files take one second. Redcell, half.",
+    "To be fair, it also does more.",
     "There it is.",
     "This is a cell.",
     "It holds a number,",

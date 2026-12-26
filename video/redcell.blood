@@ -24,7 +24,7 @@ const HERO: u32 = 50u32
 // ---- When things happen --------------------------------------------------------------------------
 
 /// The film's second part, about one cell and a million, starts here.
-const ONE: f32 = 17.2
+const ONE: f32 = 25.2
 /// The cell lands: "This is a cell."
 const LAND: f32 = ONE + 1.02
 /// It lands again and the number appears, then once more for the formula.
@@ -52,7 +52,7 @@ const SECOND: f32 = ONE + 14.05
 const RAN: f32 = ONE + 14.62
 /// "The rest never moved."
 const STILL: f32 = ONE + 15.30
-const END: f32 = 74.0
+const END: f32 = 82.0
 
 /// `bench.main` on an M4 MacBook Air: calculating 1,000,000 formulas took 46.5, 61.7 and 36.9 ms in
 /// three runs. This is the middle one.
@@ -111,7 +111,8 @@ fn across(t: f32) -> f32 { swing(t, PULSE - 0.15, 1.25) }
 
 /// The camera's moves outside the sheet: when each starts, how long it takes, and how fast it gets.
 /// They are the same swings and falls that move the pictures.
-const MOVES: [(f32, f32, f32); 17] = [
+const MOVES: [(f32, f32, f32); 18] = [
+    (RESET, 0.75, 0.6)
     (POUR, POURED - POUR, 0.95), (CLOSE, 0.72, 0.35), (CHASE, 1.0, 0.45), (WHOLE, 0.9, 0.7), (LIFT, 0.8, 0.8)
     (CSV - 0.62, 0.62, 0.5), (NUMBERS_FILE - 0.62, 0.62, 0.55), (RISE, SHOWS[0] - RISE, 0.75)
     (SHOWS[1] - 0.45, 0.45, 0.8), (SHOWS[2] - 0.45, 0.45, 0.75), (SHOWS[3] - 0.45, 0.45, 0.85), (OVER, 0.6, 0.55)
@@ -149,8 +150,8 @@ fn pace(t: f32) -> f32 {
 /// A blow shakes the picture for a moment.
 fn shake(t: f32) -> f32 {
     let d: f32 = 0.0
-    let blows: [(f32, f32); 26] = [
-        (OPEN, 7.0), (POURED, 9.0), (RACED, 15.0), (SIDE_RED, 2.5), (SIDE_NUM, 2.0), (DONE, 8.0)
+    let blows: [(f32, f32); 28] = [
+        (OPEN, 7.0), (POURED, 9.0), (HOME_RED, 14.0), (HOME_NUM, 6.0), (ONCE, 2.0), (TWICE, 2.0), (RACED, 15.0), (DONE, 8.0)
         (LAND, 7.0), (NUMBER, 3.0), (FORMULA, 3.0), (STOP, 4.0), (SLAM, 15.0), (FIVE, 6.0), (TOUCH, 13.0)
         (EXCEL, 6.0), (CSV, 6.0), (NUMBERS_FILE, 6.0), (FUNCS, 11.0), (KNOCK, 3.0), (FIT, 5.0), (SHOWS[0], 5.0)
         (MEGA, 13.0), (LINE, 5.0), (LANDS, 9.0), (NATIVE, 10.0), (FINAL, 17.0), (BUTTON, 5.0)
@@ -654,7 +655,8 @@ impl bloodshot.Painter for Film {
                 ..bloodshot.gpu.CinemaGrade.crimson_halation()
             })
             // The smoke moves so slowly that fading between pictures two seconds apart looks the same.
-            let now = std.num.min<f32>(t / 2.0, 36.99)
+            // The opening is longer than the smoke, which moves a little slower there.
+            let now = std.num.min<f32>((t - 8.0 * part(t, 1.0, 22.0)) / 2.0, 36.99)
             let shot = now.floor()
             stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
             stage.image(SMOKE + shot.to_u32(), stage.canvas, 1.0)
@@ -743,7 +745,7 @@ const SANS_FILE: str = "assets/redcell/RethinkSans-SemiBold.ttf"
 
 pub fn redcell_scene() -> bloodshot.Scene<Film> needs { std.sys.Env, std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
     let seq = bloodshot.Seq.new()
-    let marks: [(f32, str); 13] = [(0.0, "A file"), (GATE, "The race"), (LIFT, "One cell"), (PULL, "Million"), (SLAM, "Blink"), (FIVE, "Seconds"), (DIVE, "One change"), (STILL, "The rest"), (FOLD, "Your files"), (RISE, "Features"), (STEP, "Your agent"), (FALL, "Next"), (LEAVE, "Download")]
+    let marks: [(f32, str); 13] = [(0.0, "A file"), (HOME, "The race"), (LIFT, "One cell"), (PULL, "Million"), (SLAM, "Blink"), (FIVE, "Seconds"), (DIVE, "One change"), (STILL, "The rest"), (FOLD, "Your files"), (RISE, "Features"), (STEP, "Your agent"), (FALL, "Next"), (LEAVE, "Download")]
     for m in marks {
         seq.seek(at(m.0))
         let _ = seq.beat(m.1)

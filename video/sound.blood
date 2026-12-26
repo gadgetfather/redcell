@@ -4,11 +4,11 @@ namespace bloodshot.redcell
 // ---- Sound -----------------------------------------------------------------------------------------
 
 /// The narration: when each line of `assets/voice/` starts.
-const LINES: [f32; 38] = [
-    0.50, 2.00, 3.98, 5.85, 7.45, 10.30, 14.85
+const LINES: [f32; 42] = [
+    0.50, 2.00, 3.98, 5.75, 7.10, 9.28, RESET + 0.05, 13.80, 15.40, 18.40, 22.85
     ONE + 0.55, ONE + 1.72, ONE + 3.10, ONE + 4.05, ONE + 5.62, ONE + 7.10, ONE + 7.95, ONE + 11.05, ONE + 12.75, ONE + 14.30, ONE + 15.25
-    34.05, EXCEL, CSV, NUMBERS_FILE, 38.75, 41.65, SHOWS[0], SHOWS[1], SHOWS[2], SHOWS[3], 48.50
-    50.65, 52.57, 57.08, 60.45, FINAL + 0.05, FAST - 0.03, AGENTS - 0.03, FREE - 0.03, BUTTON - 0.03
+    42.05, EXCEL, CSV, NUMBERS_FILE, 46.75, 49.65, SHOWS[0], SHOWS[1], SHOWS[2], SHOWS[3], 56.50
+    58.65, 60.57, 65.08, 68.45, FINAL + 0.05, FAST - 0.03, AGENTS - 0.03, FREE - 0.03, BUTTON - 0.03
 ]
 
 /// The speed of the falling cell, on the same scale as `pace`.
@@ -59,10 +59,11 @@ struct Blow { t: f32, hz: f64, weight: f32, pan: f32 = 0.0 }
 /// Everything that lands, lands with weight: a low drop, a knock of stone, and a ring that fits the
 /// chord underneath.
 fn blows(mut track: audio.sfx.Track) {
-    let all: [Blow; 38] = [
+    let all: [Blow; 40] = [
         Blow { t: OPEN, hz: 293.66, weight: 0.85 }, Blow { t: POURED, hz: 220.0, weight: 0.95, pan: 0.35 }
-        Blow { t: CLOSE + 0.72, hz: 293.66, weight: 0.35, pan: -0.4 }, Blow { t: RACED, hz: 146.83, weight: 1.2, pan: -0.05 }
-        Blow { t: SIDE_RED, hz: 440.0, weight: 0.5, pan: -0.1 }, Blow { t: SIDE_NUM, hz: 349.23, weight: 0.4, pan: 0.1 }
+        Blow { t: CLOSE + 0.72, hz: 293.66, weight: 0.35, pan: -0.4 }, Blow { t: HOME_RED, hz: 146.83, weight: 1.1 }
+        Blow { t: HOME_NUM, hz: 174.61, weight: 0.75, pan: 0.4 }, Blow { t: RACED, hz: 146.83, weight: 1.2, pan: -0.05 }
+        Blow { t: ONCE, hz: 349.23, weight: 0.45, pan: -0.3 }, Blow { t: TWICE, hz: 440.0, weight: 0.45, pan: 0.2 }
         Blow { t: DONE, hz: 116.54, weight: 0.9, pan: 0.25 }
         Blow { t: LAND, hz: 293.66, weight: 0.85 }, Blow { t: NUMBER, hz: 440.0, weight: 0.5 }, Blow { t: FORMULA, hz: 587.33, weight: 0.55 }
         Blow { t: STOP, hz: 349.23, weight: 0.75 }, Blow { t: SLAM, hz: 146.83, weight: 1.25 }, Blow { t: FIVE, hz: 233.08, weight: 0.9 }
@@ -97,7 +98,6 @@ fn blows(mut track: audio.sfx.Track) {
     for i in 1..10u64 { track.strike(at(GATE + i.to_f32()), audio.sfx.ModalMaterial.Bell, 880.0, 420.0, 0.3, 0.25, 0.07) }
     for i in 0..15u64 {
         let s = 1.85 + 0.5 * i.to_f32()
-        if s > 5.2 && s < 8.0 { continue }
         track.strike(at(GATE + s), audio.sfx.ModalMaterial.Felt, 210.0 + 30.0 * std.f64.sin(i.to_f64() * 2.1), 60.0, 0.6, 0.3, 0.30)
     }
     // What the change touches in the open window.
@@ -122,7 +122,8 @@ fn drive(t: f32) -> f32 { 3.0 + 11.0 * pace(t) }
 struct Run { from: f32, to: f32, root: f64 = 0.0, level: f32 = 0.0 }
 
 fn runs() -> Vec<Run> {
-    let out: Vec<Run> = [Run { from: OPEN, to: POUR, level: -5.0 }, Run { from: POUR, to: POURED, root: 8.0 }, Run { from: CLOSE, to: GATE, root: 7.0, level: -2.0 }]
+    let out: Vec<Run> = [Run { from: OPEN, to: POUR, level: -5.0 }, Run { from: POUR, to: POURED, root: 8.0 }, Run { from: CLOSE, to: HOME, root: 7.0, level: -2.0 }
+        Run { from: HOME_NUM + 0.6, to: ONCE, root: 8.0, level: -3.0 }, Run { from: ONCE, to: RESET, root: 10.0, level: -2.0 }, Run { from: RESET, to: GATE, root: 7.0 }]
     // While Numbers works, each second is one bar.
     let roots: [f64; 9] = [0.0, 0.0, 0.0, 8.0, 8.0, 3.0, 3.0, 5.0, 7.0]
     for i in 1..9u64 { out.push(Run { from: GATE + i.to_f32(), to: GATE + i.to_f32() + 1.0, root: roots[i], level: -2.0 + 0.5 * i.to_f32() }) }
@@ -208,16 +209,24 @@ fn race_music(mut band: bloodshot.Ensemble) {
     chord(mut band, 0.05, OPEN, 2.2, [31.0, 36.0], -25.0, -25.0, 0.0)
     chord(mut band, POUR - 0.1, POURED - 0.02, POURED + 0.12, [-4.0, 8.0, 15.0, 20.0], -9.0, -17.0, 0.0)
     chord(mut band, POURED - 0.01, POURED + 0.10, 4.5, [0.0, 7.0, 12.0, 15.0, 19.0], -10.0, -18.0, 0.0)
-    chord(mut band, CLOSE, GATE - 0.04, GATE + 0.02, [-5.0, 7.0, 11.0, 14.0, 19.0], -10.0, -18.0, 0.0)
+    chord(mut band, CLOSE, HOME - 0.04, HOME + 0.02, [-5.0, 7.0, 11.0, 14.0, 19.0], -10.0, -18.0, 0.0)
     band.drum(POURED.to_f64(), 43.7, 1.0, -8.0)
-    chord(mut band, RACED - 0.01, RACED + 0.10, 7.4, [-12.0, 0.0, 7.0, 12.0, 15.0, 19.0, 24.0], -6.0, -12.0, 0.0)
-    arrive(mut band, RACED, 6.6, 73.42, -7.0)
-    chord(mut band, 6.8, 8.2, 9.4, [0.0, 7.0, 15.0], -15.0, NONE, 0.0)
-    chord(mut band, 8.9, 10.0, 11.0, [-4.0, 8.0, 15.0], -14.0, -24.0, 0.0)
-    chord(mut band, 10.7, SIDE_RED, 12.4, [3.0, 10.0, 15.0, 19.0], -13.0, -23.0, 0.0)
-    chord(mut band, 12.1, 13.0, 13.6, [-7.0, 5.0, 12.0, 20.0], -11.0, -20.0, 0.0)
-    chord(mut band, 13.3, DONE - 0.02, DONE + 0.03, [-5.0, 7.0, 11.0, 14.0, 19.0], -9.0, -17.0, 0.0)
-    chord(mut band, DONE - 0.01, DONE + 0.12, 17.4, [-4.0, 3.0, 8.0, 15.0], -10.0, -20.0, 0.0)
+    // On home ground: a clear win, and a friendly one.
+    chord(mut band, HOME_RED - 0.01, HOME_RED + 0.10, 7.6, [0.0, 7.0, 12.0, 15.0, 19.0, 24.0], -7.0, -13.0, 0.0)
+    arrive(mut band, HOME_RED, 6.8, 73.42, -9.0)
+    band.drum(HOME_NUM.to_f64(), 49.0, 0.8, -10.0)
+    chord(mut band, 7.0, 8.6, ONCE, [-4.0, 8.0, 12.0, 15.0], -13.0, -21.0, 0.0)
+    chord(mut band, 9.6, TWICE, RESET + 0.4, [-2.0, 10.0, 14.0, 17.0, 22.0], -11.0, -19.0, 0.0)
+    chord(mut band, RESET, GATE - 0.04, GATE + 0.02, [-5.0, 7.0, 11.0, 14.0, 19.0], -9.0, -17.0, 0.0)
+    // The same rows from Excel, and a long climb.
+    chord(mut band, RACED - 0.01, RACED + 0.10, 15.4, [-12.0, 0.0, 7.0, 12.0, 15.0, 19.0, 24.0], -6.0, -12.0, 0.0)
+    arrive(mut band, RACED, 14.6, 73.42, -7.0)
+    chord(mut band, 14.8, 16.2, 17.4, [0.0, 7.0, 15.0], -15.0, NONE, 0.0)
+    chord(mut band, 16.9, 18.0, 19.0, [-4.0, 8.0, 15.0], -14.0, -24.0, 0.0)
+    chord(mut band, 18.7, 19.5, 20.4, [3.0, 10.0, 15.0, 19.0], -13.0, -23.0, 0.0)
+    chord(mut band, 20.1, 21.0, 21.6, [-7.0, 5.0, 12.0, 20.0], -11.0, -20.0, 0.0)
+    chord(mut band, 21.3, DONE - 0.02, DONE + 0.03, [-5.0, 7.0, 11.0, 14.0, 19.0], -9.0, -17.0, 0.0)
+    chord(mut band, DONE - 0.01, DONE + 0.12, 25.4, [-4.0, 3.0, 8.0, 15.0], -10.0, -20.0, 0.0)
     band.drum(DONE.to_f64(), 46.2, 1.4, -7.0)
     chord(mut band, WHOLE + 0.4, LIFT + 0.4, LAND + 0.02, [-5.0, 7.0, 11.0, 19.0], -14.0, -22.0, 0.0)
 }
@@ -285,10 +294,10 @@ fn tour_music(mut band: bloodshot.Ensemble) {
     chord(mut band, COMING[2] - 0.5, COMING[2], LEAVE + 0.3, [5.0, 12.0, 17.0, 20.0], -14.0, -21.0, 0.0)
     // Everything climbs, and then a breath of nothing.
     chord(mut band, LEAVE, FINAL - 0.40, FINAL - 0.34, [-5.0, 7.0, 11.0, 14.0, 19.0, 23.0], -7.0, -14.0, 5.0)
-    chord(mut band, FINAL - 0.01, FINAL + 0.10, 67.4, [-12.0, 0.0, 7.0, 12.0, 16.0, 19.0, 24.0, 28.0, 31.0], -4.0, -10.0, 0.0)
+    chord(mut band, FINAL - 0.01, FINAL + 0.10, 75.4, [-12.0, 0.0, 7.0, 12.0, 16.0, 19.0, 24.0, 28.0, 31.0], -4.0, -10.0, 0.0)
     arrive(mut band, FINAL, FINAL + 2.4, 73.42, -5.0)
-    chord(mut band, 66.4, FREE, BUTTON, [-7.0, 5.0, 9.0, 12.0, 17.0], -12.0, -20.0, 0.0)
-    chord(mut band, 68.2, BUTTON - 0.02, BUTTON + 0.2, [-5.0, 7.0, 11.0, 14.0, 19.0], -12.0, -20.0, 0.0)
+    chord(mut band, 74.4, FREE, BUTTON, [-7.0, 5.0, 9.0, 12.0, 17.0], -12.0, -20.0, 0.0)
+    chord(mut band, 76.2, BUTTON - 0.02, BUTTON + 0.2, [-5.0, 7.0, 11.0, 14.0, 19.0], -12.0, -20.0, 0.0)
     chord(mut band, BUTTON - 0.02, BUTTON + 0.4, END, [0.0, 7.0, 12.0, 16.0, 19.0, 24.0, 28.0], -8.0, -15.0, 0.0)
 }
 
@@ -314,7 +323,7 @@ fn soundtrack() -> audio.Buffer needs { std.sys.Fs } fails { bloodshot.Error } {
     for i in 0..played.samples.len() / 2 {
         let t = i.to_f32() / 48000.0
         let hold = 1.0
-        let silences: [(f32, f32, f32); 3] = [(HUSH, SLAM, 0.97), (GATE, RACED, 0.90), (FINAL - 0.34, FINAL, 0.97)]
+        let silences: [(f32, f32, f32); 4] = [(HUSH, SLAM, 0.97), (HOME, HOME_RED, 0.90), (GATE, RACED, 0.90), (FINAL - 0.34, FINAL, 0.97)]
         for quiet in silences { hold *= 1.0 - quiet.2 * part(t, quiet.0, 0.06) * (1.0 - part(t, quiet.1 - 0.004, 0.004)) }
         let still = 1.0 - 0.45 * part(t, STILL - 0.02, 0.08) * (1.0 - part(t, STILL + 0.5, 1.0))
         let g = hold * still * (1.0 - part(t, END - 1.6, 1.5))

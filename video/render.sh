@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 shot=${BLOODSHOT:?set BLOODSHOT to a bloodshot checkout}
 out=$1
 jobs=${2:-4}
-frames=4440
+frames=4920
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 "$here/run.sh" build
 cd "$shot"
@@ -17,7 +17,7 @@ export parts frames
 # The verifier's remaining notes are listed in video/README.md, so its gate is off here. Parts where the picture
 # rushes get twice the motion blur samples. One part is two seconds because the encoder starts a new group there.
 seq 0 $((frames / 120 - 1)) | xargs -P "$jobs" -I N sh -c '
-    case N in 1|7|8|10|11|14|19|20|22|23|24|31) samples=16 ;; *) samples=8 ;; esac
+    case N in 1|5|6|7|11|12|14|15|18|23|24|26|27|28|35) samples=16 ;; *) samples=8 ;; esac
     ./target/redcell --no-verify --no-audio --shutter-samples $samples --from f$((N * 120)) --to f$((N * 120 + 120)) \
         --render "$parts/N.mp4" >"$parts/N.log" 2>&1'
 for n in $(seq 0 $((frames / 120 - 1))); do echo "file '$n.mp4'"; done >"$parts/list.txt"

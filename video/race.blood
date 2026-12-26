@@ -1,32 +1,38 @@
-/// The film's opening: one Excel file, opened by Redcell and by Apple Numbers. The race runs in real
-/// time, and its times are the medians in docs/benchmarks.md.
+/// The film's opening: two files, opened by Redcell and by Apple Numbers. First Numbers' own kind, which is the
+/// fairest race, then the same rows from Excel. Both run in real time, with the medians in docs/benchmarks.md.
 namespace bloodshot.redcell
 
-/// The cell lands on the file: "This is an Excel file."
+/// The cell lands on the file: "This is a Numbers file."
 const OPEN: f32 = 0.62
 /// Its rows pour past, and stop at the last one.
 const POUR: f32 = 1.95
 const POURED: f32 = 3.75
 /// "Let's open it." Both start here.
 const CLOSE: f32 = 4.0
-const GATE: f32 = 5.0
-/// Redcell is ready.
+const HOME: f32 = 5.0
+/// Redcell is ready, and then Numbers.
+const HOME_RED: f32 = HOME + HOME_REDCELL
+const HOME_NUM: f32 = HOME + HOME_NUMBERS
+/// "Less than half the time": Redcell's bar fits twice under the other.
+const ONCE: f32 = 10.20
+const TWICE: f32 = 10.60
+/// Everything goes back to the start, for the same rows in an Excel file.
+const RESET: f32 = 11.30
+const GATE: f32 = 12.95
 const RACED: f32 = GATE + REDCELL_TIME
 /// The camera leaves to follow Numbers.
-const CHASE: f32 = 5.62
-/// Beside it, the same rows in Numbers' own kind of file.
-const SIDE: f32 = 10.9
-const SIDE_RED: f32 = SIDE + 0.47
-const SIDE_NUM: f32 = SIDE + 1.13
+const CHASE: f32 = 13.57
 /// Numbers is ready.
 const DONE: f32 = GATE + NUMBERS_TIME
 /// The camera pulls back over both, and then the cell leaps away.
-const WHOLE: f32 = 15.00
-const LIFT: f32 = 17.15
+const WHOLE: f32 = 23.00
+const LIFT: f32 = 25.15
 
-/// Seconds to open an Excel file of 100,000 rows.
-const REDCELL_TIME: f32 = 0.47
-const NUMBERS_TIME: f32 = 9.46
+/// Seconds to open 100,000 rows: a `.numbers` file, and the Excel file with the same rows.
+const HOME_REDCELL: f32 = 0.60
+const HOME_NUMBERS: f32 = 1.37
+const REDCELL_TIME: f32 = 0.54
+const NUMBERS_TIME: f32 = 9.51
 
 const ROW_H: f32 = 34.0
 const LAST: f32 = 50.0
@@ -36,7 +42,7 @@ const LANE_H: f32 = 70.0
 
 /// Where the race clock's second `s` is on screen, and how many points a second takes.
 fn lane_scale(t: f32) -> f32 {
-    let near = 627.0 - 297.0 * swing(t, CHASE, 1.0)
+    let near = 500.0 + 127.0 * swing(t, RESET, 0.75) - 297.0 * swing(t, CHASE, 1.0)
     near + (84.0 - near) * swing(t, WHOLE, 0.9)
 }
 
@@ -51,8 +57,13 @@ fn lane_x(t: f32, s: f32) -> f32 {
 /// The lanes drop out of the picture as the cell leaps.
 fn lane_drop(t: f32) -> f32 { shake(t) + 620.0 * swing(t, LIFT, 0.8) }
 
-/// Seconds since both apps were started, until Numbers is ready.
-fn race_clock(t: f32) -> f32 { std.num.min<f32>(ui.nonneg_f32(t - GATE), NUMBERS_TIME) }
+/// Seconds that one lane has run: to `first` in the first race, back to nothing, and to `second` in the next.
+fn ran(t: f32, first: f32, second: f32) -> f32 {
+    if t < GATE { std.num.min<f32>(ui.nonneg_f32(t - HOME), first) * (1.0 - swing(t, RESET, 0.75)) } else { std.num.min<f32>(t - GATE, second) }
+}
+
+fn race_clock(t: f32) -> f32 { ran(t, HOME_NUMBERS, NUMBERS_TIME) }
+fn red_clock(t: f32) -> f32 { ran(t, HOME_REDCELL, REDCELL_TIME) }
 
 const RACE_SIZE: f32 = 62.0
 /// Both runners push the end of their bar, so their middles are a little behind it.
@@ -71,12 +82,12 @@ fn race_hero(t: f32) -> Hero {
         let u = part(t, POUR, POURED - POUR)
         return Hero { x: 480.0 + 330.0 * swing(t, POUR, 0.9), y: REST - 130.0 * std.f32.sin(3.1415927 * std.f32.pow(u, 1.6)), size, turn: 5.0 * u }
     }
-    if t < GATE {
+    if t < HOME {
         let u = part(t, CLOSE, 0.72)
         let x = 810.0 + (150.0 - RUNNER - 810.0) * u
         return Hero { x, y: REST + (floor - REST) * u - hop(t, CLOSE, CLOSE + 0.72, 110.0), size, turn: 2.0 * u }
     }
-    if t < LIFT { return Hero { x: lane_x(t, std.num.min<f32>(t - GATE, REDCELL_TIME)) - RUNNER, y: floor, size, turn: 2.0 * part(t, GATE, REDCELL_TIME) } }
+    if t < LIFT { return Hero { x: lane_x(t, red_clock(t)) - RUNNER, y: floor, size, turn: 2.0 * part(t, HOME, HOME_REDCELL) + 2.0 * swing(t, RESET, 0.75) + 2.0 * part(t, GATE, REDCELL_TIME) } }
     // Up and away, and down again on the next thing.
     let up = LIFT + 0.55
     let from = lane_x(t, REDCELL_TIME) - RUNNER
@@ -127,7 +138,7 @@ fn Film.pour(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Previ
         let shown = part(t, 0.1, 0.4) * gone
         let top = REST + shift
         page(mut stage, 480.0, top, 190.0 * wide, 232.0 * wide, bloodshot.mix_color(BLOOD, HOT, blow), 0.12 + 0.2 * blow, shown)
-        f.title_mid(mut stage, mut v, "x", ".xlsx", 480.0, top + 118.0 * wide, 60.0 * wide, faded(BONE, shown))
+        f.title_mid(mut stage, mut v, "x", ".numbers", 480.0, top + 118.0 * wide, 44.0 * wide, faded(BONE, shown))
     }
     let rows = part(t, POUR + 0.1, 0.25) * (1.0 - part(t, CLOSE + 0.1, 0.35))
     if rows > 0.0 {
@@ -180,6 +191,11 @@ fn Film.race(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Previ
     let shown = part(t, CLOSE + 0.25, 0.4)
     let z = lane_scale(t)
     let clock = race_clock(t)
+    let red = red_clock(t)
+    let second = t >= GATE
+    let gate = if second { GATE } else { HOME }
+    // The first results, while they are told.
+    let home = part(t, HOME_NUM + 0.35, 0.25) * (1.0 - part(t, RESET, 0.25))
     let half = LANE_H * 0.5
     let start = lane_x(t, 0.0)
     let r = LANE_R + drop
@@ -192,7 +208,7 @@ fn Film.race(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Previ
         if x > 960.0 { break }
         let full = i % 10 == 0
         let passed = if clock * 10.0 >= i.to_f32() { 1.0 } else { 0.0 }
-        let ping = if full && i > 0 { fading(t, GATE + i.to_f32() * 0.1, 0.5) * (if clock * 10.0 >= i.to_f32() { 1.0 } else { 0.0 }) } else { 0.0 }
+        let ping = if full && i > 0 { fading(t, gate + i.to_f32() * 0.1, 0.5) * (if clock * 10.0 >= i.to_f32() { 1.0 } else { 0.0 }) } else { 0.0 }
         let a = shown * (if full { 0.75 } else { 0.4 * (1.0 - whole) })
         block(mut stage, x - 0.6, n + half + 6.0, 1.2 + 1.5 * ping, if full { 20.0 } else { 9.0 }, bloodshot.mix_color(WIRE, HOT, 0.45 * passed + 0.55 * ping), a)
         if full && i > 0 && i < 100 { f.note(mut stage, mut v, "s$i", "${i / 10}", x, n + half + 40.0, 17.0, faded(bloodshot.mix_color(ASH, HOT, ping), shown * (1.0 - 0.3 * whole))) }
@@ -200,28 +216,27 @@ fn Film.race(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Previ
     for lane in 0..2u64 {
         let y = if lane == 0 { r } else { n }
         let left = std.num.max<f32>(start, -4.0)
-        let length = if lane == 0 { std.num.min<f32>(clock, REDCELL_TIME) } else { clock }
+        let length = if lane == 0 { red } else { clock }
         let front = lane_x(t, length)
         let ink = if lane == 0 { BLOOD } else { WIRE }
-        let hit = if lane == 0 { fading(t, RACED, 0.8) } else { fading(t, DONE, 0.8) }
+        let end = if lane == 0 { if second { RACED } else { HOME_RED } } else { if second { DONE } else { HOME_NUM } }
+        let hit = fading(t, end, 0.8)
         // The lane itself, faint, then what is done of it.
         block(mut stage, left, y - half, 970.0 - left, 1.0, WIRE, shown * 0.5 * (1.0 - whole))
         block(mut stage, left, y + half - 1.0, 970.0 - left, 1.0, WIRE, shown * 0.5 * (1.0 - whole))
         if front > left { block(mut stage, left, y - half, front - left, LANE_H, bloodshot.mix_color(ink, HOT, 0.7 * hit), shown * (if lane == 0 { 0.62 } else { 0.55 })) }
         if start > -3.0 { block(mut stage, start - 1.5, y - half - 8.0, 3.0, LANE_H + 16.0, ASH, shown) }
         // Where it got to.
-        let end = if lane == 0 { RACED } else { DONE }
-        if t >= end { block(mut stage, front, y - half - 8.0, 3.0, LANE_H + 16.0, HOT, 1.0) }
-        f.small(mut stage, mut v, "l$lane", if lane == 0 { "REDCELL" } else { "APPLE NUMBERS" }, start + 2.0, y - half - 20.0, 17.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), shown * (1.0 - part(t, WHOLE, 0.2))))
+        if t >= end && (second || t < RESET) { block(mut stage, front, y - half - 8.0, 3.0, LANE_H + 16.0, HOT, 1.0) }
+        f.small(mut stage, mut v, "l$lane", if lane == 0 { "REDCELL" } else { "APPLE NUMBERS" }, start + 2.0, y - half - 20.0, 17.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), shown * (1.0 - part(t, WHOLE, 0.2)) * (1.0 - home)))
     }
     // Numbers' runner: a cell too, a hollow one.
     let nx = lane_x(t, clock) - RACE_SIZE * 0.5 - 3.0
-    outline(mut stage, nx - 26.0, n - 26.0, 52.0, 52.0, 4.0, bloodshot.mix_color(ASH, HOT, 0.8 * fading(t, DONE, 0.8)), shown * (1.0 - part(t, WHOLE, 0.3)))
+    outline(mut stage, nx - 26.0, n - 26.0, 52.0, 52.0, 4.0, bloodshot.mix_color(ASH, HOT, 0.8 * fading(t, if second { DONE } else { HOME_NUM }, 0.8)), shown * (1.0 - part(t, WHOLE, 0.3)) * (1.0 - home))
 
     // Numbers turns the file into its own kind: pages change as it passes them.
     for i in 0..15u64 {
         let s = 1.85 + 0.5 * i.to_f32()
-        if s > 5.2 && s < 8.0 { continue }
         let x = lane_x(t, s)
         let pages = part(t, CHASE + 0.5, 0.5) * (1.0 - part(t, DONE - 0.1, 0.3))
         if x > 990.0 || x < -40.0 || pages < 0.01 { continue }
@@ -232,34 +247,41 @@ fn Film.race(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Previ
         f.title_mid(mut stage, mut v, "pg$i", if turned { ".numbers" } else { ".xlsx" }, x, y + 46.0, if turned { 17.0 } else { 23.0 }, faded(if turned { SOFT } else { BONE }, pages))
     }
 
-    // The second race, for a moment, on the same ruler.
-    let side = part(t, SIDE - 0.55, 0.3) * (1.0 - part(t, DONE - 0.7, 0.3))
-    if side > 0.0 {
-        let sx = lane_x(t, SIDE - GATE)
-        let ran = ui.nonneg_f32(t - SIDE)
-        f.small(mut stage, mut v, "sh", "The same rows, in a Numbers file", sx + 2.0, 212.0 + drop, 19.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), side))
-        block(mut stage, sx - 1.5, 230.0 + drop, 3.0, 92.0, ASH, side)
-        for lane in 0..2u64 {
-            let y = 238.0 + 42.0 * lane.to_f32() + drop
-            let took: f32 = if lane == 0 { 0.47 } else { 1.13 }
-            let wide = std.num.min<f32>(ran, took) * z
-            let hit = fading(t, SIDE + took, 0.6)
-            block(mut stage, sx, y, wide, 34.0, bloodshot.mix_color(if lane == 0 { BLOOD } else { WIRE }, HOT, 0.7 * hit), side * 0.8)
-            if ran >= took {
-                block(mut stage, sx + wide, y - 3.0, 2.5, 40.0, HOT, side)
-                f.title(mut stage, mut v, "st$lane", if lane == 0 { "Redcell 0.47" } else { "Numbers 1.13" }, sx + wide + 14.0, y + 17.0, 34.0, faded(if lane == 0 { BONE } else { ASH }, side))
-            }
+    // The first results: both times on their bars, and Redcell's own laid twice under the other.
+    if home > 0.0 {
+        f.title(mut stage, mut v, "h1", "REDCELL 0.60 SECONDS", lane_x(t, HOME_REDCELL) + 20.0, r, 40.0, faded(BONE, home))
+        f.title(mut stage, mut v, "h2", "APPLE NUMBERS 1.37 SECONDS", start + 20.0, n, 40.0, faded(HOT, home))
+        f.note(mut stage, mut v, "h3", "Opening a Numbers file of 100,000 rows", 480.0, 168.0 + drop, 24.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), home))
+        for i in 0..2u64 {
+            let at = if i == 0 { ONCE } else { TWICE }
+            if t < at - 0.25 { continue }
+            let down = plunge(t, at - 0.25, 0.25)
+            let hit = fading(t, at, 0.6)
+            let x = lane_x(t, HOME_REDCELL * i.to_f32())
+            let y = r - half + (n - half - 38.0 - r + half) * down
+            block(mut stage, x + 1.5, y, HOME_REDCELL * z - 3.0, 32.0, bloodshot.mix_color(BLOOD, HOT, 0.7 * hit), home * part(t, at - 0.25, 0.08) * 0.85)
         }
     }
+    // The same rows again, as an Excel file.
+    let again = settle(t, RESET + 0.15, 0.4) * (1.0 - part(t, GATE - 0.25, 0.25))
+    if again > 0.0 {
+        let y = 60.0 - 120.0 * (1.0 - settle(t, RESET + 0.15, 0.4)) + 40.0 * plunge(t, GATE - 0.3, 0.3) + drop
+        page(mut stage, 480.0, y, 104.0, 126.0, BLOOD, 0.16, again)
+        f.title_mid(mut stage, mut v, "ag", ".xlsx", 480.0, y + 70.0, 36.0, faded(BONE, again))
+    }
+    // To be fair.
+    f.note(mut stage, mut v, "more", "Numbers also has pictures, shapes and live collaboration", 480.0, 222.0 + drop, 22.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), part(t, 18.9, 0.3) * (1.0 - part(t, 21.7, 0.3))))
 
     // Both results on the lanes, once the camera sees all of them.
     let told = part(t, WHOLE + 0.6, 0.25)
     if told > 0.0 {
-        f.title(mut stage, mut v, "r1", "REDCELL 0.47 SECONDS", 178.0, r, 58.0, faded(BONE, told))
-        f.title(mut stage, mut v, "r2", "APPLE NUMBERS 9.46 SECONDS", 104.0, n, 58.0, faded(HOT, told))
+        f.title(mut stage, mut v, "r1", "REDCELL 0.54 SECONDS", 178.0, r, 58.0, faded(BONE, told))
+        f.title(mut stage, mut v, "r2", "APPLE NUMBERS 9.51 SECONDS", 104.0, n, 58.0, faded(HOT, told))
         f.note(mut stage, mut v, "r3", "Opening the same Excel file of 100,000 rows", 480.0, 168.0 + drop, 24.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), told))
     }
-    f.note(mut stage, mut v, "how", "From a closed app to ready. Median of five runs, M4 MacBook Air, Numbers 14.4", 480.0, 520.0 + drop, 14.0, faded(ASH, part(t, GATE, 0.3)))
+    f.note(mut stage, mut v, "how", "From a closed app to ready. Median of five runs, M4 MacBook Air, Redcell 0.1.0, Numbers 14.4", 480.0, 520.0 + drop, 14.0, faded(ASH, part(t, HOME, 0.3)))
+    crumbs(mut stage, t, HOME_RED, lane_x(t, HOME_REDCELL), LANE_R, 60, 430.0)
+    crumbs(mut stage, t, HOME_NUM, lane_x(t, HOME_NUMBERS), LANE_N, 30, 240.0)
     crumbs(mut stage, t, RACED, lane_x(t, REDCELL_TIME), LANE_R, 60, 430.0)
     crumbs(mut stage, t, DONE, lane_x(t, NUMBERS_TIME), LANE_N, 40, 260.0)
 }
@@ -269,9 +291,12 @@ fn Film.race_words(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
     if t > POURED - 0.2 && t < CLOSE + 0.6 {
         f.word(mut stage, mut v, t, "all", "100,000 ROWS", Word { y: 392.0, pt: 150.0, rise: t - POURED + 0.12, ink: bloodshot.mix_color(BONE, HOT, fading(t, POURED, 0.6)), drop: CLOSE, shown: part(t, POURED - 0.12, 0.06) })
     }
+    if t >= HOME_RED - 0.02 && t < HOME_NUM + 0.4 {
+        f.word(mut stage, mut v, t, "home", "0.60 SECONDS", Word { y: 118.0, pt: 146.0, ink: bloodshot.mix_color(BONE, HOT, fading(t, HOME_RED, 0.6)), shown: part(t, HOME_RED - 0.02, 0.05) * (1.0 - part(t, HOME_NUM + 0.12, 0.2)), scale: 1.0 + 0.14 * fading(t, HOME_RED, 0.35) })
+    }
     if t >= RACED - 0.02 && t < CHASE + 1.6 {
         let x = 480.0 + lane_x(t, REDCELL_TIME) - lane_x(CHASE, REDCELL_TIME)
-        f.word(mut stage, mut v, t, "red", "0.47 SECONDS", Word { x, y: 118.0, pt: 146.0, ink: bloodshot.mix_color(BONE, HOT, fading(t, RACED, 0.6)), shown: part(t, RACED - 0.02, 0.05) * (1.0 - part(t, CHASE + 1.0, 0.3)), scale: 1.0 + 0.14 * fading(t, RACED, 0.35) })
+        f.word(mut stage, mut v, t, "red", "0.54 SECONDS", Word { x, y: 118.0, pt: 146.0, ink: bloodshot.mix_color(BONE, HOT, fading(t, RACED, 0.6)), shown: part(t, RACED - 0.02, 0.05) * (1.0 - part(t, CHASE + 1.0, 0.3)), scale: 1.0 + 0.14 * fading(t, RACED, 0.35) })
     }
     if t >= CHASE + 1.2 && t < WHOLE + 0.4 {
         // Two frames for each reading, as motion blur would mix them.
@@ -285,7 +310,7 @@ fn Film.race_words(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
     }
 }
 
-/// Rows of the Excel file that `bench/numbers/make_files.py` writes and both apps opened: the first ones, the
+/// Rows of the files that `bench/numbers/make_files.py` writes and both apps opened: the first ones, the
 /// last ones, and fewer and fewer in between, where they pass too fast to read.
 const ROWS_OF_FILE: [(str, str, str, str, str, str); 51] = [
     ("1", "Date", "Item", "City", "Quantity", "Total")
