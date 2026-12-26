@@ -19,6 +19,5 @@ At launch:
 - Point the "Download for Mac" button at the file, drop its "Coming soon", and give the closing section its own button, version and size.
 - Add a GitHub link beside "Buy me a coffee", and answer "Where is the source code?" with it.
 - Say how to connect an agent, with the MCP setup from `docs/agents.md` (the command is inside the app, at `Contents/Helpers/redcell`).
-- Once it is seen working in the real window on a Mac, say that an open sheet shows what an agent changes, and that Save asks before replacing it.
 
 The times under "100,000 Excel rows open in half a second" come from `docs/benchmarks.md`. Change both together, and link to it beside the numbers once the repository is public. Say "Excel file", not "spreadsheet", and claim nothing about recalculating or scrolling against Numbers. Every speed claim names the kind of file, and there is no general "times faster".
