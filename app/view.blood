@@ -73,7 +73,6 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
     for k in plain { v.key(.Char { ch: k.0 }, cmd, .Do(k.1)) }
     let more: [(u32, Cmd); 4] = [('z', .Redo), ('s', .SaveAs), ('v', .PasteValues), ('x', .Strike)]
     for k in more { v.key(.Char { ch: k.0 }, shift, .Do(k.1)) }
-    v.key(.Escape, ui.Mods {}, .CloseMenu)
 }
 
 /// A flat button that lights up under the pointer.
@@ -148,8 +147,11 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         }
         split(mut v, c, mut x, "s3")
         tool(mut v, c, mut x, "bold", "B", 28.0, look.bold, ui.FACE_BOLD, .Do(.Bold))
-        tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ui.FACE_USER, .Do(.Italic))
+        tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ITALIC, .Do(.Italic))
         tool(mut v, c, mut x, "underline", "U", 28.0, look.underline, 0, .Do(.Underline))
+        if w >= 940.0 {
+            tool(mut v, c, mut x, "font", "${if look.font == 0 { "Font" } else { shorten(s.doc.book.font_at(look.font), 14) }} \u{25BE}", if look.font == 0 { 54.0 } else { 118.0 }, is_open(s, .Font), 0, .Menu(MenuAt { kind: .Font, x, y }))
+        }
         tool(mut v, c, mut x, "size", "${if look.size == 0 { 10u32 } else { look.size }} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y }))
         tool(mut v, c, mut x, "ink", "Text \u{25BE}", 52.0, is_open(s, .Ink), 0, .Menu(MenuAt { kind: .Ink, x, y }))
         tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y }))
@@ -174,10 +176,12 @@ priv fn draw_bar(s: State, mut v: ui.View<Msg>, c: Colors) {
         v.on_key(.Enter, ui.Mods {}, .JumpGo)
         let rule = v.style(ui.Style { bg: .Some(c.edge) })
         v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: rule })
-        let fx = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.aligned(13.0, ui.FACE_USER, .Center) })
+        let fx = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.aligned(13.0, ITALIC, .Center) })
         v.text_box("fx", "fx", .Fixed(24.0), .Hug, fx)
-        let st = v.style(ui.Style { bg: .Some(c.page), color: .Some(c.text), font: ui.Font.sized(13.0, 0), pad: ui.Insets.xy(4.0, 0.0) })
-        v.text_field("formula", "Formula", s.field, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: st }, { move ch => .Field(ch, true) })
+        // An empty field shows its name, which must not look like something typed.
+        let st = v.style(ui.Style { bg: .Some(c.page), color: .Some(if s.field.value.is_empty() { c.muted } else { c.text }), font: ui.Font.sized(13.0, 0), pad: ui.Insets.xy(4.0, 0.0) })
+        let hint = if s.doc.book.filled_by(s.cursor) is .Some(p) { "Filled by the formula in ${p.name()}" } else { "Formula" }
+        v.text_field("formula", hint, s.field, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: st }, { move ch => .Field(ch, true) })
         editor_keys(mut v, false)
     }
 }
@@ -202,7 +206,7 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     v.row("tabs", ui.Box { w: .Fill, h: .Fixed(TABS_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: bg }) { mut v =>
         tool(mut v, c, mut 0.0, "add", "+", 26.0, false, 0, .Do(.NewTab))
-        for t in s.doc.book.tabs() {
+        for t in s.doc.visible_tabs() {
             let name = s.doc.book.tab_name(t)
             if s.renaming is .Some(r) && r.0 == t {
                 let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.accent), radius: 5.0, pad: ui.Insets.xy(6.0, 0.0) })
@@ -271,11 +275,23 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
     let look = s.doc.style(s.cursor)
     match k {
         .File => [
-            act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), gap()
+            act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), under("Open recent", .Recent), gap()
             act("Save", "\u{2318}S", .Save), act("Save as\u{2026}", "\u{21E7}\u{2318}S", .SaveAs), gap()
             act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "", .Export(4)), gap()
-            act("Print\u{2026}", "\u{2318}P", .Print)
+            under("Page setup", .Page), act("Print\u{2026}", "\u{2318}P", .Print)
         ]
+        .Recent => {
+            let out: Vec<Item> = []
+            for i in 0..s.recent.len() {
+                let name = file_name(s.recent[i])
+                // Two files of one name are told apart by their folders.
+                let twin = s.recent.any({ p => file_name(p) == name && p != s.recent[i] })
+                let place = if twin { " \u{2013} ${file_name(folder_of(.Some(s.recent[i].clone())) ?? "")}" } else { "" }
+                out.push(act("$name$place", "", .Recent(i.to_u32())))
+            }
+            if out.is_empty() { out.push(Item { label: "No files yet" }) } else { out.push(gap()); out.push(act("Clear this list", "", .ForgetRecent)) }
+            out
+        }
         .Edit => [
             // The window library puts Undo, Redo, Cut, Copy, Paste and Select All above these.
             act("Paste values", "\u{21E7}\u{2318}V", .PasteValues), act("Paste styles", "", .PasteStyles), gap()
@@ -294,14 +310,37 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         ]
         .View => [
             act("Freeze above and left of this cell", "", .Freeze), act("Unfreeze", "", .Unfreeze), gap()
-            act("Show hidden rows and columns", "", .ShowHidden), gap()
-            Item { on: s.dark, ..act("Dark", "", .Dark) }
+            act("Show hidden rows and columns", "", .ShowHidden), under("Hidden sheets", .HiddenTabs), gap()
+            under("Appearance", .Look)
         ]
+        .HiddenTabs => {
+            let out: Vec<Item> = []
+            let shown = s.doc.visible_tabs()
+            for t in s.doc.book.tabs() { if !shown.contains(t) { out.push(act("Show \u{201C}${s.doc.book.tab_name(t)}\u{201D}", "", .ShowTab(t))) } }
+            if out.is_empty() { out.push(Item { label: "None" }) }
+            out
+        }
+        .Look => [
+            Item { on: s.look is .Auto, ..act("Same as the Mac", "", .Look(.Auto)) }, Item { on: s.look is .Light, ..act("Light", "", .Look(.Light)) }, Item { on: s.look is .Dark, ..act("Dark", "", .Look(.Dark)) }
+        ]
+        .Page => {
+            let page = s.sheet().page
+            let out = [Item { on: page.paper is .Auto, ..act("Printer's paper", "", .Paper(.Auto)) }]
+            for p in calc.PAPERS { out.push(Item { on: page.paper == p.kind, ..act(p.name, "", .Paper(p.kind)) }) }
+            out.push(gap())
+            out.push(Item { on: page.turn is .Auto, ..act("Turn wide sheets", "", .Turn(.Auto)) })
+            out.push(Item { on: page.turn is .Upright, ..act("Portrait", "", .Turn(.Upright)) })
+            out.push(Item { on: page.turn is .Sideways, ..act("Landscape", "", .Turn(.Sideways)) })
+            out.push(gap())
+            out.push(Item { on: page.fit, ..act("Fit all columns on one page", "", .FitWidth) })
+            out
+        }
+        .Help => [act("Keyboard shortcuts", "", .Shortcuts), gap(), act("Buy the maker a coffee\u{2026}", "", .Support)]
         .FormatMenu => [
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
             Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
             act("More decimals", "\u{2318}]", .MoreDecimals), act("Fewer decimals", "\u{2318}[", .FewerDecimals), gap()
-            under("Number", .Format), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
+            under("Number", .Format), under("Font", .Font), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight))
         ]
         .Format => [
@@ -313,6 +352,13 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Size => {
             let out: Vec<Item> = []
             for n in [8u32, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48] { out.push(Item { on: (if look.size == 0 { 10u32 } else { look.size }) == n, ..act("$n", "", .Size(n)) }) }
+            out
+        }
+        .Font => {
+            let out: Vec<Item> = [Item { on: look.font == 0, ..act("Automatic", "", .Font(0)) }]
+            let now = s.doc.book.font_at(look.font)
+            let names = font_choices(s)
+            for i in 0..names.len() { out.push(Item { on: names[i] == now, ..act(names[i].clone(), "", .Font(i.to_u32() + 1)) }) }
             out
         }
         .Fill | .Ink => {
@@ -337,6 +383,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Align => [
             Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
             Item { on: look.align is .Center, ..act("Center", "", .Align(.Center)) }, Item { on: look.align is .Right, ..act("Right", "", .Align(.Right)) }, gap()
+            Item { on: look.valign is .Top, ..act("Top", "", .Stand(.Top)) }, Item { on: look.valign is .Middle, ..act("Middle", "", .Stand(.Middle)) }, Item { on: look.valign is .Bottom, ..act("Bottom", "", .Stand(.Bottom)) }, gap()
             Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
             act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge)
         ]
@@ -353,10 +400,11 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             out.push(act("Sort Z to A", "", .SortDown))
             out
         }
-        .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), gap(), act("Delete", "", .DeleteTab)]
+        .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Hide", "", .HideTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), gap(), act("Delete", "", .DeleteTab)]
         .Choice => {
             let out: Vec<Item> = []
-            for t in s.doc.choices(s.cursor) { out.push(Item { label: t.clone(), msg: .Choose(t.clone()) }) }
+            let now = s.doc.shown(s.cursor)
+            for t in s.doc.choices(s.cursor) { out.push(Item { label: if t.trim().is_empty() { "(Blank)" } else { t.clone() }, on: t == now, msg: .Choose(t.clone()) }) }
             if out.is_empty() { out.push(Item { label: "The list is empty" }) }
             out
         }
@@ -384,9 +432,16 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
     let y = std.num.clamp(m.y, 4.0, std.num.max(h - height - foot - 8.0, 4.0))
     // A sheet of nothing over the window: a press outside the menu closes it.
     let veil = v.style(ui.Style { overlay: true })
-    v.stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v => v.on_click(.CloseMenu) }
+    v.stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v =>
+        v.on_click(.CloseMenu)
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.key(.Down, ui.Mods {}, .MenuStep(true))
+        v.key(.Up, ui.Mods {}, .MenuStep(false))
+        v.key(.Enter, ui.Mods {}, .MenuPick)
+    }
     let card = v.style(ui.Style { overlay: true, bg: .Some(c.page), radius: 9.0, border_w: 1.0, border: .Some(c.edge), clip_children: true, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.22 })
     let row = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(8.0, 4.0), hover_bg: .Some(c.accent.with_alpha(0.12)), bg: .Some(c.page), font: ui.Font.sized(13.0, 0) })
+    let lit = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(8.0, 4.0), bg: .Some(c.accent.with_alpha(0.12)), font: ui.Font.sized(13.0, 0) })
     let hint = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, 0) })
     let tick = v.style(ui.Style { color: .Some(c.accent), font: ui.Font.sized(12.0, ui.FACE_BOLD) })
     let rule = v.style(ui.Style { bg: .Some(c.line) })
@@ -400,7 +455,7 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
                         v.col_at("gap", i, ui.Box { h: .Fixed(9.0), pad: ui.Insets.xy(8.0, 4.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: rule }) }
                         continue
                     }
-                    v.row_at("item", i, ui.Box { h: .Fixed(26.0), align: .Center, gap: 6.0, style: row }) { mut v =>
+                    v.row_at("item", i, ui.Box { h: .Fixed(26.0), align: .Center, gap: 6.0, style: if s.menu_row == .Some(i) { lit } else { row } }) { mut v =>
                         v.on_click(item.msg.clone())
                         v.text_box("on", if item.on { "\u{2713}" } else { "" }, .Fixed(12.0), .Hug, tick)
                         if item.swatch is .Some(rgb) {

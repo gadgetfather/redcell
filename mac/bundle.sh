@@ -18,6 +18,21 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleDocumentTypes</key><array>
+    <dict><key>CFBundleTypeName</key><string>Redcell spreadsheet</string><key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>in.gadgetfather.redcell.spreadsheet</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Excel spreadsheet</string><key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>org.openxmlformats.spreadsheetml.sheet</string><string>org.openxmlformats.spreadsheetml.sheet.macroenabled</string><string>org.openxmlformats.spreadsheetml.template</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Table in a text file</string><key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.comma-separated-values-text</string><string>public.tab-separated-values-text</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Spreadsheet of another app</string><key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>com.microsoft.excel.xls</string><string>com.microsoft.excel.xlt</string><string>org.oasis-open.opendocument.spreadsheet</string><string>org.oasis-open.opendocument.spreadsheet-template</string><string>com.apple.iwork.numbers.sffnumbers</string><string>com.apple.iwork.numbers.numbers</string></array></dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key><array>
+    <dict><key>UTTypeIdentifier</key><string>in.gadgetfather.redcell.spreadsheet</string><key>UTTypeDescription</key><string>Redcell spreadsheet</string>
+      <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>redcell</string></array></dict></dict>
+  </array>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

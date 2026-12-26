@@ -1,0 +1,124 @@
+/// The functions that work with places rather than values: `OFFSET`, `INDIRECT`, and the totals that
+/// look at which rows are hidden.
+namespace calc
+
+/// Where a line lands after moving `by` lines, if that is still on the sheet.
+priv fn line_after(from: u32, by: f64, limit: u64) -> u32 fails { Error } {
+    let x = from.to_f64() + by
+    if x < 0.0 || x >= limit.to_f64() { fail .Ref }
+    x.to_u32()
+}
+
+/// The lines from `from` on for a size, which runs backwards if it is negative.
+priv fn stretched(from: u32, size: f64, limit: u64) -> (u32, u32) fails { Error } {
+    if size == 0.0 { fail .Ref }
+    let other = line_after(from, if size > 0.0 { size - 1.0 } else { size + 1.0 }, limit)?
+    (std.num.min(from, other), std.num.max(from, other))
+}
+
+priv fn call_reach(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fails { Error } {
+    let n = args.len
+    match func {
+        .Offset => {
+            let a = need_area(args[0])?
+            let tab = a.tab()
+            let rows = arg(s, args, 3, a.rows().to_f64())?.trunc()
+            let cols = arg(s, args, 4, a.cols().to_f64())?.trunc()
+            let (r0, r1) = stretched(line_after(a.r0, to_num(s, args[1])?.trunc(), MAX_ROWS)?, rows, MAX_ROWS)?
+            let (c0, c1) = stretched(line_after(a.first().local_col(), to_num(s, args[2])?.trunc(), MAX_COLS)?, cols, MAX_COLS)?
+            .Area(Area.of(Pos.on(tab, r0, c0), Pos.on(tab, r1, c1)))
+        }
+        .Indirect => {
+            // The other way of writing references, R1C1, is not one people type here.
+            if !flag(s, args, 1, true)? { fail .Ref }
+            let program = compile("=${to_text(s, args[0])?}", s.tabs, at.tab())
+            if program.ops.len() != 1 { fail .Ref }
+            match program.ops[0] { .Cell(p) => .Area(Area.of(p, p)), .Area(a) => .Area(a), _ => fail .Ref }
+        }
+        .Subtotal => {
+            // From 101 on, rows hidden by hand are left out too.
+            let which = to_num(s, args[0])?.trunc()
+            let manual = which > 100.0
+            if manual { which -= 100.0 }
+            if !(which >= 1.0 && which <= 11.0) { fail .Value }
+            for v in args[1..] { let _ = need_area(v)? }
+            summary(s, which, seen_values(s, args[1..], Skips { filtered: true, manual, errors: false, totals: true })?, .Empty, at, step)?
+        }
+        .Aggregate => {
+            let which = to_num(s, args[0])?.trunc()
+            let kind = arg(s, args, 1, 0.0)?.trunc()
+            if !(which >= 1.0 && which <= 19.0 && kind >= 0.0 && kind <= 7.0) { fail .Value }
+            let ranked = which >= 14.0
+            if ranked && n != 4 { fail .Value }
+            let hidden = kind == 1.0 || kind == 3.0 || kind == 5.0 || kind == 7.0
+            let skips = Skips { filtered: hidden, manual: hidden, errors: kind == 2.0 || kind == 3.0 || kind == 6.0 || kind == 7.0, totals: kind < 4.0 }
+            let from = seen_values(s, if ranked { args[2..3] } else { args[2..] }, skips)?
+            summary(s, which, from, if ranked { args[3].clone() } else { .Empty }, at, step)?
+        }
+        .IsFormula => { let a = need_area(args[0])?; .Bool(s.content(a.first()) is .Formula(_)) }
+        _ => { let a = need_area(args[0])?; if s.content(a.first()) is .Formula(src) { .Text(src) } else { fail .NotAvailable } }
+    }
+}
+
+/// What a total leaves out.
+priv struct Skips { filtered: bool, manual: bool, errors: bool, totals: bool }
+
+/// The filled cells a total counts. An error it does not leave out is its answer.
+priv fn seen_values(s: Book, args: [Value], skips: Skips) -> Vec<Value> fails { Error } {
+    let out: Vec<Value> = []
+    let bad: Option<Error> = .None
+    for v in args {
+        let .Area(a) = v else { if !(v is .Empty) { out.push(.Num(to_num(s, v)?)) }; continue }
+        let tab = a.tab()
+        each_run(s, a) { from, run =>
+            for i in 0..run.len {
+                let cell = run[i]
+                if cell.meta & 7 == KIND_EMPTY { continue }
+                if skips.filtered || skips.manual {
+                    let (filtered, hidden) = unseen_row(s, tab, from.row + i.to_u32())
+                    if (filtered && skips.filtered) || (hidden && skips.manual) { continue }
+                }
+                // A total of totals would count everything twice.
+                if skips.totals && own_formula(cell) != 0 && s.formulas[own_formula(cell).to_u64()].program.sees_rows { continue }
+                if cell.meta & 7 == KIND_ERR {
+                    if !skips.errors && bad.is_none() { bad = .Some(error_from(cell.aux)) }
+                    continue
+                }
+                out.push(cell_value(s, cell))
+            }
+        }
+    }
+    if bad is .Some(e) { fail e }
+    out
+}
+
+/// One of the numbered totals of `SUBTOTAL` and `AGGREGATE`, over cells already picked out.
+priv fn summary(s: Book, which: f64, values: Vec<Value>, k: Value, at: Pos, step: u64) -> Value fails { Error } {
+    if which == 3.0 { return .Num(values.len().to_f64()) }
+    let xs: Vec<f64> = []
+    for v in values { if v is .Num(x) { xs.push(x) } }
+    if which >= 14.0 {
+        xs.sort_by { a, b => order(a, b) }
+        let count = xs.len().to_f64()
+        let x = to_num(s, k)?
+        if which <= 15.0 {
+            let i = x.ceil()
+            if i < 1.0 || i > count { fail .Num }
+            return .Num(xs[(if which == 14.0 { count - i } else { i - 1.0 }).to_u64()])
+        }
+        // The share of the way through: with both ends for 16 and 17, without them for 18 and 19.
+        if which == 17.0 || which == 19.0 { x = x.trunc() / 4.0 }
+        let place = if which <= 17.0 { x * (count - 1.0) } else { x * (count + 1.0) - 1.0 }
+        if !(count > 0.0 && place >= 0.0 && place <= count - 1.0) { fail .Num }
+        let low = xs[place.floor().to_u64()]
+        return .Num(low + (xs[place.ceil().to_u64()] - low) * place.fract())
+    }
+    let func: Func = match which {
+        n if n == 1.0 => .Average, n if n == 2.0 => .Count, n if n == 4.0 => .Max, n if n == 5.0 => .Min, n if n == 6.0 => .Product
+        n if n == 7.0 => .Stdev, n if n == 8.0 => .StdevP, n if n == 10.0 => .Var, n if n == 11.0 => .VarP
+        n if n == 12.0 => .Median, n if n == 13.0 => .Mode, _ => .Sum
+    }
+    let numbers: Vec<Value> = Vec.with_capacity(xs.len())
+    for x in xs { numbers.push(.Num(x)) }
+    call(s, func, numbers, at, step)?
+}

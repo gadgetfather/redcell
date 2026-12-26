@@ -185,6 +185,11 @@ pub struct Scope { pub tabs: Vec<str>, pub home: u32, pub target: u32 }
 
 /// Rewrites the references in a formula's source to follow `m`. Text in quotes is left alone.
 pub fn rewrite(src: str, m: Move, scope: Scope) -> str {
+    rewrite_some(src, m, scope) { tab, _a, _z => m is .Copied { .. } || tab == .Some(scope.target) }
+}
+
+/// `rewrite` for only the references, from one corner to another on a tab, that `wanted` picks.
+priv fn rewrite_some(src: str, m: Move, scope: Scope, wanted: (Option<u32>, RefToken, RefToken) -> bool) -> str {
     let s = std.bytes.of_str(src)
     let out: str = ""
     let i: u64 = 0
@@ -215,7 +220,7 @@ pub fn rewrite(src: str, m: Move, scope: Scope) -> str {
             let pair = second is .Some(q) && q.row.is_some() == a.row.is_some()
             if a.row.is_some() || pair {
                 let z = if pair { second ?? a } else { a }
-                if !(m is .Copied { .. }) && tab != .Some(scope.target) {
+                if !wanted(tab, a, z) {
                     i = z.end
                     continue
                 }
@@ -240,6 +245,22 @@ pub fn rewrite(src: str, m: Move, scope: Scope) -> str {
     let rest: view str = src[kept..]
     out.push(rest)
     out
+}
+
+/// A formula after sorting moved it `by` rows within `area`. References into the sorted rows go
+/// with it, so `C5-D5` still reads its own row and a running total the row above. The rest stay: a
+/// reference to another place, or to the whole of what was sorted, still means the same cells.
+pub fn rewrite_sorted(src: str, area: Area, by: i64, tabs: Vec<str>) -> str {
+    let home = area.tab()
+    let c0 = area.first().local_col()
+    let c1 = c0 + (area.c1 - area.c0)
+    rewrite_some(src, .Copied { rows: by, cols: 0 }, Scope { tabs: tabs.clone(), home, target: home }) { tab, a, z =>
+        let r0 = std.num.min(a.row ?? 0, z.row ?? 0)
+        let r1 = std.num.max(a.row ?? 0, z.row ?? 0)
+        let within = a.row.is_some() && tab == .Some(home) && r0 >= area.r0 && r1 <= area.r1
+            && std.num.min(a.col, z.col) >= c0 && std.num.max(a.col, z.col) <= c1
+        within && !(r0 == area.r0 && r1 == area.r1 && r0 != r1)
+    }
 }
 
 /// Rewrites references to a renamed tab, or to `#REF!` when `new` is empty because it is gone.

@@ -1,4 +1,4 @@
-/// The menu bar at the top of the Mac's screen, and printing: Blood's own window library has neither.
+/// The menu bar at the top of the Mac's screen, printing, and the names of fonts: Blood's own window library has none of them.
 Package {
     name: "mac"
     version: "0.1.0"
@@ -8,10 +8,10 @@ Package {
         symbols: ["redcell_*"]
         common: Link { include_dirs: ["."] }
         macos: Link {
-            c_sources: ["menu_mac.m", "print_mac.m"]
+            c_sources: ["font_mac.m", "menu_mac.m", "print_mac.m", "lock.c"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "PDFKit"]
+            frameworks: ["AppKit", "CoreText", "PDFKit"]
         }
-        linux: Link { c_sources: ["none.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+        linux: Link { c_sources: ["none.c", "lock.c"], c_flags: ["-std=gnu11", "-Wall", "-Wextra"] }
     }
 }

@@ -1,0 +1,20 @@
+/// Picking fonts, and the faces that draw them.
+namespace redcell
+
+test "a font from the menu goes on the cells, and one that is missing shows as the app's own" {
+    let s = State { fonts: ["Georgia", "Menlo"] }
+    let look = calc.Style { italic: true, bold: true }
+    assert face_of(s, calc.Style {}) == ui.FACE_REGULAR && face_of(s, calc.Style { bold: true }) == ui.FACE_SEMIBOLD
+    assert face_of(s, look) == ITALIC + 1
+    let _ = act_on(mut s, .Do(.Font(2)), ui.Cmds.new())
+    let slot = s.doc.style(s.cursor).font
+    assert s.doc.book.font_at(slot) == "Menlo"
+    // Until the main loop has found its faces, and when there are none.
+    assert face_of(s, calc.Style { font: slot, ..look }) == ITALIC + 1
+    s.faces = [0, 1]
+    assert face_of(s, calc.Style { font: slot, ..look }) == ITALIC + 5
+    let _ = act_on(mut s, .Do(.Font(0)), ui.Cmds.new())
+    assert s.doc.style(s.cursor).font == 0
+    let _ = s.doc.book.font_of("Papyrus")
+    assert font_choices(s) == ["Georgia", "Menlo", "Papyrus"]
+}

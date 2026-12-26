@@ -11,13 +11,73 @@ pub extern service Bar {
     fn next() -> i32 = "redcell_menu_next"
 }
 
+/// Choices the person made for the whole Mac.
+pub extern service System {
+    @target(os = "macos", os = "linux")
+    fn dark() -> i32 = "redcell_is_dark"
+    @target(os = "macos", os = "linux")
+    fn paper() -> u32 = "redcell_paper"
+}
+
+/// Files that the Finder or the Dock asks the app to open.
+pub extern service Files {
+    @target(os = "macos", os = "linux")
+    fn watch() = "redcell_files_watch"
+    @target(os = "macos", os = "linux")
+    fn next(mut out: [u8]) -> u64 = "redcell_file_next"
+}
+
+/// The path of the next file to open.
+pub fn next_file() -> Option<str> needs { Files } {
+    let out: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Files.next(mut out[..])
+    if n == 0 { return .None }
+    .Some(std.text.from_utf8_lossy(out[0..n]))
+}
+
+/// The fonts on this computer.
+pub extern service Faces {
+    @target(os = "macos", os = "linux")
+    fn name(family: [u8], look: u32, mut out: [u8]) -> u64 = "redcell_face_name"
+    @target(os = "macos", os = "linux")
+    fn load(family: [u8], look: u32) -> u64 = "redcell_face_load"
+    @target(os = "macos", os = "linux")
+    fn take(mut out: [u8]) = "redcell_face_take"
+}
+
+/// The name of one face of a font family, or None if it isn't here. An empty family is the app's own font.
+pub fn face_name(family: str, bold: bool, italic: bool) -> Option<str> needs { Faces } {
+    let out: Vec<u8> = Vec.filled(128, 0u8)
+    let n = Faces.name(std.bytes.of_str(family), (if bold { 1u32 } else { 0 }) + (if italic { 2u32 } else { 0 }), mut out[..])
+    if n == 0 || n > out.len() { return .None }
+    .Some(std.text.from_utf8_lossy(out[0..n]))
+}
+
+/// The font file of one face of a family, or nothing if its shapes can't go in a PDF.
+priv fn face_data(family: str, bold: bool, italic: bool) -> Vec<u8> needs { Faces } {
+    let n = Faces.load(std.bytes.of_str(family), (if bold { 1u32 } else { 0 }) + (if italic { 2u32 } else { 0 }))
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    if n > 0 { Faces.take(mut out[..]) }
+    out
+}
+
 /// What the app prints with. Tests put their own in its place, so none waits for a person.
 pub service Desk {
     fn print(pdf: [u8], title: [u8]) -> i32
+    fn face(family: str, bold: bool, italic: bool) -> Vec<u8>
+    /// Takes a lock file for as long as the app runs, unless another app has it.
+    fn claim(path: str) -> bool
 }
 
-pub layer Desk.Live: Desk needs { Printer } {
+pub layer Desk.Live: Desk needs { Printer, Faces, Locks } {
+    fn claim(path: str) -> bool { Locks.claim(std.bytes.of_str(path)) == 1 }
+    fn face(family: str, bold: bool, italic: bool) -> Vec<u8> { face_data(family, bold, italic) }
     fn print(pdf: [u8], title: [u8]) -> i32 { Printer.print_pdf(pdf, title) }
+}
+
+pub extern service Locks {
+    @target(os = "macos", os = "linux")
+    fn claim(path: [u8]) -> i32 = "redcell_claim"
 }
 
 pub extern service Printer {

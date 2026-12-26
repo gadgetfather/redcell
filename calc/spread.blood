@@ -1,0 +1,626 @@
+/// Formulas with more than one result: `FILTER`, `SORT` and the like, and plain ones over many cells
+/// such as `=A2:A9*2`. Tables on the way to an answer are put on "paper", a tab after the last one that
+/// nobody sees, so every function that reads cells can read them too.
+namespace calc
+
+/// The most values one step may work out.
+priv const MOST: u64 = 4_000_000
+
+/// Whether some step of a program has many values where one was meant. Most programs name no more
+/// than single cells, and are done after one look.
+priv fn spreads(p: Program) -> bool {
+    let wide = false
+    for op in p.ops {
+        match op {
+            .Area(a) => if a.r0 != a.r1 || a.c0 != a.c1 { wide = true }
+            .Span | .Grid(_) | .Keep(_) => wide = true
+            .Call { func, .. } => if makes_grid(func) { wide = true }
+            _ => {}
+        }
+    }
+    if !wide { return false }
+    let many: Vec<bool> = []
+    for op in p.ops {
+        match op {
+            .Area(a) => many.push(a.r0 != a.r1 || a.c0 != a.c1)
+            .Place(_) => many.push(false)
+            .Grid(_) | .Keep(_) => return true
+            .Span => { let _ = many.try_pop(); let _ = many.try_pop(); many.push(true) }
+            .Negate | .Percent => if many.try_pop() ?? false { return true } else { many.push(false) }
+            .Binary(_) => { let y = many.try_pop() ?? false; let x = many.try_pop() ?? false; if x || y { return true }; many.push(false) }
+            .Call { func, argc } => {
+                if makes_grid(func) { return true }
+                let from = many.len() - argc.to_u64()
+                for i in from..many.len() { if many[i] && !takes_area(func, i - from) { return true } }
+                many.truncate(from)
+                many.push(false)
+            }
+            _ => many.push(false)
+        }
+    }
+    false
+}
+
+/// Whether a function reads an argument as a whole area. Others answer once for each of its cells.
+priv fn takes_area(func: Func, i: u64) -> bool {
+    match func {
+        .Sum | .Average | .Min | .Max | .Count | .CountA | .CountBlank | .Product | .Median | .Stdev | .Var | .SumProduct | .And | .Or | .Xor
+        | .Concat | .Row | .Column | .Rows | .Columns | .Mode | .StdevP | .VarP | .GeoMean | .Correl | .Slope | .Intercept | .Gcd | .Lcm | .SumSq
+        | .Irr | .AverageA | .MaxA | .MinA | .StdevA | .VarA | .StdevPA | .VarPA | .AveDev | .DevSq | .HarMean | .Skew | .SkewP | .Kurt | .Rsq
+        | .Steyx | .CovarP | .CovarS | .SumX2mY2 | .SumX2pY2 | .SumXmY2 | .Multinomial | .MDeterm | .FTest | .ChiTest | .TypeOf | .IsFormula
+        | .FormulaText => true
+        .SumIf | .AverageIf => i != 1
+        .CountIf | .Index | .Large | .Small | .Percentile | .Quartile | .PercentileExc | .QuartileExc | .PercentRank | .PercentRankExc | .TrimMean
+        | .Mirr | .Offset | .ZTest => i == 0
+        .VLookup | .HLookup | .Match | .XMatch | .Rank | .RankAvg => i == 1
+        .XLookup | .Lookup | .Forecast => i == 1 || i == 2
+        .TTest | .Prob => i < 2
+        .CountIfs => i % 2 == 0
+        .SumIfs | .AverageIfs | .MaxIfs | .MinIfs => i == 0 || i % 2 == 1
+        .Npv | .Subtotal => i > 0
+        .Xnpv => i > 0
+        .Xirr => i < 2
+        .TextJoin | .Aggregate => i > 1
+        .NetworkDays | .Workday => i == 2
+        .SeriesSum => i == 3
+        _ => makes_grid(func)
+    }
+}
+
+/// Whether a function's answer is a table.
+priv fn makes_grid(func: Func) -> bool {
+    func is .Filter | .Sort | .SortBy | .Unique | .Transpose | .Sequence | .RandArray | .Take | .Drop | .ChooseCols | .ChooseRows | .HStack | .VStack
+        | .ToCol | .ToRow | .WrapRows | .WrapCols | .Expand | .TextSplit | .Frequency | .MMult | .MInverse
+}
+
+/// Runs a program that `spreads`. An answer of many values is an area, often on paper: read it before
+/// `clear_paper`.
+priv fn eval_spread(mut s: Book, program: Program, at: Pos, mut stack: Vec<Value>, mut found: Vec<Area>) -> Value {
+    stack.clear()
+    let kept: Map<u32, Value> = Map.new()
+    for step in 0..program.ops.len() {
+        match program.ops[step] {
+            .Grid(i) => { let v = settle(try lay(mut s, program.grids[i.to_u64()])); stack.push(v) }
+            .Keep(i) => { let v = pop(mut stack); kept.insert(i, v) }
+            .Kept(i) => stack.push(kept.get_cloned(i) ?? .Err(.Name))
+            .Negate | .Percent if is_wide(stack[stack.len() - 1]) => {
+                let by = if program.ops[step] is .Negate { -1.0 } else { 0.01 }
+                let v = pop(mut stack)
+                let g = try each_of(s, [v], { _i => false }) { one => try scale(s, one[0], by) }
+                stack.push(put_down(mut s, g))
+            }
+            .Binary(b) if is_wide(stack[stack.len() - 1]) || is_wide(stack[stack.len() - 2]) => {
+                let y = pop(mut stack)
+                let x = pop(mut stack)
+                let g = try each_of(s, [x, y], { _i => false }) { two => try binary(s, b, two[0], two[1]) }
+                stack.push(put_down(mut s, g))
+            }
+            .Call { func, argc } => {
+                let from = stack.len() - argc.to_u64()
+                let args: Vec<Value> = []
+                for v in stack.view_of()[from..] { args.push(v.clone()) }
+                let wide = false
+                for i in 0..args.len() { if is_wide(args[i]) && !takes_area(func, i) { wide = true } }
+                if makes_grid(func) {
+                    stack.truncate(from)
+                    let g = try call_grid(s, func, args[..], at, step)
+                    stack.push(put_down(mut s, g))
+                } else if wide {
+                    stack.truncate(from)
+                    let g = try each_of(s, args, { i => takes_area(func, i) }) { one => try call(s, func, one, at, step) }
+                    stack.push(put_down(mut s, g))
+                } else { run_step(s, program, step, at, mut stack, mut found) }
+            }
+            _ => run_step(s, program, step, at, mut stack, mut found)
+        }
+    }
+    let v = pop(mut stack)
+    if is_wide(v) { v } else { answer(scalar(s, v)) }
+}
+
+priv fn is_wide(v: Value) -> bool { v is .Area(a) && (a.r0 != a.r1 || a.c0 != a.c1) }
+
+priv fn put_down(mut s: Book, g: Result<Grid, Error>) -> Value {
+    match g { .Ok(x) => settle(try lay(mut s, x)), .Err(e) => .Err(e) }
+}
+
+/// Puts a table on paper. One value is just itself.
+priv fn lay(mut s: Book, g: Grid) -> Value fails { Error } {
+    if g.cells.is_empty() || g.cols == 0 { fail .Calc }
+    if g.cells.len() == 1 { return g.cells[0].clone() }
+    let rows = g.cells.len() / g.cols
+    let tab = s.tabs.len()
+    let from = s.paper
+    if rows > MAX_ROWS || from + g.cols > MAX_COLS { fail .Calc }
+    s.paper += g.cols
+    let col = (tab * MAX_COLS + from).to_u32()
+    for i in 0..g.cells.len() {
+        if g.cells[i] is .Empty { continue }
+        let _ = store_value(mut s, Pos.new((i / g.cols).to_u32(), col + (i % g.cols).to_u32()), g.cells[i].clone())
+    }
+    .Area(Area { r0: 0, c0: col, r1: (rows - 1).to_u32(), c1: col + (g.cols - 1).to_u32() })
+}
+
+priv fn clear_paper(mut s: Book) {
+    if s.paper == 0 { return }
+    let first = s.tabs.len() * MAX_COLS
+    for c in first..std.num.min(first + s.paper, s.cols.len()) {
+        for chunk in std.mem.replace(mut s.cols[c].chunks, []) { for cell in chunk { drop_text(mut s, cell) } }
+    }
+    s.paper = 0
+}
+
+/// An area without the empty end of whole columns and rows.
+priv fn clipped(s: Book, a: Area) -> Area {
+    let (rows, cols) = filled(s, a)
+    let out = a
+    if a.rows() == MAX_ROWS { out.r1 = a.r0 + (std.num.max(rows, 1) - 1).to_u32() }
+    if a.cols() == MAX_COLS { out.c1 = a.c0 + (std.num.max(cols, 1) - 1).to_u32() }
+    out
+}
+
+/// Answers `f` for each place of the arguments' areas. A single row, column or value goes along with
+/// all the others; `whole` says which arguments stay as they are.
+priv fn each_of(s: Book, args: Vec<Value>, whole: u64 -> bool, f: [Value] -> Result<Value, Error>) -> Grid fails { Error } {
+    let areas: Vec<Option<Area>> = []
+    let rows: u64 = 1
+    let cols: u64 = 1
+    for i in 0..args.len() {
+        if args[i] is .Area(a) && !whole(i) {
+            let b = clipped(s, a)
+            rows = std.num.max(rows, b.rows())
+            cols = std.num.max(cols, b.cols())
+            areas.push(.Some(b))
+        } else { areas.push(.None) }
+    }
+    if rows * cols > MOST { fail .Value }
+    let out = Grid { cols, cells: Vec.with_capacity(rows * cols) }
+    let one = args.clone()
+    for r in 0..rows { for c in 0..cols {
+        let short = false
+        for i in 0..args.len() {
+            if areas[i] is .Some(a) {
+                let y = if a.r0 == a.r1 { 0 } else { r }
+                let x = if a.c0 == a.c1 { 0 } else { c }
+                if y >= a.rows() || x >= a.cols() { short = true } else { one[i] = s.value(Pos.new(a.r0 + y.to_u32(), a.c0 + x.to_u32())) }
+            }
+        }
+        let v = if short { Value.Err(.NotAvailable) } else { settle(f(one[..])) }
+        out.cells.push(scalar(s, v))
+    } }
+    out
+}
+
+// Results in cells.
+
+/// Fills the cells from a formula's own on with the values of an area, and answers the first of them.
+/// The other cells that changed wait in `pending`.
+priv fn spill(mut s: Book, id: u32, from: Area) -> Value {
+    let a = clipped(s, from)
+    let p = s.formulas[id.to_u64()].pos
+    let old = s.spills.get_cloned(id)
+    if !s.settling {
+        clear_spill(mut s, id)
+        if !s.stuck.contains(p) { s.stuck.push(p) }
+        return .Err(.Cycle)
+    }
+    if p.row.to_u64() + a.rows() > MAX_ROWS || p.local_col().to_u64() + a.cols() > MAX_COLS || a.rows() * a.cols() > MOST {
+        clear_spill(mut s, id)
+        return .Err(.Spill)
+    }
+    let to = Area { r0: p.row, c0: p.col, r1: p.row + a.r1 - a.r0, c1: p.col + a.c1 - a.c0 }
+    let mark = SPILLED | id
+    for c in to.c0..=to.c1 { for r in to.r0..=to.r1 {
+        let q = Pos.new(r, c)
+        let cell = read_cell(s, q)
+        if q == p || cell.formula == mark { continue }
+        if cell.meta & 7 != KIND_EMPTY || cell.formula != 0 {
+            // Something is in the way. It tries again with every change.
+            clear_spill(mut s, id)
+            if !s.stuck.contains(p) { s.stuck.push(p) }
+            return .Err(.Spill)
+        }
+    } }
+    // Everything is read before anything is written: the area may overlap what it fills.
+    let values: Vec<Value> = Vec.with_capacity(a.rows() * a.cols())
+    for r in a.r0..=a.r1 { for c in a.c0..=a.c1 { values.push(answer(s.value(Pos.new(r, c)))) } }
+    if old is .Some(o) { if o != to { clear_beyond(mut s, id, o, .Some(to)) } }
+    for i in 1..values.len() {
+        let q = Pos.new(to.r0 + (i / a.cols()).to_u32(), to.c0 + (i % a.cols()).to_u32())
+        let fresh = read_cell(s, q).formula != mark
+        if fresh { write_cell(mut s, q, Cell { formula: mark, ..read_cell(s, q) }) }
+        if store_value(mut s, q, values[i].clone()) || fresh { s.pending.push(q) }
+    }
+    s.spills.insert(id, to)
+    values[0].clone()
+}
+
+priv fn clear_spill(mut s: Book, id: u32) {
+    if s.spills.get_cloned(id) is .Some(a) { clear_beyond(mut s, id, a, .None); let _ = s.spills.remove(id) }
+}
+
+/// Empties the cells in `a` that a formula filled, apart from those in `keep`.
+priv fn clear_beyond(mut s: Book, id: u32, a: Area, keep: Option<Area>) {
+    for c in a.c0..=a.c1 { for r in a.r0..=a.r1 {
+        let q = Pos.new(r, c)
+        if keep is .Some(k) && k.contains(q) { continue }
+        if read_cell(s, q).formula != SPILLED | id { continue }
+        let _ = store_value(mut s, q, .Empty)
+        write_cell(mut s, q, Cell { formula: 0, ..read_cell(s, q) })
+        s.pending.push(q)
+    } }
+}
+
+/// The cells that show the results of one formula, if this is one of them and there is more than one.
+pub fn Book.spill_at(s: Book, p: Pos) -> Option<Area> {
+    if s.spills.is_empty() { return .None }
+    let cell = read_cell(s, p)
+    s.spills.get_cloned(cell.formula & ~SPILLED)
+}
+
+/// The cell whose formula fills this one.
+pub fn Book.filled_by(s: Book, p: Pos) -> Option<Pos> {
+    if s.spills.is_empty() || own_formula(read_cell(s, p)) != 0 { return .None }
+    if s.spill_at(p) is .Some(a) { .Some(a.first()) } else { .None }
+}
+
+/// Whether a cell's formula works on many values at once, or fills other cells.
+pub fn Book.is_spread(s: Book, p: Pos) -> bool {
+    let id = own_formula(read_cell(s, p))
+    id != 0 && (s.formulas[id.to_u64()].program.spreads || s.spills.contains(id))
+}
+
+// The functions.
+
+priv fn grid_of(s: Book, v: Value) -> Grid fails { Error } {
+    if v is .Area(all) {
+        let a = clipped(s, all)
+        if a.rows() * a.cols() > MOST { fail .Value }
+        let out = Grid { cols: a.cols(), cells: Vec.with_capacity(a.rows() * a.cols()) }
+        for r in a.r0..=a.r1 { for c in a.c0..=a.c1 { out.cells.push(s.value(Pos.new(r, c))) } }
+        return out
+    }
+    if v is .Err(e) { fail e }
+    Grid { cols: 1, cells: [v.clone()] }
+}
+
+priv fn Grid.rows(g: Grid) -> u64 { g.cells.len() / g.cols }
+
+/// Some of a table's rows, in the order given.
+priv fn Grid.pick_rows(g: Grid, at: Vec<u64>) -> Grid {
+    let out = Grid { cols: g.cols, cells: Vec.with_capacity(at.len() * g.cols) }
+    for r in at { for c in 0..g.cols { out.cells.push(g.cells[r * g.cols + c].clone()) } }
+    out
+}
+
+priv fn Grid.turned(g: Grid) -> Grid {
+    let rows = g.rows()
+    let out = Grid { cols: rows, cells: Vec.with_capacity(g.cells.len()) }
+    for c in 0..g.cols { for r in 0..rows { out.cells.push(g.cells[r * g.cols + c].clone()) } }
+    out
+}
+
+/// `count` lines from the start, or from the end if it is negative.
+priv fn end_lines(count: f64, all: u64, drop: bool) -> Vec<u64> {
+    let n = std.num.min(count.abs().trunc(), all.to_f64()).to_u64()
+    let (lo, hi) = if drop { if count < 0.0 { (0u64, all - n) } else { (n, all) } } else if count < 0.0 { (all - n, all) } else { (0u64, n) }
+    let out: Vec<u64> = []
+    for i in lo..hi { out.push(i) }
+    out
+}
+
+priv fn given(args: [Value], i: u64) -> bool { args.len > i && !(args[i] is .Empty) }
+
+/// Two values that `UNIQUE` takes for the same have the same key.
+priv fn push_key(mut k: str, v: Value) {
+    match v {
+        .Num(x) => k.push("n$x")
+        .Text(t) => k.push("t${std.text.lower(t)}")
+        .Bool(b) => k.push("b$b")
+        .Err(e) => k.push("e${e.text()}")
+        _ => k.push("-")
+    }
+    k.push_byte(0)
+}
+
+/// Sorts line numbers by keys, each with its own direction. Blanks come last either way.
+priv fn sorted_lines(count: u64, keys: Vec<(Vec<Value>, bool)>) -> Vec<u64> {
+    let lines: Vec<u64> = []
+    for i in 0..count { lines.push(i) }
+    lines.sort_by { a, b =>
+        let out: Ordering = .Equal
+        for k in keys {
+            let blank = k.0[a] is .Empty || k.0[b] is .Empty
+            let o = if blank { sort_rank(k.0[a]).cmp(sort_rank(k.0[b])) } else if k.1 { sort_order(k.0[b], k.0[a]) } else { sort_order(k.0[a], k.0[b]) }
+            if !(o is .Equal) { out = o; break }
+        }
+        out
+    }
+    lines
+}
+
+priv fn upward(s: Book, v: Value) -> bool fails { Error } {
+    let x = to_num(s, v)?
+    if x != 1.0 && x != -1.0 { fail .Value }
+    x > 0.0
+}
+
+/// A list of values as a table of one column, or one row.
+priv fn as_list(cells: Vec<Value>, across: bool) -> Grid { Grid { cols: if across { cells.len() } else { 1 }, cells: cells.clone() } }
+
+/// A square table of numbers.
+priv fn matrix(s: Book, v: Value) -> (u64, Vec<f64>) fails { Error } {
+    let g = grid_of(s, v)?
+    let out: Vec<f64> = []
+    for c in g.cells { match c { .Num(x) => out.push(x), .Err(e) => fail e, _ => fail .Value } }
+    (g.cols, out)
+}
+
+priv fn call_grid(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Grid fails { Error } {
+    let n = args.len
+    match func {
+        .Filter => {
+            let g = grid_of(s, args[0])?
+            let keep = grid_of(s, args[1])?
+            // One mark for each row, or one for each column.
+            let across = keep.rows() == 1 && keep.cols == g.cols && !(g.rows() == 1 && g.cols == 1)
+            if !across && !(keep.cols == 1 && keep.rows() == g.rows()) { fail .Value }
+            let lines: Vec<u64> = []
+            for i in 0..keep.cells.len() { if to_bool(s, keep.cells[i])? { lines.push(i) } }
+            if lines.is_empty() {
+                if n > 2 { return grid_of(s, args[2])? }
+                fail .Calc
+            }
+            if across { g.turned().pick_rows(lines).turned() } else { g.pick_rows(lines) }
+        }
+        .Sort => {
+            let g = grid_of(s, args[0])?
+            let by_col = n > 3 && to_bool(s, args[3])?
+            if by_col { g = g.turned() }
+            let at: Vec<Value> = if given(args, 1) { grid_of(s, args[1])?.cells } else { [Value.Num(1.0)] }
+            let ways: Vec<Value> = if given(args, 2) { grid_of(s, args[2])?.cells } else { [Value.Num(1.0)] }
+            let keys: Vec<(Vec<Value>, bool)> = []
+            for i in 0..at.len() {
+                let c = to_count(s, at[i])?
+                if c == 0 || c > g.cols { fail .Value }
+                let key: Vec<Value> = []
+                for r in 0..g.rows() { key.push(g.cells[r * g.cols + c - 1].clone()) }
+                keys.push((key, !upward(s, ways[std.num.min(i, ways.len() - 1)])?))
+            }
+            let out = g.pick_rows(sorted_lines(g.rows(), keys))
+            if by_col { out.turned() } else { out }
+        }
+        .SortBy => {
+            let g = grid_of(s, args[0])?
+            let first = grid_of(s, args[1])?
+            let across = first.rows() == 1 && first.cols == g.cols && g.rows() > 1
+            if across { g = g.turned() }
+            let keys: Vec<(Vec<Value>, bool)> = []
+            let i: u64 = 1
+            while i < n {
+                let key = grid_of(s, args[i])?.cells
+                if key.len() != g.rows() { fail .Value }
+                keys.push((key, i + 1 < n && !(args[i + 1] is .Empty) && !upward(s, args[i + 1])?))
+                i += 2
+            }
+            let out = g.pick_rows(sorted_lines(g.rows(), keys))
+            if across { out.turned() } else { out }
+        }
+        .Unique => {
+            let g = grid_of(s, args[0])?
+            let by_col = n > 1 && to_bool(s, args[1])?
+            let once = n > 2 && to_bool(s, args[2])?
+            if by_col { g = g.turned() }
+            let seen: Map<str, u64> = Map.new()
+            let names: Vec<str> = []
+            for r in 0..g.rows() {
+                let k: str = ""
+                for c in 0..g.cols { push_key(mut k, g.cells[r * g.cols + c]) }
+                seen.insert(k.clone(), (seen.get(k) ?? 0) + 1)
+                names.push(k)
+            }
+            let lines: Vec<u64> = []
+            for r in 0..names.len() {
+                let count = seen.get(names[r]) ?? 0
+                if count == 0 || (once && count > 1) { continue }
+                lines.push(r)
+                seen.insert(names[r].clone(), 0)
+            }
+            if lines.is_empty() { fail .Calc }
+            let out = g.pick_rows(lines)
+            if by_col { out.turned() } else { out }
+        }
+        .Transpose => grid_of(s, args[0])?.turned()
+        .Sequence | .RandArray => {
+            let rows = if given(args, 0) { to_count(s, args[0])? } else { 1 }
+            let cols = if given(args, 1) { to_count(s, args[1])? } else { 1 }
+            if rows == 0 || cols == 0 { fail .Calc }
+            if rows > MAX_ROWS || cols > MAX_COLS || rows * cols > MOST { fail .Value }
+            let from = if given(args, 2) { to_num(s, args[2])? } else if func is .Sequence { 1.0 } else { 0.0 }
+            let by = if given(args, 3) { to_num(s, args[3])? } else { 1.0 }
+            let whole = n > 4 && to_bool(s, args[4])?
+            if func is .RandArray && from > by { fail .Value }
+            let out = Grid { cols, cells: Vec.with_capacity(rows * cols) }
+            for i in 0..rows * cols {
+                if func is .Sequence { out.cells.push(finite(from + by * i.to_f64())?); continue }
+                let x = chance(s, Pos.new(at.row + (i / cols).to_u32(), at.col + (i % cols).to_u32()), step)
+                out.cells.push(.Num(if whole { from.ceil() + (x * (by.floor() - from.ceil() + 1.0)).floor() } else { from + x * (by - from) }))
+            }
+            out
+        }
+        .Take | .Drop => {
+            let g = grid_of(s, args[0])?
+            let drop = func is .Drop
+            if given(args, 1) { g = g.pick_rows(end_lines(to_num(s, args[1])?, g.rows(), drop)) }
+            if given(args, 2) && !g.cells.is_empty() { g = g.turned().pick_rows(end_lines(to_num(s, args[2])?, g.cols, drop)); if !g.cells.is_empty() { g = g.turned() } }
+            g
+        }
+        .ChooseCols | .ChooseRows => {
+            let g = grid_of(s, args[0])?
+            if func is .ChooseCols { g = g.turned() }
+            let lines: Vec<u64> = []
+            for v in args[1..] { for one in grid_of(s, v)?.cells {
+                let x = to_num(s, one)?.trunc()
+                if x == 0.0 || x.abs() > g.rows().to_f64() { fail .Value }
+                lines.push(if x > 0.0 { x.to_u64() - 1 } else { g.rows() - x.abs().to_u64() })
+            } }
+            let out = g.pick_rows(lines)
+            if func is .ChooseCols { out.turned() } else { out }
+        }
+        .HStack | .VStack => {
+            // Side by side is one above the other, turned.
+            let side = func is .HStack
+            let parts: Vec<Grid> = []
+            let cols: u64 = 0
+            for v in args {
+                let g = grid_of(s, v)?
+                if side { g = g.turned() }
+                cols = std.num.max(cols, g.cols)
+                parts.push(g)
+            }
+            let out = Grid { cols, cells: [] }
+            for g in parts { for r in 0..g.rows() { for c in 0..cols { out.cells.push(if c < g.cols { g.cells[r * g.cols + c].clone() } else { .Err(.NotAvailable) }) } } }
+            if side { out.turned() } else { out }
+        }
+        .ToCol | .ToRow => {
+            let g = grid_of(s, args[0])?
+            let leave = if given(args, 1) { to_num(s, args[1])?.trunc() } else { 0.0 }
+            if !(leave >= 0.0 && leave <= 3.0) { fail .Value }
+            if n > 2 && to_bool(s, args[2])? { g = g.turned() }
+            let cells: Vec<Value> = []
+            for v in g.cells {
+                if (leave == 1.0 || leave == 3.0) && v is .Empty { continue }
+                if leave >= 2.0 && v is .Err(_) { continue }
+                cells.push(v.clone())
+            }
+            if cells.is_empty() { fail .Calc }
+            as_list(cells, func is .ToRow)
+        }
+        .WrapRows | .WrapCols => {
+            let g = grid_of(s, args[0])?
+            if g.cols > 1 && g.rows() > 1 { fail .Value }
+            let k = to_count(s, args[1])?
+            if k == 0 { fail .Num }
+            let pad: Value = if n > 2 { scalar(s, args[2]) } else { .Err(.NotAvailable) }
+            while g.cells.len() % k != 0 { g.cells.push(pad.clone()) }
+            let out = Grid { cols: k, cells: g.cells.clone() }
+            if func is .WrapCols { out.turned() } else { out }
+        }
+        .Expand => {
+            let g = grid_of(s, args[0])?
+            let rows = if given(args, 1) { to_count(s, args[1])? } else { g.rows() }
+            let cols = if given(args, 2) { to_count(s, args[2])? } else { g.cols }
+            if rows < g.rows() || cols < g.cols || rows > MAX_ROWS || cols > MAX_COLS || rows * cols > MOST { fail .Value }
+            let pad: Value = if n > 3 { scalar(s, args[3]) } else { .Err(.NotAvailable) }
+            let out = Grid { cols, cells: Vec.with_capacity(rows * cols) }
+            for r in 0..rows { for c in 0..cols { out.cells.push(if r < g.rows() && c < g.cols { g.cells[r * g.cols + c].clone() } else { pad.clone() }) } }
+            out
+        }
+        .TextSplit => {
+            let t = to_text(s, args[0])?
+            let across = marks_of(s, args, 1)?
+            let down = marks_of(s, args, 2)?
+            if across.is_empty() && down.is_empty() { fail .Value }
+            let skip = given(args, 3) && to_bool(s, args[3])?
+            let loose = given(args, 4) && to_num(s, args[4])? == 1.0
+            let pad: Value = if n > 5 { scalar(s, args[5]) } else { .Err(.NotAvailable) }
+            let rows: Vec<Vec<str>> = []
+            let cols: u64 = 0
+            for line in split_by(t, down, skip, loose) {
+                let parts = split_by(line, across, skip, loose)
+                cols = std.num.max(cols, parts.len())
+                rows.push(parts)
+            }
+            if cols == 0 { fail .Calc }
+            let out = Grid { cols, cells: [] }
+            for parts in rows { for c in 0..cols { out.cells.push(if c < parts.len() { .Text(parts[c].clone()) } else { pad.clone() }) } }
+            out
+        }
+        .Frequency => {
+            let ends = numbers(s, args[1..2])?
+            ends.sort_by { a, b => order(a, b) }
+            let counts: Vec<f64> = Vec.filled(ends.len() + 1, 0.0)
+            for x in numbers(s, args[..1])? {
+                let i: u64 = 0
+                while i < ends.len() && x > ends[i] { i += 1 }
+                counts[i] += 1.0
+            }
+            let cells: Vec<Value> = []
+            for x in counts { cells.push(.Num(x)) }
+            as_list(cells, false)
+        }
+        .MMult => {
+            let (mid, a) = matrix(s, args[0])?
+            let (cols, b) = matrix(s, args[1])?
+            if b.len() / cols != mid { fail .Value }
+            let rows = a.len() / mid
+            if rows * cols * mid > 400_000_000 { fail .Value }
+            let out = Grid { cols, cells: Vec.with_capacity(rows * cols) }
+            for r in 0..rows { for c in 0..cols {
+                let t: f64 = 0.0
+                for k in 0..mid { t += a[r * mid + k] * b[k * cols + c] }
+                out.cells.push(finite(t)?)
+            } }
+            out
+        }
+        _ => {
+            // The inverse, by elimination beside a table with ones on its diagonal.
+            let (n, a) = matrix(s, args[0])?
+            if a.len() != n * n || n > 200 { fail .Value }
+            let b: Vec<f64> = Vec.filled(n * n, 0.0)
+            for i in 0..n { b[i * n + i] = 1.0 }
+            for i in 0..n {
+                let top = i
+                for r in i..n { if a[r * n + i].abs() > a[top * n + i].abs() { top = r } }
+                if a[top * n + i].abs() < 1e-300 { fail .Num }
+                for c in 0..n {
+                    let (x, y) = (a[i * n + c], b[i * n + c])
+                    a[i * n + c] = a[top * n + c]; a[top * n + c] = x
+                    b[i * n + c] = b[top * n + c]; b[top * n + c] = y
+                }
+                let by = a[i * n + i]
+                for c in 0..n { a[i * n + c] /= by; b[i * n + c] /= by }
+                for r in 0..n {
+                    let much = a[r * n + i]
+                    if r == i || much == 0.0 { continue }
+                    for c in 0..n { a[r * n + c] -= much * a[i * n + c]; b[r * n + c] -= much * b[i * n + c] }
+                }
+            }
+            let cells: Vec<Value> = []
+            for x in b { cells.push(finite(x)?) }
+            Grid { cols: n, cells }
+        }
+    }
+}
+
+/// The texts to split at in an argument, which may be a list of them.
+priv fn marks_of(s: Book, args: [Value], i: u64) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    if !given(args, i) { return out }
+    for v in grid_of(s, args[i])?.cells { let t = to_text(s, v)?; if t.is_empty() { fail .Value }; out.push(t) }
+    out
+}
+
+/// The parts of a text between any of some marks.
+priv fn split_by(t: str, marks: Vec<str>, skip: bool, loose: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let hay = if loose { std.text.lower(t) } else { t.clone() }
+    let from: u64 = 0
+    let i: u64 = 0
+    // Lower case can be a different length in a few scripts, and then the places would not agree.
+    if hay.len() != t.len() { hay = t.clone() }
+    while i < t.len() {
+        let step: u64 = 0
+        for m in marks { let want = if loose { std.text.lower(m) } else { m.clone() }; if hay[i..].starts_with(want) { step = std.num.max(step, m.len()) } }
+        if step > 0 {
+            if !(skip && i == from) { out.push(t[from..i].clone()) }
+            i += step
+            from = i
+            continue
+        }
+        i += 1
+        while i < t.len() && !t.is_char_boundary(i) { i += 1 }
+    }
+    if !(skip && from == t.len()) { out.push(t[from..].clone()) }
+    out
+}

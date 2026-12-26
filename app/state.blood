@@ -5,23 +5,28 @@ namespace redcell
 /// An action by name, shared by menus, buttons and shortcuts.
 @derive(Copy, Eq)
 pub enum Cmd {
-    New, Open, Save, SaveAs, Export(u32), Print
+    New, Open, Recent(u32), ForgetRecent, Save, SaveAs, Export(u32), Print, Shortcuts, Support
     Undo, Redo, Cut, Copy, Paste, PasteValues, PasteStyles, Clear, ClearAll, SelectAll, Find
     Bold, Italic, Underline, Strike, Wrap
-    Align(calc.Align), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32)
+    Align(calc.Align), Stand(calc.VAlign), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32), Font(u32)
     Fill(Option<u32>), Ink(Option<u32>), Border(calc.Edges)
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
     SortUp, SortDown, Filter
-    NewTab, CopyTab, DeleteTab, RenameTab, TabLeft, TabRight
-    Dark, Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
+    NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight
+    Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
+    Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
+
+/// Light, dark, or whichever the Mac is.
+@derive(Copy, Eq, Show)
+pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
 pub enum Panel { None, Find, Highlight, Input, Pivot, Chart }
 
 @derive(Copy, Eq)
-pub enum MenuKind { File, Edit, FormatMenu, Format, Size, Fill, Ink, Border, Align, Insert, Data, View, Cell, Tab, Choice, Filter }
+pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Cell, Tab, Choice, Filter }
 
 /// Where an open menu hangs.
 @derive(Copy, Eq)
@@ -68,6 +73,7 @@ pub enum Ask {
     /// Save there, whatever the format leaves out.
     Save { path: str, then: Option<Next> }
     SaveThen { then: Option<Next>, elsewhere: bool }
+    Recover(bool)
 }
 
 @derive(Copy, Eq)
@@ -83,6 +89,9 @@ pub enum Msg {
     Do(Cmd)
     Menu(MenuAt)
     CloseMenu
+    /// The arrow keys in an open menu, and Return.
+    MenuStep(bool)
+    MenuPick
     Tab(u32)
     TabName(str)
     TabNamed
@@ -111,6 +120,8 @@ pub enum Msg {
     Leave(Next)
     SaveAnyway(str, Option<Next>)
     SaveElsewhere(Option<Next>)
+    /// Opens the copy an earlier Redcell left, or deletes it.
+    Recover(bool)
 }
 
 pub struct State {
@@ -122,6 +133,9 @@ pub struct State {
     pub area: calc.Area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0))
     pub scroll_x: f64 = 0.0
     pub scroll_y: f64 = 0.0
+    /// Fonts to offer, and for each font in the book which four faces it draws with. 0 is the app's own.
+    pub fonts: Vec<str> = []
+    pub faces: Vec<u8> = [0]
     /// The size the grid was last seen at.
     pub grid_w: f32 = 900.0
     pub grid_h: f32 = 600.0
@@ -137,6 +151,8 @@ pub struct State {
     pub clip: Option<calc.Clip> = .None
     pub asks: Vec<Ask> = []
     pub menu: Option<MenuAt> = .None
+    /// The line of the menu that the arrow keys are on.
+    pub menu_row: Option<u64> = .None
     pub panel: Panel = .None
     pub filter: Option<FilterMenu> = .None
     pub renaming: Option<(u32, str)> = .None
@@ -153,7 +169,17 @@ pub struct State {
     /// The file whose format the person agreed to save in, though it leaves something out.
     pub agreed: str = ""
     pub dialog: Option<Dialog> = .None
+    pub look: Look = .Auto
     pub dark: bool = false
+    /// The printer's paper, for tabs that don't choose their own.
+    pub paper: calc.Paper = calc.Paper {}
+    pub keeper: Keeper = Keeper {}
+    /// The folder for what the app itself remembers, or nothing when it remembers nothing.
+    pub own: str = ""
+    /// Files that were opened or saved, the last one first.
+    pub recent: Vec<str> = []
+    /// The file to open once unsaved changes are settled.
+    pub coming: str = ""
     /// Nothing changes: the window is only being drawn to a picture.
     pub still: bool = false
     /// Sum, average and count of the selection, for the status line.
@@ -167,6 +193,7 @@ fn State.is_editing(s: State) -> bool { !(s.editing is .No) }
 
 fn grid_id() -> ui.Id { ui.key("root").child("page").child("body").child("grid") }
 fn cell_field_id() -> ui.Id { grid_id().child("over").child("edit").child("cell") }
+fn find_field_id() -> ui.Id { ui.key("root").child("page").child("body").child("panel").child("find") }
 fn bar_field_id() -> ui.Id { ui.key("root").child("page").child("bar").child("formula") }
 
 /// Selects cells and makes `p` the active one.
@@ -189,7 +216,7 @@ fn State.select_area(mut s: State, a: calc.Area) {
 /// Shows the active cell's content in the formula bar.
 fn State.sync_field(mut s: State) {
     if s.is_editing() { return }
-    let text = s.doc.book.content(s.cursor).input()
+    let text = s.doc.edit_text(s.cursor)
     if s.field.value != text { s.field.set(text) }
 }
 
@@ -265,7 +292,7 @@ fn State.leap(s: State, p: calc.Pos, way: Way) -> calc.Pos {
 
 /// Starts editing the active cell.
 fn State.edit(mut s: State, text: Option<str>, mode: Editing) {
-    if text is .Some(t) { s.field.set(t) } else { s.field.set(s.doc.book.content(s.cursor).input()) }
+    if text is .Some(t) { s.field.set(t) } else { s.field.set(s.doc.edit_text(s.cursor)) }
     s.editing = mode
     s.refer = .None
     s.reveal(s.cursor)
@@ -334,16 +361,18 @@ fn State.update_stats(mut s: State) {
     let sum: f64 = 0.0
     let count: u64 = 0
     let filled: u64 = 0
+    // A total looks like the numbers it adds up: the active cell, or the first number.
+    let first = s.cursor
     s.doc.book.each_used(s.area) { p =>
         match s.doc.book.value(p) {
             .Empty => {}
-            .Num(x) => { sum += x; count += 1; filled += 1 }
+            .Num(x) => { if count == 0 { first = p }; sum += x; count += 1; filled += 1 }
             _ => filled += 1
         }
     }
     if filled == 0 { return }
     if count > 0 {
-        let style = s.doc.style(s.cursor)
+        let style = s.doc.style(if s.doc.book.value(s.cursor) is .Num(_) { s.cursor } else { first })
         if s.doc.book.is_dated(style) { style.format = .General }
         s.stats = "Sum ${s.doc.book.show(.Num(sum), style)}    Average ${s.doc.book.show(.Num(sum / count.to_f64()), style)}    Count $filled"
     } else {
@@ -358,7 +387,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         // The sheet waits for an answer. Its own keys still arrive here, so Return and Escape are read too.
         let answer: Option<Msg> = match move msg {
             .Answer => .Some(.Answer), .SaveThen(n) => .Some(.SaveThen(n)), .Leave(n) => .Some(.Leave(n))
-            .SaveAnyway(p, n) => .Some(.SaveAnyway(p, n)), .SaveElsewhere(n) => .Some(.SaveElsewhere(n))
+            .SaveAnyway(p, n) => .Some(.SaveAnyway(p, n)), .SaveElsewhere(n) => .Some(.SaveElsewhere(n)), .Recover(x) => .Some(.Recover(x))
             .Grid(e) => match e.kind {
                 .Key { key: .Enter, .. } => .Some(d.buttons[0].1.clone())
                 .Key { key: .Escape, .. } => .Some(.Answer)
@@ -408,8 +437,21 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(grid_id())
         }
         .Do(c) => { s.menu = .None; run(mut s, c, mut cmds) }
-        .Menu(at) => { let same = s.menu is .Some(m) && m.kind == at.kind; s.menu = if same { .None } else { .Some(at) } }
+        .Menu(at) => { s.menu_row = .None; let same = s.menu is .Some(m) && m.kind == at.kind; s.menu = if same { .None } else { .Some(at) } }
         .CloseMenu => s.menu = .None
+        .MenuStep(down) => if s.menu is .Some(m) {
+            let items = menu_items(s, m.kind)
+            let n = items.len()
+            let i = s.menu_row ?? if down { n - 1 } else { 0 }
+            for _ in 0..n {
+                i = (i + if down { 1 } else { n - 1 }) % n
+                if !items[i].label.is_empty() { s.menu_row = .Some(i); break }
+            }
+        }
+        .MenuPick => if s.menu is .Some(m) {
+            let items = menu_items(s, m.kind)
+            if s.menu_row is .Some(i) && i < items.len() { apply(mut s, items[i].msg.clone(), mut cmds) }
+        }
         .Tab(t) => {
             if s.can_refer() { s.tab = t; cmds.focus(if s.editing is .Full { bar } && bar { bar_field_id() } else { cell_field_id() }) }
             else if s.finish() { go_to_tab(mut s, t); cmds.focus(grid_id()) }
@@ -420,7 +462,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.renaming = .None
             cmds.focus(grid_id())
         }
-        .TabMenu(t, x) => { if s.finish() { go_to_tab(mut s, t); s.menu = .Some(MenuAt { kind: .Tab, x, y: 100000.0 }) } }
+        .TabMenu(t, x) => { if s.finish() { go_to_tab(mut s, t); s.menu_row = .None; s.menu = .Some(MenuAt { kind: .Tab, x, y: 100000.0 }) } }
         .Pasted(text, what) => paste(mut s, text, what)
         .FindText(t) => s.find.text = t
         .WithText(t) => s.with = t
@@ -447,6 +489,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Leave(n) => { s.dialog = .None; s.asks.push(.Go(n)) }
         .SaveAnyway(path, then) => { s.dialog = .None; s.asks.push(.Save { path, then }) }
         .SaveElsewhere(then) => { s.dialog = .None; s.asks.push(.SaveThen { then, elsewhere: true }) }
+        .Recover(open) => { s.dialog = .None; s.asks.push(.Recover(open)) }
         .Choose(t) => {
             s.menu = .None
             if s.doc.type_in(s.cursor, t) is .Some(why) { s.note = why }
@@ -547,7 +590,7 @@ fn open_filter(mut s: State, p: calc.Pos, x: f32, y: f32) {
         on.push(!gone)
     }
     s.filter = .Some(FilterMenu { col: p.col, texts, on })
-    s.menu = .Some(MenuAt { kind: .Filter, x, y })
+    s.menu_row = .None; s.menu = .Some(MenuAt { kind: .Filter, x, y })
 }
 
 fn file_name(path: str) -> str { let parts = path.split("/"); parts[parts.len() - 1].clone() }

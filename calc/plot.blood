@@ -143,6 +143,8 @@ priv fn read_table(d: Doc, c: Chart) -> Table {
             out.along.push(if d.book.value(p) is .Num(x) && x.is_finite() { .Some(x) } else { .None })
         } else { out.labels.push("${k + 1}"); out.along.push(.Some((k + 1).to_f64())) }
     }
+    // Dots over words stand one after another.
+    if !out.along.any({ x => x.is_some() }) { for i in 0..out.along.len() { out.along[i] = .Some((i + 1).to_f64()) } }
     out.style = d.style(lead.first())
     out
 }
@@ -187,20 +189,33 @@ pub fn Doc.plot(d: Doc, c: Chart, w: f32, h: f32) -> Vec<Shape> {
         return out
     }
     if c.kind is .Pie { draw_pie(mut out, t, left, right, top, bottom); return out }
-    if t.names.len() > 1 { bottom = draw_legend(mut out, t.names, left, right, bottom) }
+    if t.names.len() > 1 { bottom = draw_legend(mut out, t.names, left, right, bottom, 3) }
     if right - left < 60.0 || bottom - top < 50.0 { return out }
     if c.kind is .Bar { draw_bars_across(mut out, d, c, t, left, right, top, bottom) } else { draw_upright(mut out, d, c, t, left, right, top, bottom) }
     out
 }
 
-/// Names under the chart, in rows. Answers where the plot has to end.
-priv fn draw_legend(mut out: Vec<Shape>, names: Vec<str>, left: f32, right: f32, bottom: f32) -> f32 {
+/// How many rows a legend takes. An empty name takes no room.
+priv fn legend_rows(names: Vec<str>, width: f32) -> u64 {
+    let (rows, used) = (1u64, 0.0f32)
+    for name in names {
+        if name.is_empty() { continue }
+        let w = rough_width(cut(name, LABEL, 140.0), LABEL) + 26.0
+        if used + w > width && used > 0.0 { rows += 1; used = 0.0 }
+        used += w
+    }
+    rows
+}
+
+/// Names under the chart, in at most this many rows. Answers where the plot has to end.
+priv fn draw_legend(mut out: Vec<Shape>, names: Vec<str>, left: f32, right: f32, bottom: f32, most: u64) -> f32 {
     let rows: Vec<(f32, Vec<(u64, str, f32)>)> = [(0.0, [])]
     for i in 0..std.num.min(names.len(), 24) {
+        if names[i].is_empty() { continue }
         let text = cut(names[i], LABEL, 140.0)
         let w = rough_width(text, LABEL) + 26.0
         let last = rows.len() - 1
-        if rows[last].0 + w > right - left && !rows[last].1.is_empty() { if rows.len() == 3 { break }; rows.push((0.0, [])) ; last += 1 }
+        if rows[last].0 + w > right - left && !rows[last].1.is_empty() { if rows.len() == most { break }; rows.push((0.0, [])) ; last += 1 }
         rows[last].1.push((i, text, w))
         rows[last].0 += w
     }
@@ -396,14 +411,33 @@ priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32,
     // The colours run out at eight: the smallest slices share the last one.
     if slices.len() > 8 {
         let rest: f64 = 0.0
+        let more = slices.len() - 7
         for i in 7..slices.len() { rest += slices[i].1 }
         slices.truncate(7)
-        slices.push(("Other", rest))
+        slices.push(("$more more", rest))
     }
-    let key = std.num.min((right - left) * 0.42, 190.0)
-    let radius = std.num.min((right - left - key - 16.0) / 2.0, (bottom - top) / 2.0 - 4.0)
+    let shares: Vec<str> = []
+    for s in slices { shares.push("${std.text.fmt_f64_fixed(s.1 / whole * 100.0, 0)}%") }
+    // Names beside a small pie would be cut to a letter or two, so they go below it.
+    let narrow = right - left < 260.0
+    let floor = bottom
+    if narrow {
+        let names: Vec<str> = []
+        for i in 0..slices.len() { names.push("${cut(slices[i].0, LABEL, 90.0)} ${shares[i]}") }
+        // Without room for all of them, the largest slices keep their names.
+        let most = std.num.max(((bottom - top) / 28.0).to_u64(), 1)
+        while legend_rows(names, right - left) > most {
+            let least = names.len()
+            for i in 0..names.len() { if !names[i].is_empty() && (least == names.len() || slices[i].1 <= slices[least].1) { least = i } }
+            if least == names.len() { break }
+            names[least] = ""
+        }
+        floor = draw_legend(mut out, names, left, right, bottom, most)
+    }
+    let key = if narrow { -16.0f32 } else { std.num.min((right - left) * 0.42, 190.0) }
+    let radius = std.num.min((right - left - key - 16.0) / 2.0, (floor - top) / 2.0 - 4.0)
     if radius < 12.0 { return }
-    let (cx, cy) = (left + (right - left - key - 16.0) / 2.0, top + (bottom - top) / 2.0)
+    let (cx, cy) = (left + (right - left - key - 16.0) / 2.0, top + (floor - top) / 2.0)
     let start: f64 = 0.0
     let edges: Vec<(f32, f32)> = []
     for i in 0..slices.len() {
@@ -420,13 +454,13 @@ priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32,
     }
     // Lines in the page's colour keep neighbouring slices apart.
     if slices.len() > 1 { for e in edges { out.push(.Line { a: (cx, cy), b: e, width: 1.5, paint: .Page }) } }
+    if narrow { return }
     let y = cy - slices.len().to_f32() * 10.0
     let x = right - key
     for i in 0..slices.len() {
         out.push(.Rect { x, y: y + 3.0, w: 9.0, h: 9.0, radius: 2.0, paint: .Series(i.to_u32()) })
-        let share = "${std.text.fmt_f64_fixed(slices[i].1 / whole * 100.0, 0)}%"
         write_at(mut out, cut(slices[i].0, LABEL, key - 54.0), x + 14.0, y, key - 52.0, .Left, .Text)
-        write_at(mut out, share, right - 38.0, y, 38.0, .Right, .Muted)
+        write_at(mut out, shares[i], right - 38.0, y, 38.0, .Right, .Muted)
         y += 20.0
     }
 }
@@ -442,10 +476,17 @@ pub fn Doc.new_chart(d: Doc, area: Area, kind: ChartKind) -> Chart {
     let s = d.layout(a.tab())
     let id: u32 = 1
     for c in s.charts { id = std.num.max(id, c.id + 1) }
-    Chart {
+    let new = Chart {
         id
         x: s.cols.start(right.first().local_col() + right.cols().to_u32()) + 24.0
-        y: s.rows.start(a.r0) + 24.0 + (s.charts.len() * 24).to_f64()
+        y: s.rows.start(a.r0) + 24.0
         ..d.chart_of(a, kind)
     }
+    // Below any charts that are there already. Each one is passed once at most.
+    for _ in 0..s.charts.len() {
+        for c in s.charts {
+            if c.x < new.x + new.w && new.x < c.x + c.w && c.y < new.y + new.h && new.y < c.y + c.h { new.y = c.y + c.h + 16.0 }
+        }
+    }
+    new
 }

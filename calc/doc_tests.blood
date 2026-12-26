@@ -312,3 +312,52 @@ test "text sits where its style says" {
     assert Style { valign: .Bottom, ..s }.text_top(18.0, 1) < 1.0
     assert show_code(.Num(1.5), "0.00000000000000000000") == "1.50000000000000000000"
 }
+
+test "a small pie names all its slices below it" {
+    let d = Doc.new()
+    for i in 0..9u32 {
+        let _ = d.put_all([(Pos.new(i, 0), .Text("Kind $i")), (Pos.new(i, 1), .Num((i + 1).to_f64()))])
+    }
+    let c = d.new_chart(Area.of(Pos.new(0, 0), Pos.new(8, 1)), .Pie)
+    let said: Vec<str> = []
+    for s in d.plot(c, 205.0, 205.0) { if s is .Label { text, .. } { said.push(text.clone()) } }
+    assert said == ["Kind 0 2%", "Kind 1 4%", "Kind 2 7%", "Kind 3 9%", "Kind 4 11%", "Kind 5 13%", "Kind 6 16%", "2 more 38%"]
+}
+
+test "charts stay beside their cells when sizes change" {
+    let d = Doc.new()
+    let s = d.layout(0)
+    let left = s.cols.start(5) + 10.0
+    let top = s.rows.start(20) + 4.0
+    s.charts = [Chart { x: left, y: top, ..d.new_chart(span("A1", "C3"), .Column) }]
+    d.load_sheet(0, s)
+    let all = span("A1", "A1")
+    s.cols.resize(1, 1, 300.0)
+    s.rows.hide(3, 6, true)
+    let _ = d.set_sheet(0, s, all)
+    let now = d.sheet(0).charts[0].clone()
+    assert now.x == d.sheet(0).cols.start(5) + 10.0 && now.y == d.sheet(0).rows.start(20) + 4.0
+    // Sizes after it leave it alone.
+    let x = d.sheet(0).charts[0].x
+    let s2 = d.layout(0)
+    s2.cols.resize(8, 9, 200.0)
+    let _ = d.set_sheet(0, s2, all)
+    assert d.sheet(0).charts[0].x == x
+    let _ = d.undo()
+    let _ = d.undo()
+    assert d.sheet(0).charts[0].x == left && d.sheet(0).charts[0].y == top
+    // Its own column hides and shows again.
+    let s3 = d.layout(0)
+    s3.cols.hide(4, 7, true)
+    let _ = d.set_sheet(0, s3, all)
+    let s4 = d.layout(0)
+    s4.cols.hide(4, 7, false)
+    let _ = d.set_sheet(0, s4, all)
+    assert (d.sheet(0).charts[0].x - d.sheet(0).cols.start(4)).abs() < 11.0
+    let _ = d.undo()
+    let _ = d.undo()
+    // Rows and columns that come in or go out before it.
+    assert d.reshape(0, .InsertCols { at: 2, count: 3 }) && d.reshape(0, .DeleteRows { at: 10, count: 5 })
+    let c = d.sheet(0).charts[0].clone()
+    assert c.x == d.sheet(0).cols.start(8) + 10.0 && c.y == d.sheet(0).rows.start(15) + 4.0
+}

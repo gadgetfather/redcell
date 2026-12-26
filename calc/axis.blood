@@ -72,6 +72,13 @@ pub fn Axis.at(a: Axis, y: f64) -> u32 {
     a.next_shown(lo, false)
 }
 
+/// The line a point is in, or the first of the hidden lines right before it if it is at their edge.
+pub fn Axis.first_at(a: Axis, y: f64) -> u32 {
+    let ix = a.at(y)
+    while ix > 0 && a.size(ix - 1) <= 0.0 && a.start(ix) >= y { ix -= 1 }
+    ix
+}
+
 /// `ix`, or the nearest line that shows: forward first, or backward first.
 pub fn Axis.next_shown(a: Axis, ix: u32, forward: bool) -> u32 {
     for way in [forward, !forward] {

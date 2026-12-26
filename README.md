@@ -12,11 +12,12 @@ A fast, native, open source spreadsheet for macOS, written in [Blood](https://bl
 
 ## What works today
 
-- **A calculation engine** with tabs, [170+ functions](docs/functions.md), references across tabs, dates, and errors that behave as in other spreadsheets.
+- **A calculation engine** with tabs, [370+ functions](docs/functions.md), references across tabs, dates, and errors that behave as in other spreadsheets.
 - **Recalculation that runs only what changed.** Editing one of a million inputs under a `SUM` of the whole column takes milliseconds. [How it works](docs/architecture.md).
 - **Row and column inserts and deletes**, with every formula following along.
 - **An app window** with a grid, formula bar, tabs, formatting, sorting, filters, undo, and Open and Save.
 - **Files**: opens and saves Excel `.xlsx`, CSV, JSON and its own [plain-text format](docs/format.md), opens Apple Numbers, older Excel `.xls` and LibreOffice `.ods`, and writes PDF and Markdown. It tells you what a format can't hold.
+- **Fast**: opens an Excel file of 100,000 rows in half a second. Apple Numbers takes nine on the same Mac, though it turns the file into its own format. [How we measured](docs/benchmarks.md).
 - **Made for agents too**: a [command line tool and MCP server](docs/agents.md) that read and edit spreadsheets as JSON.
 
 ## Build it

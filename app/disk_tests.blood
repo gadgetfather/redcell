@@ -2,7 +2,11 @@ namespace redcell
 
 /// Carries out everything the window asked for. Answers false once it asked to quit.
 /// A computer with nothing to print with.
-layer NoPrinter: mac.Desk { fn print(_pdf: [u8], _title: [u8]) -> i32 { -1 } }
+layer NoPrinter: mac.Desk {
+    fn print(_pdf: [u8], _title: [u8]) -> i32 { -1 }
+    fn face(_family: str, _bold: bool, _italic: bool) -> Vec<u8> { [] }
+    fn claim(_path: str) -> bool { true }
+}
 
 fn settle(mut s: State) -> bool needs { std.sys.Fs, ui.desktop.Host, mac.Desk } {
     let on = true
@@ -18,6 +22,25 @@ fn choose(mut s: State, label: str) {
     if s.dialog is .Some(d) { for b in d.buttons { if b.0 == label { hit = .Some(b.1.clone()) } } }
     assert hit.is_some()
     if hit is .Some(m) { tap(mut s, m) }
+}
+
+test "recent files are remembered, and open again" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory, NoPrinter } {
+        let s = typed("1")
+        s.own = "/home/redcell"
+        for folder in ["/a", "/b"] { std.sys.Fs.make_dir_all(folder)? }
+        for p in ["/a/one.redcell", "/b/one.redcell", "/two.csv", "/a/one.redcell"] { assert store(mut s, p, false) }
+        assert s.recent == ["/a/one.redcell", "/two.csv", "/b/one.redcell"]
+        let names: Vec<str> = []
+        for i in menu_items(s, .Recent) { names.push(i.label.clone()) }
+        assert names[0] == "one.redcell \u{2013} a" && names[1] == "two.csv"
+        let next = State { own: "/home/redcell" }
+        load_recent(mut next)
+        tap(mut next, .Do(.Recent(1)))
+        assert settle(mut next) && next.path == .Some("/two.csv") && next.recent[0] == "/two.csv"
+        tap(mut next, .Do(.ForgetRecent))
+        assert settle(mut next) && next.recent.is_empty() && text_at("/home/redcell/recent").is_empty()
+    }
 }
 
 fn typed(text: str) -> State { let s = State {}; let _ = s.doc.type_in(at("A1"), text); s }

@@ -21,6 +21,34 @@ test "typed text stays text" {
     assert parse_input("true").content == .Bool(true)
 }
 
+test "typed times and dates in words" {
+    let cases: [(str, str); 13] = [
+        ("14:30", "14:30:00"), ("6:35 PM", "18:35:00"), ("6:35pm", "18:35:00"), ("12:05 am", "00:05:00"), ("12 PM", "12:00:00")
+        ("14:30:05", "14:30:05"), ("2026-12-26 14:30", "2026-12-26 14:30:00"), ("2026-12-26T09:05:01", "2026-12-26 09:05:01")
+        ("2026-12-26 6:35 PM", "2026-12-26 18:35:00"), ("26 Dec 2026", "2026-12-26"), ("December 26, 2026", "2026-12-26")
+        ("1-May-2026", "2026-05-01"), ("Sept 9, 2026", "2026-09-09")
+    ]
+    for c in cases { std.test.assert_eq(c.0, parse_input(c.0).shown(), c.1) }
+    for s in ["24:00", "14:60", "14:5", "13 PM", "0:30 am", "1:2:3:4", "14:30 xm", "31 Feb 2026", "26 Dec 26", "Dec 2026", "Dec 326, 2026", "a 26, 2026", "5/6/2026", "2026-12-26 x"] {
+        assert parse_input(s).content == .Text(s.clone())
+    }
+}
+
+test "a cell is edited the way it looks" {
+    let d = Doc.new()
+    let p = Pos.new(0, 0)
+    for t in ["2026-12-26", "18:35:00", "2026-12-26 14:30:00", "12.5%", "7%", "3.25", "hello"] {
+        let _ = d.clear(Area.of(p, p))
+        let _ = d.style_area(Area.of(p, p), Patch { format: .Some(.General) })
+        let _ = d.type_in(p, t)
+        std.test.assert_eq(t, d.edit_text(p), t)
+    }
+    let _ = d.type_in(p, "5%")
+    let _ = d.style_area(Area.of(p, p), Patch { format: .Some(.Percent) })
+    let _ = d.type_in(p, "15")
+    assert d.book.content(p) == .Num(0.15)
+}
+
 fn show(x: f64, format: Format, decimals: u32) -> str { Value.Num(x).show_as(Style { format, decimals }) }
 
 test "shown numbers" {

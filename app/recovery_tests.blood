@@ -1,0 +1,44 @@
+namespace redcell
+
+test "a copy of unsaved work comes back after a crash, and goes when it is saved" {
+    provide { std.sys.MemFs, std.sim.SimClockStore, std.sim.SimClock, NoPrinter } {
+        let s = typed("=6*7")
+        s.path = .Some("/Budget.xlsx")
+        start_keeping(mut s, "/a/copies")
+        assert s.dialog.is_none() && s.wants_copy()
+        keep(mut s, 100.0)
+        assert !s.wants_copy() && std.sys.Fs.exists("/a/copies/1.redcell")?
+        // Soon after a copy there is no other one.
+        let _ = s.doc.type_in(at("A2"), "later")
+        keep(mut s, 100.0 + 1.0 / 86400.0)
+        assert s.wants_copy()
+        keep(mut s, 100.0 + 9.0 / 86400.0)
+        assert !s.wants_copy()
+
+        // Another window finds the copy and has a place of its own.
+        let next = State {}
+        start_keeping(mut next, "/a/copies")
+        assert next.dialog is .Some(d) && d.title.contains("Budget.xlsx") && next.keeper.slot == 2
+        recover(mut next, true)
+        assert next.doc.shown(at("A1")) == "42" && next.doc.shown(at("A2")) == "later"
+        assert next.path == .Some("/Budget.xlsx") && next.doc.is_changed()
+        assert !std.sys.Fs.exists("/a/copies/1.redcell")? && std.sys.Fs.exists("/a/copies/2.redcell")?
+        next.doc.mark_saved()
+        keep(mut next, 101.0)
+        assert !std.sys.Fs.exists("/a/copies/2.redcell")? && !std.sys.Fs.exists("/a/copies/2.path")?
+    }
+}
+
+test "a copy nobody wants is deleted" {
+    provide { std.sys.MemFs, std.sim.SimClockStore, std.sim.SimClock, NoPrinter } {
+        let s = typed("x")
+        start_keeping(mut s, "/c")
+        assert s.keeper.folder.is_empty() || s.keeper.slot == 1
+        start_keeping(mut s, "/b/copies")
+        keep(mut s, 5.0)
+        let next = State {}
+        start_keeping(mut next, "/b/copies")
+        recover(mut next, false)
+        assert !next.doc.is_changed() && !std.sys.Fs.exists("/b/copies/1.redcell")?
+    }
+}

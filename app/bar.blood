@@ -4,7 +4,7 @@ namespace redcell
 /// The menus as the `mac` package wants them. A line's number is its place in `marks` and `msgs`.
 struct BarMenus { spec: str = "", marks: Vec<u8> = [], msgs: Vec<Msg> = [] }
 
-const BAR: [(str, MenuKind); 6] = [("File", .File), ("Edit", .Edit), ("Insert", .Insert), ("Format", .FormatMenu), ("Data", .Data), ("View", .View)]
+const BAR: [(str, MenuKind); 7] = [("File", .File), ("Edit", .Edit), ("Insert", .Insert), ("Format", .FormatMenu), ("Data", .Data), ("View", .View), ("Help", .Help)]
 
 fn bar_menus(s: State) -> BarMenus {
     let out = BarMenus {}
@@ -26,7 +26,7 @@ priv fn bar_items(mut out: BarMenus, s: State, kind: MenuKind) {
             out.spec.push("E\n")
             continue
         }
-        out.spec.push("I\t${out.msgs.len()}\t${i.label}\t${bar_keys(i.hint)}\n")
+        out.spec.push("I\t${out.msgs.len()}\t${i.label.replace("\t", " ").replace("\n", " ")}\t${bar_keys(i.hint)}\n")
         out.marks.push(grey | (if i.on { 1u8 } else { 0u8 }))
         out.msgs.push(i.msg.clone())
     }

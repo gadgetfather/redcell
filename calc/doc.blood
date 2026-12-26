@@ -13,6 +13,9 @@ pub struct Sheet {
     /// Rows and columns that stay in view.
     pub frozen_rows: u32 = 0
     pub frozen_cols: u32 = 0
+    pub page: PageSetup = PageSetup {}
+    /// Left out of the list of tabs. Ask `visible_tabs`, which always has one.
+    pub hidden: bool = false
     /// Cells shown as one. The top left cell holds the content.
     pub merges: Vec<Area> = []
     /// Styles of whole columns, by local column: a cell without a style of its own shows this.
@@ -69,12 +72,15 @@ pub fn Doc.layout(d: Doc, tab: u32) -> Sheet { d.sheets[tab.to_u64()].clone() }
 pub fn Doc.load_sheet(mut d: Doc, tab: u32, sheet: Sheet) {
     while d.sheets.len() <= tab.to_u64() { d.sheets.push(Sheet {}) }
     d.sheets[tab.to_u64()] = sheet.clone()
+    tell_rows(mut d, tab)
 }
 
 /// The style slot a cell shows: its own, or its column's.
 pub fn Doc.look(d: Doc, p: Pos) -> u32 {
     let own = d.book.look(p)
     if own != 0 { return own }
+    // Results that fill a column look like the first of them.
+    if d.book.spill_at(p) is .Some(a) && p.row > a.r0 { return d.look(Pos { row: a.r0, ..p }) }
     let col = p.local_col()
     for item in d.sheets[p.tab().to_u64()].col_looks { if item.0 == col { return item.1 } }
     0
@@ -98,6 +104,12 @@ pub fn Doc.is_changed(d: Doc) -> bool { last_id(d) != d.saved_id }
 
 pub fn Doc.mark_saved(mut d: Doc) { d.saved_id = last_id(d) }
 
+/// Makes the document count as changed, though nothing was done to it here.
+pub fn Doc.mark_unsaved(mut d: Doc) { d.saved_id = u64.MAX }
+
+/// The number of the last change, which no other change to this document has.
+pub fn Doc.change(d: Doc) -> u64 { last_id(d) }
+
 priv fn last_id(d: Doc) -> u64 { if d.done.is_empty() { 0 } else { d.done[d.done.len() - 1].id } }
 
 priv fn put_cells(mut d: Doc, cells: Vec<Saved>) {
@@ -119,8 +131,53 @@ priv fn opposite(m: Move) -> Move {
     }
 }
 
+/// Moves charts along with the cells they are beside, after rows or columns of `old` were sized,
+/// hidden or shown. A filter leaves them where they are, so filtering a table keeps its chart in view.
+pub fn Sheet.carry_charts(mut s: Sheet, old: Sheet) {
+    if s.charts.is_empty() || (s.cols == old.cols && s.rows == old.rows) { return }
+    let cols = (plain_axis(old.cols), plain_axis(s.cols))
+    let rows = (plain_axis(old.rows), plain_axis(s.rows))
+    for i in 0..s.charts.len() {
+        let c = s.charts[i].clone()
+        s.charts[i].x = carried(c.x, old.cols, cols.0, cols.1)
+        s.charts[i].y = carried(c.y, old.rows, rows.0, rows.1)
+    }
+}
+
+priv fn plain_axis(a: Axis) -> Axis { let b = a.clone(); b.filter([]); b }
+
+priv fn carried(at: f64, shown: Axis, old: Axis, new: Axis) -> f64 {
+    let line = shown.first_at(at)
+    let place = at + new.start(line) - old.start(line)
+    // A line that shrinks keeps the corner inside it, so a chart comes back with a hidden column.
+    let room = new.size(line).to_f64()
+    if room < old.size(line).to_f64() { place -= (at - shown.start(line) - room).max(0.0) }
+    place.max(0.0)
+}
+
+/// Moves charts past a place where rows or columns came in or went out.
+priv fn push_charts(mut s: Sheet, m: Move) {
+    for i in 0..s.charts.len() {
+        let c = s.charts[i].clone()
+        match m {
+            .InsertRows { at, count } => { if c.y >= s.rows.start(at) { s.charts[i].y += s.rows.normal.to_f64() * count.to_f64() } }
+            .InsertCols { at, count } => { if c.x >= s.cols.start(at) { s.charts[i].x += s.cols.normal.to_f64() * count.to_f64() } }
+            .DeleteRows { at, count } => {
+                let from = s.rows.start(at)
+                if c.y > from { s.charts[i].y = (c.y - (s.rows.start(at + count) - from)).max(from) }
+            }
+            .DeleteCols { at, count } => {
+                let from = s.cols.start(at)
+                if c.x > from { s.charts[i].x = (c.x - (s.cols.start(at + count) - from)).max(from) }
+            }
+            .Copied { .. } => return
+        }
+    }
+}
+
 /// Moves everything in a layout that points at rows or columns.
 priv fn reshape_sheet(mut s: Sheet, m: Move) {
+    push_charts(mut s, m)
     match m {
         .InsertRows { at, count } => { s.rows.shift(at, count, true); if at < s.frozen_rows { s.frozen_rows += count } }
         .DeleteRows { at, count } => {
@@ -194,6 +251,9 @@ priv fn moved_areas(areas: Vec<Area>, m: Move) -> Vec<Area> {
     out
 }
 
+/// Lets the book know which rows of a tab are hidden.
+priv fn tell_rows(mut d: Doc, tab: u32) { d.book.set_unseen(tab, d.sheets[tab.to_u64()].rows.lines()) }
+
 /// Applies a step and answers the one that reverses it, or nothing if it cannot be done.
 priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
     match step {
@@ -205,6 +265,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
         }
         .Layout { tab, sheet } => {
             let old = std.mem.replace(mut d.sheets[tab.to_u64()], sheet.clone())
+            tell_rows(mut d, tab)
             .Some(.Layout { tab, sheet: old })
         }
         .Shape { tab, move_by, cells, sheets } => {
@@ -221,6 +282,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
                     if t != tab { old.push((t, was)) }
                 }
             }
+            tell_rows(mut d, tab)
             put_cells(mut d, cells)
             .Some(.Shape { tab, move_by: opposite(move_by), cells: lost, sheets: old })
         }
