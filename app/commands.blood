@@ -184,6 +184,19 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .RuleFor(col) => { s.panel = .Filter; open_form(mut s); s.form.col = col }
+        .Table => {
+            if s.doc.table_at(s.cursor) is .Some(t) { let _ = s.doc.drop_table(t.name); s.note = "These are plain cells again. Undo brings the table back."; return }
+            let area = table_at(s)
+            // Names are texts, all the way along.
+            let names = area.rows() > 1
+            for c in area.c0..=area.c1 { if !(s.doc.book.value(calc.Pos.new(area.r0, c)) is .Text(_)) { names = false } }
+            let before = s.doc.edits()
+            if s.doc.make_table(area, "", names, false) is .Some(why) { s.note = why; return }
+            if names && s.sheet().filter.is_none() { let _ = s.doc.set_filter(tab, .Some(calc.Filter { area })) }
+            s.doc.join(s.doc.edits() - before)
+            let made = s.doc.tables()
+            s.note = "This is now ${made[made.len() - 1].name}. Formulas can name its columns${if names { ", such as [${made[made.len() - 1].columns[0]}]" } else { "" }}."
+        }
         .NewTab => { if s.doc.add_tab("Sheet ${s.doc.book.tabs().len() + 1}") is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .CopyTab => { if s.doc.copy_tab(tab) is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .DeleteTab => {

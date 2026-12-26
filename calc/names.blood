@@ -31,6 +31,12 @@ pub struct Table {
     pub tint: u32 = 0x4472C4
     /// Every other row a little darker.
     pub bands: bool = true
+    /// Whether the first and the last column stand out, and every other column.
+    pub first: bool = false
+    pub last: bool = false
+    pub stripes: bool = false
+    /// Whether other apps show filter buttons on its names.
+    pub buttons: bool = false
 }
 
 /// The rows of a table that are neither names nor totals.
@@ -338,7 +344,8 @@ pub fn Doc.names(d: Doc) -> Vec<Name> {
 
 /// The cells that a name or table stands for on a tab, if it stands for cells.
 pub fn Doc.cells_named(d: Doc, word: str, tab: u32) -> Option<Area> {
-    if d.book.words().name(word, tab).is_none() && d.book.words().table(word).is_none() { return .None }
+    let bare = word.split("[")[0].clone()
+    if d.book.words().name(word, tab).is_none() && d.book.words().table(bare).is_none() { return .None }
     let program = d.book.compile("=$word", Pos.on(tab, 0, 0))
     if program.ops.len() != 1 { return .None }
     match program.ops[0] { .Cell(p) => .Some(Area.of(p, p)), .Area(a) => .Some(a), _ => .None }
@@ -346,6 +353,7 @@ pub fn Doc.cells_named(d: Doc, word: str, tab: u32) -> Option<Area> {
 
 /// The name that stands for just these cells.
 pub fn Doc.name_of(d: Doc, a: Area) -> Option<str> {
+    for t in d.book.words.tables { if a == t.area || a == t.body() { return .Some(t.name.clone()) } }
     let means = d.fixed_text(a)
     for n in d.names() { if n.means == means && (n.tab.is_none() || n.tab == .Some(a.tab())) { return .Some(n.name.clone()) } }
     .None

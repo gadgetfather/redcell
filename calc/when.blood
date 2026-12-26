@@ -140,7 +140,7 @@ priv fn matches(v: Value, shown: str, want: str) -> bool {
 
 /// A cell's style with the highlights that match it. `facts` holds one for each highlight.
 pub fn Doc.style_shown(d: Doc, p: Pos, rules: Vec<Highlight>, facts: Vec<Facts>) -> Style {
-    let out = d.style(p)
+    let out = d.dressed(p)
     for i in 0..std.num.min(rules.len(), facts.len()) {
         if !rules[i].area.contains(p) { continue }
         let Some(f) = facts.get_view(i) else { continue }

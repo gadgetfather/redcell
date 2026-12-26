@@ -37,6 +37,14 @@ fn sample() -> calc.Doc {
     let _ = d.define("Left_of", "'Sales & costs'!A1*2", .Some(two))
     let _ = d.type_in(calc.Pos.new(8, 3), "=SUM(Units)*Tax.rate")
     let _ = d.type_in(calc.Pos.on(two, 4, 0), "=Left_of+Tax.rate")
+    for item in [(20u32, 0u32, "Item"), (20, 1, "Q'ty [no.]"), (20, 2, "Total"), (21, 0, "Tea"), (21, 1, "2"), (22, 0, "Jam"), (22, 1, "3"), (23, 0, "All")] { let _ = d.type_in(calc.Pos.new(item.0, item.1), item.2) }
+    let _ = d.make_table(calc.Area.of(calc.Pos.new(20, 0), calc.Pos.new(23, 2)), "Stock", true, true)
+    let words = d.book.words()
+    words.tables[0].tint = 0x336699
+    d.load_words(words)
+    for r in 21..23u32 { let _ = d.type_in(calc.Pos.new(r, 2), "=[@Item]&Stock[@[Q''ty '[no.']]]") }
+    let _ = d.type_in(calc.Pos.new(23, 1), "=SUBTOTAL(109,[Q''ty '[no.']])")
+    let _ = d.type_in(calc.Pos.new(23, 2), "=ROWS(Stock[#All])")
     let s = d.layout(0)
     s.frozen_rows = 1
     s.color = .Some(0xC0504D)
@@ -109,7 +117,7 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
     let ta = a.book.tabs()
     let tb = b.book.tabs()
     if ta.len() != tb.len() { return "${ta.len()} tabs became ${tb.len()}" }
-    if a.book.words() != b.book.words() { return "names: ${a.book.words().names} became ${b.book.words().names}" }
+    if a.book.words() != b.book.words() { return "names: ${a.book.words().names} ${a.book.words().tables} became ${b.book.words().names} ${b.book.words().tables}" }
     for i in 0..ta.len() {
         if a.book.tab_name(ta[i]) != b.book.tab_name(tb[i]) { return "tab ${a.book.tab_name(ta[i])} became ${b.book.tab_name(tb[i])}" }
         let places: Vec<calc.Pos> = []

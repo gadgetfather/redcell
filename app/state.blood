@@ -13,7 +13,7 @@ pub enum Cmd {
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
     SortUp, SortDown, SortTable { col: u32, down: bool }, Filter, RuleFor(u32)
-    NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight, TabColor(Option<u32>), Gridlines
+    Table, NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight, TabColor(Option<u32>), Gridlines
     Zoom(u32), ZoomIn, ZoomOut, Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
     Panel(Panel), OpenLink, Pin, Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
@@ -521,7 +521,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if parse_area(s, text) is .Some(a) { s.select_area(a); s.reveal(s.cursor) }
             else if s.doc.cells_named(text.trim(), s.tab) is .Some(a) { if a.tab() != s.tab { go_to_tab(mut s, a.tab()) }; s.select_area(a); s.reveal(s.cursor) }
             // A new word becomes the name of the selected cells, as in Excel.
-            else if s.doc.name_cells(text, s.area) is .Some(why) { s.note = why }
+            else if s.doc.call(text, s.area) is .Some(why) { s.note = why }
             else { s.note = "These cells are now called \u{201C}${text.trim()}\u{201D}. Formulas can use that name." }
             cmds.focus(grid_id())
         }

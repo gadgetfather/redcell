@@ -296,6 +296,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
             let old: Vec<Saved> = Vec.with_capacity(cells.len())
             for c in cells { old.push(d.book.save(c.pos)) }
             put_cells(mut d, cells)
+            follow_titles(mut d, cells)
             .Some(.Cells(old))
         }
         .Layout { tab, sheet } => {

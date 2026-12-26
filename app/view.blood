@@ -313,7 +313,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Insert => [
             act("Row above", "", .RowAbove), act("Row below", "", .RowBelow), act("Column before", "", .ColBefore), act("Column after", "", .ColAfter), act("Sheet", "\u{2318}T", .NewTab), gap()
             act("Column chart", "", .Chart(.Column)), act("Bar chart", "", .Chart(.Bar)), act("Line chart", "", .Chart(.Line)), act("Area chart", "", .Chart(.Area)), act("Pie chart", "", .Chart(.Pie)), act("Scatter chart", "", .Chart(.Scatter)), gap()
-            act("Function\u{2026}", "", .Panel(.Functions)), act("Name\u{2026}", "", .Panel(.Names)), act("Link\u{2026}", "\u{2318}K", .Panel(.Link)), act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
+            Item { on: s.doc.table_at(s.cursor).is_some(), ..act("Table", "", .Table) }, act("Function\u{2026}", "", .Panel(.Functions)), act("Name\u{2026}", "", .Panel(.Names)), act("Link\u{2026}", "\u{2318}K", .Panel(.Link)), act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
         ]
         .Data => [
             act("Sort A to Z", "", .SortUp), act("Sort Z to A", "", .SortDown), act("Sort by several columns\u{2026}", "", .Panel(.Sort)), gap()

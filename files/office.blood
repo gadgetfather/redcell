@@ -58,7 +58,7 @@ priv const NEWEST: [str; 17] = [
 /// A formula as a file writes it, without its `=`.
 fn to_file(src: str) -> str {
     let given = calc.names_given(src)
-    map_words(src[1..].clone(), { word, next =>
+    map_words(calc.parts_as(src[1..].clone(), true), { word, next =>
         // The names that LET gives have a mark of their own.
         if !given.is_empty() && next != '(' && next != '!' && given.any({ g => g == std.text.ascii_upper_str(word) }) { return .Some("_xlpm.$word") }
         if next != '(' { return .None }
@@ -72,7 +72,7 @@ fn to_file(src: str) -> str {
 
 /// A formula from a file, with its `=`.
 fn from_file(src: str) -> str {
-    let body = src.trim()
+    let body = calc.parts_as(src.trim(), false)
     if !body.contains("_xl") { return "=$body" }
     let out = map_words(body.clone(), { word, next =>
         if next == '(' {

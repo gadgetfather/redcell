@@ -252,3 +252,32 @@ test "names from the panel and from the box beside the formula" {
     update(mut h.s, .JumpGo, mut cmds)
     assert h.s.doc.name_of(h.s.area) == .Some("Last")
 }
+
+test "a table from the menu, its name, and its columns while typing" {
+    let h = Hand.new([("A1", "Item"), ("B1", "Unit price"), ("A2", "Tea"), ("B2", "4"), ("A3", "Milk"), ("B3", "6")])
+    h.click("A2")
+    let first: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Table), mut first)
+    assert h.s.doc.tables()[0].name == "Table1" && h.s.sheet().filter.is_some()
+    let _ = h.s.doc.undo()
+    assert h.s.doc.tables().is_empty() && h.s.sheet().filter.is_none()
+    let _ = h.s.doc.redo()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    h.drag(h.place("A1"), h.place("B3"))
+    update(mut h.s, .Jump("Shop"), mut cmds)
+    update(mut h.s, .JumpGo, mut cmds)
+    assert h.s.doc.tables()[0].name == "Shop" && h.s.doc.names().is_empty()
+    h.click("D5")
+    h.text("=SUM(Sho")
+    assert h.s.offers[0].label == "Shop"
+    h.key(.Tab)
+    h.text("[u")
+    assert h.s.offers[0].label == "Unit price"
+    h.key(.Tab)
+    h.text(")")
+    h.key(.Enter)
+    assert h.shown("D5") == "10"
+    h.panel(.Names)
+    h.form(.DropTable("Shop"))
+    assert h.s.doc.tables().is_empty() && h.shown("D5") == "10"
+}

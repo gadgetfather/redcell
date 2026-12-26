@@ -9,6 +9,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Indented text, from the Align menu and from Excel, LibreOffice and older Excel files.
 - Rotated text keeps its angle in Excel files. The window shows it level.
 - Names for cells, numbers and formulas, such as `=SUM(Costs)*Tax`, in Insert > Name and in the box beside the formula bar. Excel, LibreOffice and older Excel files keep theirs, and agents can set them.
+- Tables, from Insert > Table and from Excel files, with formulas such as `=SUM(Sales[Price])` and `=[@Quantity]*[@Price]`. A table takes in the row or column typed next to it, keeps its look, and comes back in Excel files.
 - Colors on sheet tabs, and sheets without gridlines, from the menus and in every file that has them.
 
 ## 0.1.0 - 2026-12-26

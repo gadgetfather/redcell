@@ -22,6 +22,8 @@ struct Pack {
     names: Vec<(str, str, Option<u32>)> = []
     /// The cells to print and the lines that repeat, as references, and which of the two they are.
     prints: Vec<(bool, str)> = []
+    /// Filters of tables, with their sheet.
+    sieves: Vec<(u32, Node)> = []
     since_1904: bool = false
     /// Cells that show results of the formula in the first of them, on the sheet being read.
     filled: Vec<calc.Area> = []
@@ -137,7 +139,11 @@ priv fn read_xlsx(mut p: Pack) -> calc.Doc fails { Error } {
         parts.push(path)
     }
     if parts.is_empty() { fail Error.Broken("it has no sheets") }
-    read_names(mut d, mut p, book, places)
+    let tables: Vec<calc.Table> = []
+    for i in 0..parts.len() {
+        for l in p.links(parts[i])? { if l.kind == "table" && p.find(l.path).is_some() { let n = p.tree(l.path)?; if read_xlsx_table(d, mut p, n, i.to_u32()) is .Some(t) { tables.push(t) } } }
+    }
+    read_names(mut d, mut p, book, places, tables)
     for tab in 0..parts.len() { d.load_sheet(tab.to_u32(), calc.Sheet {}) }
     for tab in 0..parts.len() { read_sheet_part(mut d, mut p, parts[tab].clone(), tab.to_u32())? }
     for x in p.prints.clone() { read_print(mut d, mut p, x.0, x.1) }
@@ -170,8 +176,8 @@ fn finish(mut d: calc.Doc, p: Pack) {
 }
 
 /// What people call cells, numbers and formulas in the file.
-priv fn read_names(mut d: calc.Doc, mut p: Pack, book: Node, places: Vec<Option<u32>>) {
-    let words = calc.Words {}
+priv fn read_names(mut d: calc.Doc, mut p: Pack, book: Node, places: Vec<Option<u32>>, tables: Vec<calc.Table>) {
+    let words = calc.Words { tables: tables.clone() }
     for n in book.at("definedNames").kids {
         let name = n.attr("name")
         let low = std.text.lower(name)
@@ -507,14 +513,13 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     for l in links {
         match l.kind {
             "comments" => if s.comments.is_empty() { read_notes(mut s, p.tree(l.path)?, tab) }
-            "table" => p.lose("Excel tables, which become plain cells")
             "pivotTable" => p.lose("Pivot tables, which keep their values")
             "threadedComment" => {
                 let people: Option<Node> = .None
                 for path in ["xl/persons/person.xml", "xl/persons/person1.xml", "xl/persons/person0.xml"] { if people.is_none() && p.find(path).is_some() { people = .Some(p.tree(path)?) } }
                 read_threads(mut s, p.tree(l.path)?, people, tab)
             }
-            "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
+            "table" | "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
             _ => p.lose("Embedded objects")
         }
     }
@@ -526,7 +531,9 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     for m in marks { read_mark(d, mut p, mut s, m.1, tab) }
     d.load_sheet(tab, s)
     fill_rows(mut d, rows.looks, tab)
-    if filter is .Some(f) { read_filter(mut d, f, tab); d.refilter(tab) }
+    if filter is .Some(f) { read_filter(mut d, f, tab) }
+    read_table_filters(mut d, mut p, tab)
+    d.refilter(tab)
     for path in drawings { read_drawing(mut d, mut p, path, tab)? }
 }
 

@@ -38,6 +38,7 @@ pub fn Patch.on(p: Patch, s: Style) -> Style {
 /// Puts typed text in a cell. Answers why not, if the cell's input rule refuses it.
 pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
     let t = parse_input_as(text, d.way)
+    if t.content is .Formula(src) { t.content = .Formula(d.whole_formula(p, src)) }
     // In a cell of percentages 15 is 15%, and 0.15 is too, as in Excel.
     if t.format.is_none() && t.content is .Num(x) && x.abs() >= 1.0 && d.style(p).format is .Percent { t.content = .Num(x / 100.0) }
     if d.refusal(p, t.content) is .Some(why) { return .Some(why) }
@@ -46,7 +47,9 @@ pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
     let style = d.style(p)
     let new = if t.content is .Formula(src) { d.formula_style(p, src, style) } else { d.book.restyle(t, style) }
     let look = if new != style { d.book.look_of(new) } else { own }
+    let new_here = d.book.is_blank(p)
     let _ = d.apply([.Cells([Saved { pos: p, content: t.content.clone(), look }])], Area.of(p, p))
+    if new_here && d.grow_table(p) { d.join(2) }
     if d.book.spill_at(p) is .Some(a) && a.cols() > 1 && t.content is .Formula(src) {
         let beside: Vec<Saved> = []
         for item in d.spill_styles(p, src, a) { if d.book.look(item.0) == 0 { beside.push(Saved { pos: item.0, content: .Empty, look: d.book.look_of(item.1) }) } }
@@ -880,7 +883,17 @@ pub fn Doc.reshape(mut d: Doc, tab: u32, m: Move) -> bool {
         .Copied { .. } | .Relocate { .. } => return false
     }
     // Merged areas on other tabs stay; only this tab's layout moves.
-    d.apply([.Shape { tab, move_by: m, cells: [], sheets: [], words: .None }], area)
+    if !d.apply([.Shape { tab, move_by: m, cells: [], sheets: [], words: .None }], area) { return false }
+    // A new column of a table is called something.
+    let titles: Vec<Saved> = []
+    if m is .InsertCols { .. } {
+        for t in d.book.words().tables {
+            if !t.header || t.area.tab() != tab { continue }
+            for i in 0..t.columns.len() { let p = Pos.new(t.area.r0, t.area.c0 + i.to_u32()); if d.book.is_blank(p) { titles.push(Saved { pos: p, content: .Text(t.columns[i].clone()), look: d.book.look(p) }) } }
+        }
+    }
+    if !titles.is_empty() && d.apply([.Cells(titles)], area) { d.join(2) }
+    true
 }
 
 pub fn Doc.add_tab(mut d: Doc, name: str) -> Option<u32> {
@@ -1033,6 +1046,7 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
     for w in d.book.words().names {
         if w.tab == .Some(tab) { words.names.push(Name { tab: .Some(new), means: rename_tab(w.means, d.book.tab_name(tab), d.book.tab_name(new)), ..w.clone() }) }
     }
+    for t in d.book.words().tables { if t.area.tab() == tab { words.tables.push(Table { name: free_name(words, "Table"), area: t.area.on_tab(new), ..t.clone() }) } }
     if words != d.book.words() && d.apply([.Words(words)], Area.of(Pos.on(new, 0, 0), Pos.on(new, 0, 0))) { n += 1 }
     if !cells.is_empty() && d.apply([.Cells(cells)], Area.of(Pos.on(new, 0, 0), Pos.on(new, 0, 0))) { n += 1 }
     let _ = d.set_sheet(new, sheet, Area.of(Pos.on(new, 0, 0), Pos.on(new, 0, 0)))

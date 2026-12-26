@@ -47,7 +47,7 @@ pub enum FormMsg {
     AddHighlight, DropHighlight(u64), AddInput, DropInput(u64), Show(calc.Area)
     AddComment, DropComment, SetLink, DropLink
     /// Names the selected cells, or what the second field says, and takes a name away.
-    SetName, DropName(str, Option<u32>)
+    SetName, DropName(str, Option<u32>), DropTable(str)
     Column(u32), AddRule, DropRule(u64), MatchAny(bool), DropFilter
     SortBy(u32), SortFlip(u64), SortDrop(u64), SortHead, SortGo
     Kind(u64), Money(u64), Code(str), UseCode
@@ -304,12 +304,13 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         .SortFlip(i) => if i < s.form.keys.len() { s.form.keys[i].1 = !s.form.keys[i].1 }
         .SetName => {
             let means = s.form.b.trim().clone()
-            let why = if means.is_empty() { s.doc.name_cells(s.form.a, s.area) } else { s.doc.define(s.form.a, if means.starts_with("=") { means[1..].clone() } else { means }, .None) }
+            let why = if means.is_empty() { s.doc.call(s.form.a, s.area) } else { s.doc.define(s.form.a, if means.starts_with("=") { means[1..].clone() } else { means }, .None) }
             if why is .Some(t) { s.note = t; return }
             s.form.a = ""
             s.form.b = ""
         }
         .DropName(name, tab) => { let _ = s.doc.undefine(name, tab) }
+        .DropTable(name) => { let _ = s.doc.drop_table(name) }
         .SortDrop(i) => { let _ = s.form.keys.remove(i) catch { std.NotFound { .. } => return } }
         .SortHead => s.form.head = !s.form.head
         .SortGo => {
@@ -788,23 +789,34 @@ fn draw_name_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     input_line(mut v, c, "b", "Or a number or formula, such as 0.2", s.form.b, .SetName, { move t => .Form(.B(t)) })
     main_button(mut v, c, "set", "Add name", .Fill, .Form(.SetName))
     let names = s.doc.names()
-    if names.is_empty() {
+    let tables = s.doc.tables()
+    if names.is_empty() && tables.is_empty() {
         for x in ["Give cells a name to use it in formulas,", "such as =SUM(Costs)."] { v.text_box(x, x, .Fill, .Fixed(17.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.5, 0) })) }
         return
     }
-    section(mut v, c, "Names")
+    if !tables.is_empty() { section(mut v, c, "Tables") }
+    for i in 0..std.num.min(tables.len(), 100) {
+        let t = tables[i].clone()
+        name_line(mut v, c, "table", i, t.name, "${s.doc.book.tab_name(t.area.tab())}, ${s.doc.area_text(t.area, t.area.tab())}", .Some(t.area), .Form(.DropTable(t.name.clone())))
+    }
+    if !names.is_empty() { section(mut v, c, "Names") }
     for i in 0..std.num.min(names.len(), 300) {
         let n = names[i].clone()
-        let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, hover_bg: .Some(c.hover) })
-        v.row_at("name", i, ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
-            v.col("what", ui.Box { w: .Fill, h: .Fixed(38.0), justify: .Center }) { mut v =>
-                if s.doc.cells_named(n.name, n.tab ?? s.tab) is .Some(a) { v.on_click(.Form(.Show(a))) }
-                v.text_box("text", calc.cut(n.name, 12.5, PANEL_W - 90.0), .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
-                let where = if n.tab is .Some(t) { "${n.means}, only on ${s.doc.book.tab_name(t)}" } else { n.means.clone() }
-                v.text_box("where", calc.cut(where.replace("$$", ""), 11.5, PANEL_W - 90.0), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
-            }
-            tool(mut v, c, mut 0.0, "drop", "\u{2715}", 24.0, false, 0, .Form(.DropName(n.name, n.tab)))
+        let where = if n.tab is .Some(t) { "${n.means}, only on ${s.doc.book.tab_name(t)}" } else { n.means.clone() }
+        name_line(mut v, c, "name", i, n.name, where.replace("$$", ""), s.doc.cells_named(n.name, n.tab ?? s.tab), .Form(.DropName(n.name.clone(), n.tab)))
+    }
+}
+
+/// A name or a table: a click shows its cells, and the cross takes it away.
+priv fn name_line(mut v: ui.View<Msg>, c: Colors, key: str, i: u64, name: str, where: str, area: Option<calc.Area>, drop: Msg) {
+    let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, hover_bg: .Some(c.hover) })
+    v.row_at(key, i, ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+        v.col("what", ui.Box { w: .Fill, h: .Fixed(38.0), justify: .Center }) { mut v =>
+            if area is .Some(a) { v.on_click(.Form(.Show(a))) }
+            v.text_box("text", calc.cut(name, 12.5, PANEL_W - 90.0), .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
+            v.text_box("where", calc.cut(where, 11.5, PANEL_W - 90.0), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
         }
+        tool(mut v, c, mut 0.0, "drop", "\u{2715}", 24.0, false, 0, drop.clone())
     }
 }
 
