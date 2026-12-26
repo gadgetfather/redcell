@@ -16,6 +16,6 @@ The look follows the logo: `--red`, `--cream` and a near-black red ground, with 
 
 Pushing to `main` puts the site online through `.github/workflows/website.yml`. With a new version of the app, update the number and size under "Download Redcell" and the caption of the picture.
 
-The times under "100,000 Excel rows open in half a second" come from `docs/benchmarks.md`. Change both together. Say "Excel file", not "spreadsheet", and claim nothing about recalculating or scrolling against Numbers. Every speed claim names the kind of file, and there is no general "times faster".
+The times under "100,000 Excel rows open in half a second" come from `docs/benchmarks.md`. Change both together. Keep the Numbers files first, because they are the fairest comparison, and claim nothing about memory. Say "Excel file", not "spreadsheet", and claim nothing about recalculating or scrolling against Numbers. Every speed claim names the kind of file, and there is no general "times faster".
 
 The words follow Akshay's writing style: short, plain sentences with one fact each, contractions, no hype, straight quotes.

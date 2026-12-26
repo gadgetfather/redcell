@@ -91,13 +91,14 @@
       <table>
         <thead><tr><th scope="col">Time until ready</th><th scope="col">Redcell</th><th scope="col">Numbers</th></tr></thead>
         <tbody>
-        <tr><th scope="row">Numbers file, 100,000 rows</th><td style="--n:0.47">0.47 s</td><td style="--n:1.13">1.13 s</td></tr>
-        <tr><th scope="row">CSV, 100,000 rows</th><td style="--n:0.31">0.31 s</td><td style="--n:2.98">2.98 s</td></tr>
-        <tr><th scope="row">Excel, 100,000 rows</th><td style="--n:0.47">0.47 s</td><td style="--n:9.46">9.46 s</td></tr>
-        <tr><th scope="row">Excel, 200,001 formulas</th><td style="--n:0.40">0.40 s</td><td style="--n:9.65">9.65 s</td></tr>
+        <tr><th scope="row">Numbers file, 100,000 rows</th><td style="--n:0.60">0.60 s</td><td style="--n:1.37">1.37 s</td></tr>
+        <tr><th scope="row">Numbers file, 200,001 formulas</th><td style="--n:0.62">0.62 s</td><td style="--n:2.65">2.65 s</td></tr>
+        <tr><th scope="row">CSV, 100,000 rows</th><td style="--n:0.44">0.44 s</td><td style="--n:3.19">3.19 s</td></tr>
+        <tr><th scope="row">Excel, 100,000 rows</th><td style="--n:0.54">0.54 s</td><td style="--n:9.51">9.51 s</td></tr>
+        <tr><th scope="row">Excel, 200,001 formulas</th><td style="--n:0.48">0.48 s</td><td style="--n:9.64">9.64 s</td></tr>
         </tbody>
       </table>
-      <p class="note">Median of five runs on an M4 MacBook Air in December 2026, with Numbers 14.4. Numbers is faster with its own files. It converts Excel and CSV first. <a href="https://github.com/gadgetfather/redcell/blob/main/docs/benchmarks.md">See how it was measured.</a></p>
+      <p class="note">Median of five runs on an M4 MacBook Air in December 2026, with Numbers 14.4. Numbers converts Excel and CSV files first, so its own files are the fairest race. <a href="https://github.com/gadgetfather/redcell/blob/main/docs/benchmarks.md">See how it was measured.</a></p>
     </div>
   </section>
 
