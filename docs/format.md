@@ -58,7 +58,7 @@ With `sheet`, only that sheet knows it.
 - `merged`: a list of ranges
 - `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column. `"rules": [{"column": "C", "when": "greater", "value": 3}]` keeps the rows that match every rule, or any of them with `"match": "any"`. The conditions are the ones highlights have
 - `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`. Also `shares` (true for 100%), `labelAxis` and `valueAxis` (names), `min`, `max`, `gridlines` (true unless said), `values` (true writes each number), `legend` (`none`, `top`, `right` or `bottom`), and `colors` (one `#rrggbb` for each series, or each slice of a pie; `null` keeps the usual one)
-- `pivot`: `source` (a range with a header row), `rows` and `columns` (letters), `value` (letters), `summary`
+- `pivot`: `source` (a range with a header row), `rows` and `columns` (letters, or `{"column": "A", "by": "month"}` to group dates by `day` `week` `month` `quarter` `year` `weekday`), and `value` (letters) with `summary`, or `values`: a list of `{"column": "C", "summary": "sum", "share": "total"}`. A summary is one of `sum` `count` (filled cells) `numbers` `unique` `average` `median` `min` `max` `product` `deviation` `variance`, and a share is of the `total`, `row` or `column`
 
 ### Highlights
 

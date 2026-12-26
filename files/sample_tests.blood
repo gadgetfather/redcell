@@ -90,7 +90,7 @@ fn sample() -> calc.Doc {
     s.charts[0].series[0].name = "Typed name"
     d.load_sheet(0, s)
     d.refilter(0)
-    let _ = d.add_pivot(calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), rows: [0], value: 2 })
+    let _ = d.add_pivot(calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), rows: [calc.Field { col: 0, by: .Month }], cols: [calc.Field { col: 1 }], values: [calc.Measure { col: 2 }, calc.Measure { col: 2, summary: .Median, share: .Row }] })
     let _ = d.set_comment(calc.Comment { at: calc.Pos.new(2, 2), text: "Is <this> right?\nBob: yes", author: "Ann & co" })
     let _ = d.set_comment(calc.Comment { at: calc.Pos.on(two, 1, 1), text: " no name" })
     let _ = d.hide_tab(two, true)

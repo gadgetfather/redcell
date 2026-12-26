@@ -446,12 +446,34 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
         o.first = true
         o.str("source", d.area_text(p.source, tab))
         for part in [("rows", p.rows.clone()), ("columns", p.cols.clone())] {
-            let names: Vec<str> = []
-            for c in part.1 { names.push(col_name(p.source.c0 + c)) }
-            strings(mut o, part.0, names)
+            o.key(part.0)
+            o.b.push_byte('[')
+            for i in 0..part.1.len() {
+                if i > 0 { o.b.push_byte(',') }
+                let f = part.1[i]
+                let name = col_name(p.source.c0 + f.col)
+                o.b.push_str(if f.by is .Each { "\"$name\"" } else { "{\"column\":\"$name\",\"by\":\"${every_name(f.by)}\"}" })
+            }
+            o.b.push_byte(']')
+            o.first = false
         }
-        o.str("value", col_name(p.source.c0 + p.value))
-        o.str("summary", match p.summary { .Sum => "sum", .Count => "count", .Average => "average", .Min => "min", .Max => "max" })
+        let one = p.values[0]
+        if p.values.len() == 1 && one.share is .None {
+            o.str("value", col_name(p.source.c0 + one.col))
+            o.str("summary", summary_name(one.summary))
+        } else {
+            o.key("values")
+            o.b.push_byte('[')
+            for i in 0..p.values.len() {
+                let m = p.values[i]
+                if i > 0 { o.b.push_byte(',') }
+                o.b.push_str("{\"column\":\"${col_name(p.source.c0 + m.col)}\",\"summary\":\"${summary_name(m.summary)}\"")
+                if !(m.share is .None) { o.b.push_str(",\"share\":\"${match m.share { .Row => "row", .Column => "column", _ => "total" }}\"") }
+                o.b.push_byte('}')
+            }
+            o.b.push_byte(']')
+            o.first = false
+        }
         o.b.push_byte('}')
         o.first = false
     }
@@ -835,23 +857,52 @@ fn read_rule(d: calc.Doc, n: std.json.DocNode, tab: u32, place: calc.Area) -> Op
     .Some(calc.InputRule { area: place, accept, message: text(n, "message") })
 }
 
+priv const SUMMARIES: [(str, calc.Summary); 11] = [("sum", .Sum), ("count", .Count), ("numbers", .Numbers), ("unique", .Unique), ("average", .Average), ("median", .Median), ("min", .Min), ("max", .Max), ("product", .Product), ("deviation", .Deviation), ("variance", .Variance)]
+priv const PERIODS: [(str, calc.Every); 6] = [("day", .Day), ("week", .Week), ("month", .Month), ("quarter", .Quarter), ("year", .Year), ("weekday", .Weekday)]
+
+priv fn summary_name(s: calc.Summary) -> str { for x in SUMMARIES { if x.1 == s { return x.0.clone() } }; "sum" }
+priv fn every_name(e: calc.Every) -> str { for x in PERIODS { if x.1 == e { return x.0.clone() } }; "" }
+
+/// The column a part of a pivot table names: its text alone, or as `column` with more beside it.
+fn part_column(n: std.json.DocNode) -> str { n.as_str() ?? text(n, "column") }
+
+/// The period dates are grouped by, or nothing if it is not one Redcell knows.
+fn part_every(n: std.json.DocNode) -> Option<calc.Every> {
+    let word = if n.is_object() { text(n, "by") } else { "" }
+    if word.is_empty() { return .Some(.Each) }
+    for x in PERIODS { if x.0 == word { return .Some(x.1) } }
+    .None
+}
+
+/// A measure over a column, or nothing if its `summary` or `share` is not one Redcell knows.
+fn part_measure(n: std.json.DocNode, col: u32) -> Option<calc.Measure> {
+    let out = calc.Measure { col }
+    if !n.is_object() { return .Some(out) }
+    let word = text(n, "summary")
+    let known = word.is_empty()
+    for x in SUMMARIES { if x.0 == word { out.summary = x.1; known = true } }
+    if !known { return .None }
+    out.share = match text(n, "share") { "" => .None, "total" => .Total, "row" => .Row, "column" => .Column, _ => { return .None } }
+    .Some(out)
+}
+
 priv fn read_pivot(d: calc.Doc, n: std.json.DocNode, tab: u32) -> calc.Pivot fails { Error } {
     let source = area(d, n, "source", tab)?
     let first = source.c0 % calc.MAX_COLS.to_u32()
-    let rows: Vec<u32> = []
-    let cols: Vec<u32> = []
-    for part in [("rows", true), ("columns", false)] {
-        for t in (if n.get(part.0) is .Some(list) { texts(list) } else { [] }) {
-            let Some(p) = calc.parse_pos("${t}1") else { continue }
-            if p.col < first || (p.col - first).to_u64() >= source.cols() { continue }
-            if part.1 { rows.push(p.col - first) } else { cols.push(p.col - first) }
-        }
-    }
-    let value: u32 = 0
-    if calc.parse_pos("${text(n, "value")}1") is .Some(p) && p.col >= first && (p.col - first).to_u64() < source.cols() { value = p.col - first }
-    if rows.is_empty() { fail Error.Broken("its pivot table has no rows") }
-    let summary: calc.Summary = match text(n, "summary") { "count" => .Count, "average" => .Average, "min" => .Min, "max" => .Max, _ => .Sum }
-    calc.Pivot { source, rows, cols, value, summary }
+    let out = calc.Pivot { source, rows: [], values: [] }
+    each<Error>(n, "rows", { x => if column_of(part_column(x), first, source) is .Some(col) { out.rows.push(calc.Field { col, by: part_every(x) ?? .Each }) } })
+    each<Error>(n, "columns", { x => if column_of(part_column(x), first, source) is .Some(col) { out.cols.push(calc.Field { col, by: part_every(x) ?? .Each }) } })
+    each<Error>(n, "values", { x => if column_of(part_column(x), first, source) is .Some(col) { out.values.push(part_measure(x, col) ?? calc.Measure { col }) } })
+    // One value can stand beside the rest.
+    if out.values.is_empty() { let col = column_of(text(n, "value"), first, source) ?? 0; out.values.push(part_measure(n, col) ?? calc.Measure { col }) }
+    if out.rows.is_empty() { fail Error.Broken("its pivot table has no rows") }
+    out
+}
+
+/// The column of `source` that some letters name, counted from its first.
+priv fn column_of(letters: str, first: u32, source: calc.Area) -> Option<u32> {
+    let p = calc.parse_pos("${letters}1")?
+    if p.col >= first && (p.col - first).to_u64() < source.cols() { .Some(p.col - first) } else { .None }
 }
 
 /// Fills a table from JSON that some other program wrote.

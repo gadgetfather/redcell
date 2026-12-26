@@ -1,0 +1,62 @@
+namespace calc
+
+priv fn orders_doc() -> Doc {
+    let d = Doc.new()
+    let _ = d.paste_text(Pos.new(0, 0), "Date\tCity\tKind\tAmount\n2026-01-05\tPune\ta\t2\n2026-01-20\tDelhi\ta\t4\n2026-03-01\tPune\tb\t6\n2025-12-31\tPune\ta\t8\n2026-03-08 14:30\tDelhi\tb\t10")
+    d
+}
+
+priv fn pivot_text(p: Pivot) -> str {
+    let d = orders_doc()
+    let .Some(t) = d.add_pivot(p) else { return "none" }
+    d.tsv(d.used(Area.all(t)) ?? Area.all(t))
+}
+
+priv const ALL_SALES: Area = Area { r0: 0, c0: 0, r1: 5, c1: 3 }
+
+priv fn dated(by: Every) -> str { pivot_text(Pivot { source: ALL_SALES, rows: [Field { col: 0, by }], values: [Measure { col: 3 }] }) }
+
+test "dates in groups" {
+    assert dated(.Month) == "Date\tSum of Amount\nDec 2025\t8\nJan 2026\t6\nMar 2026\t16\nTotal\t30"
+    assert dated(.Quarter) == "Date\tSum of Amount\n2025 Q4\t8\n2026 Q1\t22\nTotal\t30"
+    assert dated(.Year) == "Date\tSum of Amount\n2025\t8\n2026\t22\nTotal\t30"
+    assert dated(.Weekday) == "Date\tSum of Amount\nSunday\t16\nMonday\t2\nTuesday\t4\nWednesday\t8\nTotal\t30"
+    assert dated(.Week) == "Date\tSum of Amount\n2025-12-28\t8\n2026-01-04\t2\n2026-01-18\t4\n2026-03-01\t6\n2026-03-08\t10\nTotal\t30"
+    assert dated(.Day).contains("2026-03-08\t10")
+    // Text among the dates is a group of its own.
+    assert Every.Month.start(.Text("later")) == .Text("later")
+}
+
+test "several values, and shares of a total" {
+    assert pivot_text(Pivot { source: ALL_SALES, rows: [Field { col: 1 }], values: [Measure { col: 3 }, Measure { col: 3, share: .Total }, Measure { col: 0, summary: .Count }] })
+        == "City\tSum of Amount\tAmount, % of total\tCount of Date\nDelhi\t14\t46.7%\t2\nPune\t16\t53.3%\t3\nTotal\t30\t100.0%\t5"
+    assert pivot_text(Pivot { source: ALL_SALES, rows: [Field { col: 1 }], cols: [Field { col: 2 }], values: [Measure { col: 3 }, Measure { col: 3, share: .Row }] })
+        == "\ta\t\tb\t\tTotal\t\nCity\tSum of Amount\tAmount, % of row\tSum of Amount\tAmount, % of row\tSum of Amount\tAmount, % of row\nDelhi\t4\t28.6%\t10\t71.4%\t14\t100.0%\nPune\t10\t62.5%\t6\t37.5%\t16\t100.0%\nTotal\t14\t46.7%\t16\t53.3%\t30\t100.0%"
+    assert pivot_text(Pivot { source: ALL_SALES, rows: [Field { col: 1 }], cols: [Field { col: 0, by: .Year }], values: [Measure { col: 3, share: .Column }] })
+        == "City\t2025\t2026\tAmount, % of column\nDelhi\t\t63.6%\t46.7%\nPune\t100.0%\t36.4%\t53.3%\nTotal\t100.0%\t100.0%\t100.0%"
+}
+
+test "every kind of summary" {
+    let d = Doc.new()
+    let _ = d.paste_text(Pos.new(0, 0), "K\tV\nx\t2\nx\t4\nx\t4\nx\tno\nx\t\nx\t10\ny\t7")
+    let kinds: [(Summary, str); 11] = [(.Sum, "20"), (.Count, "5"), (.Numbers, "4"), (.Unique, "4"), (.Average, "5"), (.Median, "4"), (.Min, "2"), (.Max, "10"), (.Product, "320"), (.Variance, "12"), (.Deviation, "3.46410161513775")]
+    let p = Pivot { source: Area { r0: 0, c0: 0, r1: 7, c1: 1 }, rows: [Field { col: 0 }], values: [] }
+    for k in kinds { p.values.push(Measure { col: 1, summary: k.0 }) }
+    let t = d.add_pivot(p) ?? 0
+    for i in 0..kinds.len() { assert (i, d.shown(Pos.on(t, 1, 1 + i.to_u32()))) == (i, kinds[i].1.clone()) }
+    // One number has no spread.
+    assert d.shown(Pos.on(t, 2, 11)) == "" && d.shown(Pos.on(t, 2, 6)) == "7"
+}
+
+test "names stay in view when a pivot table gets a second row of them" {
+    let d = orders_doc()
+    let p = Pivot { source: ALL_SALES, rows: [Field { col: 1 }], cols: [Field { col: 2 }], values: [Measure { col: 3 }] }
+    let t = d.add_pivot(p) ?? 0
+    assert d.sheet(t).frozen_rows == 1
+    p.values.push(Measure { col: 3, summary: .Count })
+    assert d.set_pivot(t, p) && d.sheet(t).frozen_rows == 2 && !d.set_pivot(t, p)
+    let _ = d.undo()
+    assert d.sheet(t).frozen_rows == 1 && d.shown(Pos.on(t, 0, 0)) == "City"
+    p.values.clear()
+    assert !d.set_pivot(t, p)
+}

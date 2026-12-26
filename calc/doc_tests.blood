@@ -239,7 +239,7 @@ test "deleting a tab and taking it back" {
 test "pivot tables" {
     let d = Doc.new()
     assert d.paste_text(at("A1"), "City\tKind\tAmount\nPune\ta\t2\nDelhi\ta\t3\nPune\tb\t5\nPune\ta\t1").is_some()
-    let .Some(t) = d.add_pivot(Pivot { source: span("A1", "C5"), rows: [0], cols: [1], value: 2 }) else { assert false; return }
+    let .Some(t) = d.add_pivot(Pivot { source: span("A1", "C5"), rows: [Field { col: 0 }], cols: [Field { col: 1 }], values: [Measure { col: 2 }] }) else { assert false; return }
     let table = Area.of(Pos.on(t, 0, 0), Pos.on(t, 3, 3))
     assert d.tsv(table) == "City\ta\tb\tSum of Amount\nDelhi\t3\t\t3\nPune\t3\t5\t8\nTotal\t6\t5\t11"
     let _ = d.type_in(at("C2"), "10")
@@ -266,13 +266,13 @@ test "charts and pivot tables follow their cells, also from another tab" {
     let c = d.chart_of(span("A1", "C3"), .Column)
     assert c.labels == .Some(span("A2", "A3")) && c.series.len() == 2
     assert c.series[1].values == span("C2", "C3") && c.series[1].name_at == .Some(span("C1", "C1"))
-    let t = d.add_pivot(Pivot { source: span("A1", "C3"), rows: [0], value: 2 }) ?? 0
+    let t = d.add_pivot(Pivot { source: span("A1", "C3"), rows: [Field { col: 0 }], values: [Measure { col: 2 }] }) ?? 0
     let s = d.layout(t)
     s.charts = [c]
     let _ = d.set_sheet(t, s, span("A1", "A1"))
     assert d.reshape(0, .InsertCols { at: 1, count: 2 })
     assert d.sheet(t).charts[0].series[0].values == span("D2", "D3")
-    assert d.sheet(t).pivot == .Some(Pivot { source: span("A1", "E3"), rows: [0], value: 4 })
+    assert d.sheet(t).pivot == .Some(Pivot { source: span("A1", "E3"), rows: [Field { col: 0 }], values: [Measure { col: 4 }] })
     let _ = d.undo()
     assert d.sheet(t) == s
     assert d.reshape(0, .DeleteCols { at: 2, count: 1 })

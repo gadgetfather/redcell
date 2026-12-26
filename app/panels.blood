@@ -38,7 +38,9 @@ pub struct Form {
     pub head: bool = false
     pub keys: Vec<(u32, bool)> = []
     /// The pivot table being made, or the one on the open tab.
-    pub pivot: calc.Pivot = calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), rows: [], value: 0 }
+    pub pivot: calc.Pivot = calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), rows: [], values: [] }
+    /// The value of the pivot table that the choices below the list are about.
+    pub measure: u64 = 0
 }
 
 pub enum FormMsg {
@@ -56,6 +58,8 @@ pub enum FormMsg {
     PageMargins(u64), PageEdge(u64, str), PageScale(str), PageStrip(u64, str), PageFooter, PageArea(bool), PageDone
     Color(Option<u32>), UseHex, Line(calc.LineKind)
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
+    /// How the dates of a column are grouped, the value the choices are about, and one more or fewer of those.
+    PivotBy(u32, calc.Every), PivotMeasure(u64), PivotShare(calc.Share), PivotAgain, PivotDrop
 }
 
 /// What conditions are about, and each condition with its topic and how many values it takes.
@@ -137,8 +141,18 @@ priv fn guess_pivot(d: calc.Doc, a: calc.Area) -> calc.Pivot {
             }
         }
     }
-    calc.Pivot { source: a, rows: [row ?? 0], value: value ?? (a.cols() - 1).to_u32(), summary: if value.is_none() { .Count } else { .Sum } }
+    let first = row ?? 0
+    calc.Pivot { source: a, rows: [calc.Field { col: first, by: usual_period(d, a, first) }], values: [calc.Measure { col: value ?? (a.cols() - 1).to_u32(), summary: if value.is_none() { .Count } else { .Sum } }] }
 }
+
+/// Whether a column of a table holds dates, by its first record.
+priv fn holds_dates(d: calc.Doc, a: calc.Area, col: u32) -> bool {
+    let p = calc.Pos.new(a.r0 + 1, a.c0 + col)
+    d.book.value(p) is .Num(_) && d.book.is_dated(d.style(p))
+}
+
+/// Many dates are easier to read by month.
+priv fn usual_period(d: calc.Doc, a: calc.Area, col: u32) -> calc.Every { if holds_dates(d, a, col) && a.rows() > 13 { .Month } else { .Each } }
 
 /// A number typed as in a cell, so `10%`, `$5` and dates work.
 priv fn number_of(text: str, way: calc.DateWay) -> Option<f64> { if calc.parse_input_as(text.trim(), way).content is .Num(x) { .Some(x) } else { .None } }
@@ -357,16 +371,51 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         .Show(a) => { s.select_area(a); s.reveal(s.cursor); cmds.focus(grid_id()) }
         .PivotRow(c) => {
             let p = s.form.pivot.clone()
-            if p.rows.contains(c) { p.rows.retain { x => x != c } } else { p.rows.push(c); p.cols.retain { x => x != c } }
+            if p.rows.any({ f => f.col == c }) { p.rows.retain { f => f.col != c } } else { p.rows.push(calc.Field { col: c, by: usual_period(s.doc, p.source, c) }); p.cols.retain { f => f.col != c } }
             set_pivot(mut s, p)
         }
         .PivotCol(c) => {
             let p = s.form.pivot.clone()
-            if p.cols.contains(c) { p.cols.retain { x => x != c } } else { p.cols.push(c); p.rows.retain { x => x != c } }
+            if p.cols.any({ f => f.col == c }) { p.cols.retain { f => f.col != c } } else { p.cols.push(calc.Field { col: c, by: usual_period(s.doc, p.source, c) }); p.rows.retain { f => f.col != c } }
             set_pivot(mut s, p)
         }
-        .PivotValue(c) => { let p = s.form.pivot.clone(); p.value = c; set_pivot(mut s, p) }
-        .PivotSummary(x) => { let p = s.form.pivot.clone(); p.summary = x; set_pivot(mut s, p) }
+        .PivotBy(c, by) => {
+            let p = s.form.pivot.clone()
+            for i in 0..p.rows.len() { if p.rows[i].col == c { p.rows[i].by = by } }
+            for i in 0..p.cols.len() { if p.cols[i].col == c { p.cols[i].by = by } }
+            set_pivot(mut s, p)
+        }
+        .PivotValue(c) => {
+            let p = s.form.pivot.clone()
+            if p.values.any({ m => m.col == c }) {
+                p.values.retain { m => m.col != c }
+                if p.values.is_empty() { s.note = "Choose at least one column for the values."; return }
+            } else {
+                let number = s.doc.book.value(calc.Pos.new(p.source.r0 + 1, p.source.c0 + c)) is .Num(_) && !holds_dates(s.doc, p.source, c)
+                p.values.push(calc.Measure { col: c, summary: if number { .Sum } else { .Count } })
+            }
+            s.form.measure = p.values.len() - 1
+            set_pivot(mut s, p)
+        }
+        .PivotMeasure(i) => s.form.measure = i
+        .PivotSummary(x) => { let p = s.form.pivot.clone(); if s.form.measure < p.values.len() { p.values[s.form.measure].summary = x; set_pivot(mut s, p) } }
+        .PivotShare(x) => { let p = s.form.pivot.clone(); if s.form.measure < p.values.len() { p.values[s.form.measure].share = x; set_pivot(mut s, p) } }
+        .PivotAgain => {
+            let p = s.form.pivot.clone()
+            if s.form.measure >= p.values.len() { return }
+            // The same number once more is mostly wanted as a share.
+            let m = p.values[s.form.measure]
+            p.values.push(calc.Measure { share: if m.share is .None { .Total } else { .None }, ..m })
+            s.form.measure = p.values.len() - 1
+            set_pivot(mut s, p)
+        }
+        .PivotDrop => {
+            let p = s.form.pivot.clone()
+            if p.values.len() < 2 || s.form.measure >= p.values.len() { return }
+            let _ = p.values.remove(s.form.measure) catch { std.NotFound { .. } => return }
+            s.form.measure = 0
+            set_pivot(mut s, p)
+        }
         .PivotSource => s.form.pivot = guess_pivot(s.doc, records_at(s))
         .PivotMake => {
             if s.form.pivot.rows.is_empty() { s.note = "Choose at least one column for the rows."; return }
@@ -889,7 +938,7 @@ fn draw_pivot_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
         v.row_at("field", i.to_u64(), ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
             let name = s.doc.shown(calc.Pos.new(p.source.r0, p.source.c0 + i))
             v.text_box("name", if name.is_empty() { "Column ${i + 1}" } else { calc.cut(name, 13.0, PANEL_W - 180.0) }, .Fill, .Fixed(18.0), ui.StyleId.none())
-            let picks: [(str, bool, FormMsg); 3] = [("Rows", p.rows.contains(i), .PivotRow(i)), ("Cols", p.cols.contains(i), .PivotCol(i)), ("Value", p.value == i, .PivotValue(i))]
+            let picks: [(str, bool, FormMsg); 3] = [("Rows", p.rows.any({ f => f.col == i }), .PivotRow(i)), ("Cols", p.cols.any({ f => f.col == i }), .PivotCol(i)), ("Value", p.values.any({ m => m.col == i }), .PivotValue(i))]
             for k in picks {
                 let st = v.style(ui.Style {
                     pad: ui.Insets.xy(0.0, 0.0), radius: 6.0, border_w: 1.0, border: .Some(if k.1 { c.accent } else { c.edge }), font: ui.Font.aligned(12.0, if k.1 { ui.FACE_MEDIUM } else { 0 }, .Center)
@@ -899,10 +948,36 @@ fn draw_pivot_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
             }
         }
     }
-    section(mut v, c, "Show the")
+    let fields = p.rows.clone()
+    for f in p.cols { fields.push(f) }
+    for f in fields {
+        if !holds_dates(s.doc, p.source, f.col) { continue }
+        section(mut v, c, "Group ${p.name(s.doc, f.col)} by")
+        let list: Vec<Pick> = []
+        let periods: [(str, calc.Every); 7] = [("Each", .Each), ("Day", .Day), ("Week", .Week), ("Month", .Month), ("Quarter", .Quarter), ("Year", .Year), ("Weekday", .Weekday)]
+        for k in periods { list.push(Pick { label: k.0, on: f.by == k.1, msg: .Form(.PivotBy(f.col, k.1)) }) }
+        choices(mut v, c, "by${f.col}", 3, list)
+    }
+    let chosen = s.form.measure
+    section(mut v, c, "Values")
     let list: Vec<Pick> = []
-    let kinds: [(str, calc.Summary); 5] = [("Sum", .Sum), ("Count", .Count), ("Average", .Average), ("Lowest", .Min), ("Highest", .Max)]
-    for k in kinds { list.push(Pick { label: k.0, on: p.summary == k.1, msg: .Form(.PivotSummary(k.1)) }) }
-    choices(mut v, c, "summary", 3, list)
+    for i in 0..p.values.len() { list.push(Pick { label: calc.cut(p.title(s.doc, i), 12.5, PANEL_W - 60.0), on: i == chosen && p.values.len() > 1, msg: .Form(.PivotMeasure(i)) }) }
+    choices(mut v, c, "values", 1, list)
+    if chosen < p.values.len() {
+        let more: Vec<Pick> = [Pick { label: "Show it again", on: false, msg: .Form(.PivotAgain) }]
+        if p.values.len() > 1 { more.push(Pick { label: "Remove", on: false, msg: .Form(.PivotDrop) }) }
+        choices(mut v, c, "more", 2, more)
+        let m = p.values[chosen]
+        section(mut v, c, "Summed up as")
+        let list: Vec<Pick> = []
+        let kinds: [(str, calc.Summary); 11] = [("Sum", .Sum), ("Average", .Average), ("Median", .Median), ("Lowest", .Min), ("Highest", .Max), ("Product", .Product), ("Count", .Count), ("Numbers", .Numbers), ("Different", .Unique), ("Deviation", .Deviation), ("Variance", .Variance)]
+        for k in kinds { list.push(Pick { label: k.0, on: m.summary == k.1, msg: .Form(.PivotSummary(k.1)) }) }
+        choices(mut v, c, "summary", 3, list)
+        section(mut v, c, "Shown as")
+        let list: Vec<Pick> = []
+        let shares: [(str, calc.Share); 4] = [("The number", .None), ("% of total", .Total), ("% of row", .Row), ("% of column", .Column)]
+        for k in shares { list.push(Pick { label: k.0, on: m.share == k.1, msg: .Form(.PivotShare(k.1)) }) }
+        choices(mut v, c, "share", 2, list)
+    }
     if !made { main_button(mut v, c, "make", "Create pivot table", .Fill, .Form(.PivotMake)) }
 }

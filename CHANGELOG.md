@@ -12,6 +12,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Tables, from Insert > Table and from Excel files, with formulas such as `=SUM(Sales[Price])` and `=[@Quantity]*[@Price]`. A table takes in the row or column typed next to it, keeps its look, and comes back in Excel files.
 - Colors on sheet tabs, and sheets without gridlines, from the menus and in every file that has them.
 - 36 more functions, among them `NETWORKDAYS.INTL`, `TREND`, `CELL`, and `DSUM` and the others that read a small table of tests.
+- Pivot tables with several values side by side, eleven kinds of summary, dates grouped by day, week, month, quarter, year or weekday, and numbers as a share of the total, their row or their column.
 - `(5)` is typed as -5 and `1 1/2` as one and a half, shown as a fraction.
 - `A1:C1 B1:B9` in a formula is where the ranges meet, `(A1:A3, C1:C3)` is both, and `#NULL!` says they don't touch.
 

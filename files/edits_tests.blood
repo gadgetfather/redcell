@@ -39,13 +39,15 @@ test "edits change the shape of a document" {
         {"op": "deleteColumns", "at": "C"},
         {"op": "addSheet", "name": "Notes"},
         {"op": "set", "cell": "Notes!A1", "value": "='Sheet 1'!D1+1"},
+        {"op": "set", "cell": "Sheet 1!F9", "value": 1},
         {"op": "renameSheet", "sheet": "Sheet 1", "name": "Orders"},
         {"op": "chart", "range": "Orders!A1:B6", "kind": "column"},
-        {"op": "pivot", "range": "Orders!A1:B6", "rows": ["Item"], "value": "Qty"}
+        {"op": "pivot", "range": "Orders!A1:B6", "rows": ["Item"], "value": "Qty"},
+        {"op": "pivot", "range": "Orders!A1:B6", "rows": [{"column": "Item", "by": "month"}], "values": ["Qty", {"column": "B", "summary": "median", "share": "total"}], "name": "Shares"}
     ]"#)?
     assert at(d, "Orders!D1") == "15"
     assert at(d, "Notes!A1") == "16"
-    assert d.book.tabs().len() == 3
+    assert d.book.tabs().len() == 4 && at(d, "Shares!C1") == "Median of Qty, % of total"
     assert d.sheet(d.book.tabs()[0]).charts.len() == 1
 }
 
@@ -55,6 +57,7 @@ test "refused edits say why" {
         r#"[{"op": "set", "cell": "A0", "value": 1}]"#, r#"[{"op": "chart", "range": "A1:B4", "kind": "cloud"}]"#
         r#"[{"op": "insertRows", "at": 0}]"#, r#"[{"op": "insertRows", "at": 1, "count": 99999999999}]"#
         r#"[{"op": "sort", "range": "A1:C4", "by": [{"column": "Colour"}], "header": true}]"#
+        r#"[{"op": "pivot", "range": "A1:C4", "rows": [{"column": "A", "by": "moon"}], "value": "B"}]"#, r#"[{"op": "pivot", "range": "A1:C4", "rows": ["A"], "value": "B", "summary": "mode"}]"#
         r#"[{"op": "renameSheet", "sheet": "Sheet 1", "name": ""}]"#, r#"[{"op": "clear"}]"#
         r#"[{"op": "format", "range": "A1", "bolld": true}]"#, r#"[{"op": "deleteSheet", "sheet": "Sheet 1"}]"#
     ] { assert why(json) != "" }

@@ -1,40 +1,104 @@
 /// Pivot tables: groups the records of an area and sums them up on a tab of their own.
 namespace calc
 
-priv struct Tally { count: u64 = 0, sum: f64 = 0.0, low: f64 = 0.0, high: f64 = 0.0, filled: u64 = 0 }
+/// What one cell of the table has seen of its records.
+priv struct Tally {
+    count: u64 = 0
+    filled: u64 = 0
+    sum: f64 = 0.0
+    low: f64 = 0.0
+    high: f64 = 0.0
+    product: f64 = 1.0
+    /// The mean so far, and the squares of the distances to it.
+    mean: f64 = 0.0
+    spread: f64 = 0.0
+    /// Every number, only for a median.
+    all: Vec<f64> = []
+    /// Every different value, only to count those.
+    kinds: Set<str> = Set.new()
+}
 
-priv fn Tally.add(mut t: Tally, v: Value) {
-    if !(v is .Empty) { t.filled += 1 }
+priv fn Tally.add(mut t: Tally, v: Value, s: Summary) {
+    if v is .Empty { return }
+    t.filled += 1
+    if s is .Unique { let _ = t.kinds.insert(std.text.lower(std.text.show(v))) }
     let .Num(x) = v else { return }
     if t.count == 0 || x < t.low { t.low = x }
     if t.count == 0 || x > t.high { t.high = x }
     t.count += 1
     t.sum += x
+    t.product *= x
+    let off = x - t.mean
+    t.mean += off / t.count.to_f64()
+    t.spread += off * (x - t.mean)
+    if s is .Median { t.all.push(x) }
 }
 
-priv fn Tally.result(t: Tally, s: Summary) -> Content {
+/// The number that sums up a group, or nothing if it has none.
+priv fn Tally.result(t: Tally, s: Summary) -> Option<f64> {
+    let n = t.count.to_f64()
     match s {
-        .Count => .Num(t.filled.to_f64())
-        _ if t.count == 0 => .Empty
-        .Sum => .Num(t.sum)
-        .Average => .Num(t.sum / t.count.to_f64())
-        .Min => .Num(t.low)
-        .Max => .Num(t.high)
+        .Count => .Some(t.filled.to_f64())
+        .Numbers => .Some(n)
+        .Unique => .Some(t.kinds.len().to_f64())
+        _ if t.count == 0 => .None
+        .Sum => .Some(t.sum)
+        .Average => .Some(t.sum / n)
+        .Min => .Some(t.low)
+        .Max => .Some(t.high)
+        .Product => .Some(t.product)
+        .Median => {
+            let all = t.all.clone()
+            all.sort()
+            let mid = all.len() / 2
+            .Some(if all.len() % 2 == 1 { all[mid] } else { (all[mid - 1] + all[mid]) / 2.0 })
+        }
+        // One number has no spread to estimate.
+        _ if t.count < 2 => .None
+        .Variance => .Some(t.spread / (n - 1.0))
+        .Deviation => .Some((t.spread / (n - 1.0)).sqrt())
     }
 }
 
-/// A record's values in some columns, and a text that is the same for equal ones.
-priv fn group(d: Doc, row: u32, first: u32, cols: Vec<u32>) -> (Vec<Value>, str) {
+/// The first day of the week, month or year of a date, or what else stands for its group. Weeks start on Sunday.
+fn Every.start(b: Every, v: Value) -> Value {
+    let .Num(x) = v else { return v.clone() }
+    if b is .Each || x < 0.0 || x >= LAST_DATE + 1.0 { return v.clone() }
+    let day = x.floor().to_i64()
+    let (y, m, _) = serial_date(day)
+    match b {
+        .Each | .Day => .Num(day.to_f64())
+        .Week => .Num((day - (day + 6) % 7).to_f64())
+        .Month => .Num(date_serial(y, m, 1).to_f64())
+        .Quarter => .Text("$y Q${(m + 2) / 3}")
+        .Year => .Num(y.to_f64())
+        // Day 1 of the calendar is a Sunday, so these print as names of days and sort like a week.
+        .Weekday => .Num(((day + 6) % 7 + 1).to_f64())
+    }
+}
+
+/// The groups along one side: their values in order, and each one's number in `ids`.
+priv struct PivotSide { groups: Vec<(Vec<Value>, u64)> = [], ids: Map<str, u64> = Map.new() }
+
+/// Finds or adds the group of a record.
+priv fn PivotSide.of(mut s: PivotSide, d: Doc, row: u32, first: u32, fields: Vec<Field>) -> u64 {
     let values: Vec<Value> = []
     let key: str = ""
-    for c in cols {
-        let v = d.book.value(Pos.new(row, first + c))
+    for f in fields {
+        let v = f.by.start(d.book.value(Pos.new(row, first + f.col)))
         key.push(std.text.show(v))
         key.push("\n")
         values.push(v)
     }
-    (values, key)
+    let known = s.ids.get(key) ?? s.groups.len()
+    if known < s.groups.len() { return known }
+    let id = s.groups.len()
+    s.groups.push((values, id))
+    s.ids.insert(key, id)
+    id
 }
+
+priv fn PivotSide.sort(mut s: PivotSide) { s.groups.sort_by { x, y => order_all(x.0, y.0) } }
 
 priv fn order_all(a: Vec<Value>, b: Vec<Value>) -> Ordering {
     for i in 0..std.num.min(a.len(), b.len()) {
@@ -44,81 +108,127 @@ priv fn order_all(a: Vec<Value>, b: Vec<Value>) -> Ordering {
     .Equal
 }
 
-/// The cells of a pivot table, row by row, with the look of the source values for the numbers.
-priv fn pivot_cells(d: Doc, p: Pivot, tab: u32, bold: u32) -> Vec<Saved> {
+/// The name above the numbers of a measure, such as `Sum of Price` or `Price, % of total`.
+pub fn Pivot.title(p: Pivot, d: Doc, i: u64) -> str {
+    let m = p.values[i]
+    let what = match m.summary {
+        .Sum => "Sum of", .Count => "Count of", .Numbers => "Numbers in", .Unique => "Different", .Average => "Average of", .Median => "Median of", .Min => "Lowest of", .Max => "Highest of"
+        .Product => "Product of", .Deviation => "Deviation of", .Variance => "Variance of"
+    }
+    let share = match m.share { .None => "", .Total => ", % of total", .Row => ", % of row", .Column => ", % of column" }
+    let name = p.name(d, m.col)
+    // A share is plainly of the sum unless it says otherwise.
+    if m.summary is .Sum && m.share != .None { "$name$share" } else { "$what $name$share" }
+}
+
+/// The name of one of the source's columns.
+pub fn Pivot.name(p: Pivot, d: Doc, col: u32) -> str { d.shown(Pos.new(p.source.r0, p.source.c0 + col)) }
+
+/// How the pivot table's own cells look: names, and the groups of each side.
+priv struct PivotLooks { bold: u32, rows: Vec<u32>, cols: Vec<u32>, values: Vec<u32> }
+
+priv fn Doc.group_look(mut d: Doc, p: Pivot, f: Field) -> u32 {
+    let style = match f.by {
+        .Each => { return d.look(Pos.new(p.source.r0 + 1, p.source.c0 + f.col)) }
+        .Quarter | .Year => { return 0 }
+        .Day | .Week => Style { format: .Date }
+        .Month | .Weekday => d.book.restyle(Typed { content: .Num(1.0), format: .Some(.Code), code: if f.by is .Month { "mmm yyyy" } else { "dddd" } }, Style {})
+    }
+    d.book.look_of(style)
+}
+
+priv fn Doc.pivot_looks(mut d: Doc, p: Pivot) -> PivotLooks {
+    let out = PivotLooks { bold: d.book.look_of(Style { bold: true }), rows: [], cols: [], values: [] }
+    for f in p.rows { out.rows.push(d.group_look(p, f)) }
+    for f in p.cols { out.cols.push(d.group_look(p, f)) }
+    for m in p.values {
+        out.values.push(if m.share != .None { d.book.look_of(Style { format: .Percent, decimals: 1 }) }
+            else if m.summary is .Count | .Numbers | .Unique | .Variance { 0 }
+            else { d.look(Pos.new(p.source.r0 + 1, p.source.c0 + m.col)) })
+    }
+    out
+}
+
+/// The tallies of every cell, one per measure. `slots` says where those of a row and a column group start.
+priv struct Tallies { slots: Map<u64, u64> = Map.new(), all: Vec<Tally> = [] }
+
+priv fn Tallies.result(t: Tallies, p: Pivot, g: u64, h: u64, i: u64) -> Option<f64> {
+    let at = t.slots.get(cell_key(g, h)) ?? return .None
+    t.all[at + i].result(p.values[i].summary)
+}
+
+/// The cells of a pivot table, row by row. Several measures beside several column groups take a second row of names.
+priv fn pivot_cells(d: Doc, p: Pivot, tab: u32, looks: PivotLooks) -> Vec<Saved> {
     let out: Vec<Saved> = []
     let Some(a) = d.used(p.source) else { return out }
-    let rows: Vec<(Vec<Value>, str)> = []
-    let cols: Vec<(Vec<Value>, str)> = []
-    let seen_rows: Set<str> = Set.new()
-    let seen_cols: Set<str> = Set.new()
-    let cells: Map<str, Tally> = Map.new()
+    let rows = PivotSide {}
+    let cols = PivotSide {}
+    let per = p.values.len()
+    let tallies = Tallies {}
     for r in a.r0 + 1..a.r1 + 1 {
         // An empty line at the end of a table is not a record.
         if used_places(d, Area { r0: r, r1: r, ..a }).all({ q => d.book.is_blank(q) }) { continue }
-        let g = group(d, r, a.c0, p.rows)
-        let h = group(d, r, a.c0, p.cols)
-        let v = d.book.value(Pos.new(r, a.c0 + p.value))
-        // Totals live under an empty row key, an empty column key, or both.
-        let places = ["${g.1}\t${h.1}", "${g.1}\t*", "*\t${h.1}", "*\t*"]
-        for place in places {
-            let t = cells.get(place) ?? Tally {}
-            t.add(v)
-            cells.insert(place.clone(), t)
+        let g = rows.of(d, r, a.c0, p.rows)
+        let h = cols.of(d, r, a.c0, p.cols)
+        for place in [cell_key(g, h), cell_key(g, ALL), cell_key(ALL, h), cell_key(ALL, ALL)] {
+            let at = tallies.slots.get(place) ?? tallies.all.len()
+            if at == tallies.all.len() { tallies.slots.insert(place, at); for _ in 0..per { tallies.all.push(Tally {}) } }
+            for i in 0..per { tallies.all[at + i].add(d.book.value(Pos.new(r, a.c0 + p.values[i].col)), p.values[i].summary) }
         }
-        if seen_rows.insert(g.1.clone()) { rows.push(g) }
-        if seen_cols.insert(h.1.clone()) { cols.push(h) }
     }
-    rows.sort_by { x, y => order_all(x.0, y.0) }
-    cols.sort_by { x, y => order_all(x.0, y.0) }
-    let what = match p.summary { .Sum => "Sum", .Count => "Count", .Average => "Average", .Min => "Lowest", .Max => "Highest" }
+    rows.sort()
+    cols.sort()
     let split = !p.cols.is_empty()
     let lead = p.rows.len().to_u32()
-    for i in 0..lead { out.push(Saved { pos: Pos.on(tab, 0, i), content: .Text(d.shown(Pos.new(a.r0, a.c0 + p.rows[i.to_u64()]))), look: bold }) }
-    let value_look = if p.summary is .Count { 0 } else { d.look(Pos.new(a.r0 + 1, a.c0 + p.value)) }
-    let title: str = "$what of ${d.shown(Pos.new(a.r0, a.c0 + p.value))}"
-    if split {
-        for j in 0..cols.len() {
+    let deep = split && per > 1
+    let head: u32 = if deep { 2 } else { 1 }
+    for i in 0..lead { out.push(Saved { pos: Pos.on(tab, head - 1, i), content: .Text(p.name(d, p.rows[i.to_u64()].col)), look: looks.bold }) }
+    let groups: Vec<u64> = []
+    if split { for g in cols.groups { groups.push(g.1) } }
+    groups.push(ALL)
+    for j in 0..groups.len() {
+        let left = lead + (j * per).to_u32()
+        let total = groups[j] == ALL
+        if split && (deep || !total) {
             let label: Vec<str> = []
-            for v in cols[j].0 { label.push(d.book.show(v, d.style(Pos.new(a.r0 + 1, a.c0 + p.cols[0])))) }
-            out.push(Saved { pos: Pos.on(tab, 0, lead + j.to_u32()), content: .Text(std.text.join(label, " / ")), look: bold })
+            if total { label.push("Total") } else { for k in 0..p.cols.len() { label.push(d.book.show(cols.groups[j].0[k], d.book.style_at(looks.cols[k]))) } }
+            out.push(Saved { pos: Pos.on(tab, 0, left), content: .Text(std.text.join(label, " / ")), look: looks.bold })
         }
-        out.push(Saved { pos: Pos.on(tab, 0, lead + cols.len().to_u32()), content: .Text(title), look: bold })
-    } else {
-        out.push(Saved { pos: Pos.on(tab, 0, lead), content: .Text(title), look: bold })
+        if deep || total { for i in 0..per { out.push(Saved { pos: Pos.on(tab, head - 1, left + i.to_u32()), content: .Text(p.title(d, i)), look: looks.bold }) } }
     }
-    for i in 0..rows.len() + 1 {
-        let total = i == rows.len()
-        let row = (i + 1).to_u32()
-        let key = if total { "*" } else { rows[i].1.clone() }
-        if total { out.push(Saved { pos: Pos.on(tab, row, 0), content: .Text("Total"), look: bold }) }
-        else {
-            for k in 0..lead {
-                let c = p.rows[k.to_u64()]
-                out.push(Saved {
-                    pos: Pos.on(tab, row, k), content: as_content(rows[i].0[k.to_u64()])
-                    look: d.look(Pos.new(a.r0 + 1, a.c0 + c))
-                })
+    for n in 0..rows.groups.len() + 1 {
+        let total = n == rows.groups.len()
+        let row = head + n.to_u32()
+        let g = if total { ALL } else { rows.groups[n].1 }
+        if total { out.push(Saved { pos: Pos.on(tab, row, 0), content: .Text("Total"), look: looks.bold }) }
+        else { for k in 0..p.rows.len() { out.push(Saved { pos: Pos.on(tab, row, k.to_u32()), content: as_content(rows.groups[n].0[k]), look: looks.rows[k] }) } }
+        for j in 0..groups.len() {
+            let h = groups[j]
+            for i in 0..per {
+                let x = tallies.result(p, g, h, i)
+                let whole: Option<f64> = match p.values[i].share { .None => .Some(1.0), .Total => tallies.result(p, ALL, ALL, i), .Row => tallies.result(p, g, ALL, i), .Column => tallies.result(p, ALL, h, i) }
+                let content: Content = if x is .Some(n) && whole is .Some(w) && w != 0.0 { .Num(n / w) } else { .Empty }
+                out.push(Saved { pos: Pos.on(tab, row, lead + (j * per + i).to_u32()), content, look: looks.values[i] })
             }
-        }
-        let count = if split { cols.len() + 1 } else { 1 }
-        for j in 0..count {
-            let end = !split || j == cols.len()
-            let place = if end { "$key\t*" } else { "$key\t${cols[j].1}" }
-            let t = cells.get(place) ?? Tally {}
-            out.push(Saved { pos: Pos.on(tab, row, lead + j.to_u32()), content: t.result(p.summary), look: value_look })
         }
     }
     out
 }
+
+/// The group that is every record.
+priv const ALL: u64 = 0xFFFF_FFFF
+priv fn cell_key(g: u64, h: u64) -> u64 { g << 32 | h }
+
+/// How many rows of names the table starts with.
+priv fn Pivot.head(p: Pivot) -> u32 { if !p.cols.is_empty() && p.values.len() > 1 { 2 } else { 1 } }
 
 /// Fills a pivot table's tab from its source again. Answers false if the tab has none, or if
 /// nothing changed.
 pub fn Doc.refresh_pivot(mut d: Doc, tab: u32) -> bool {
     let p = d.sheet(tab).pivot.clone()
     let Some(pivot) = p else { return false }
-    let bold = d.book.look_of(Style { bold: true })
-    let cells = pivot_cells(d, pivot, tab, bold)
+    let looks = d.pivot_looks(pivot)
+    let cells = pivot_cells(d, pivot, tab, looks)
     let new: Set<u64> = Set.new()
     for c in cells { let _ = new.insert(c.pos.key()) }
     d.book.each_used(Area.all(tab)) { q => if !new.contains(q.key()) { cells.push(Saved { pos: q, content: .Empty, look: 0 }) } }
@@ -131,23 +241,44 @@ pub fn Doc.refresh_pivot(mut d: Doc, tab: u32) -> bool {
 pub fn Doc.add_pivot(mut d: Doc, p: Pivot) -> Option<u32> {
     if !p.makes_sense() { return .None }
     let tab = d.add_tab("Pivot")?
-    let _ = d.set_sheet(tab, Sheet { pivot: .Some(p.clone()), frozen_rows: 1, ..Sheet {} }, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
-    let filled = d.refresh_pivot(tab)
-    d.join(if filled { 3 } else { 2 })
+    let _ = d.set_sheet(tab, Sheet { pivot: .Some(p.clone()), frozen_rows: p.head(), ..Sheet {} }, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+    let steps: u64 = 2
+    if d.refresh_pivot(tab) { steps += 1 }
+    if d.fit_pivot(tab) { steps += 1 }
+    d.join(steps)
     .Some(tab)
 }
 
 priv fn Pivot.makes_sense(p: Pivot) -> bool {
     let n = p.source.cols()
-    p.source.rows() > 1 && !p.rows.is_empty() && p.value.to_u64() < n && p.rows.all({ c => c.to_u64() < n }) && p.cols.all({ c => c.to_u64() < n })
+    p.source.rows() > 1 && !p.rows.is_empty() && !p.values.is_empty() && p.values.all({ m => m.col.to_u64() < n }) && p.rows.all({ f => f.col.to_u64() < n }) && p.cols.all({ f => f.col.to_u64() < n })
 }
 
 /// Changes the pivot table on a tab, as one edit. Answers false if that changes nothing or can't work.
 pub fn Doc.set_pivot(mut d: Doc, tab: u32, p: Pivot) -> bool {
     let sheet = d.layout(tab)
-    if sheet.pivot.is_none() || !p.makes_sense() || sheet.pivot == .Some(p.clone()) { return false }
+    let Some(old) = sheet.pivot.clone() else { return false }
+    if !p.makes_sense() || old == p { return false }
+    if sheet.frozen_rows == old.head() { sheet.frozen_rows = p.head() }
     sheet.pivot = .Some(p.clone())
     let _ = d.set_sheet(tab, sheet, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
-    if d.refresh_pivot(tab) { d.join(2) }
+    let steps: u64 = 1
+    if d.refresh_pivot(tab) { steps += 1 }
+    if d.fit_pivot(tab) { steps += 1 }
+    if steps > 1 { d.join(steps) }
     true
+}
+
+/// Widens the columns of a pivot table until their names and numbers fit. Answers false if they do already.
+priv fn Doc.fit_pivot(mut d: Doc, tab: u32) -> bool {
+    let sheet = d.layout(tab)
+    let wider = false
+    d.book.each_used(Area.all(tab)) { p =>
+        let look = d.style(p)
+        // Bold letters are a little wider.
+        let need = rough_width(d.shown(p), look.px()) * (if look.bold { 1.07 } else { 1.0 }) + 14.0
+        let c = p.local_col()
+        if need > sheet.cols.size(c) && sheet.cols.size(c) > 0.0 { sheet.cols.resize(c, c, std.num.min(need, 400.0)); wider = true }
+    }
+    wider && d.set_sheet(tab, sheet, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
 }

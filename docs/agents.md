@@ -92,7 +92,7 @@ cells, the others have a `filledBy` with the name of that cell.
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
 | `table` | `range`, `name`, `header` (false if the first row is no names), `totals` (true if the last row is totals) | Makes cells a table: formulas say `Sales[Price]`, or `[@Price]` for the same row. `renameTable` takes `name` and `to`; `removeTable` takes `name` and keeps the cells. Ranges in other edits can be `Sales[Price]` too |
 | `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `shares` (100%) `labelAxis` `valueAxis` (names) `min` `max` `gridlines` `values` (write each number) `legend`: `none` `top` `right` `bottom` `colors` `x` `y` `width` `height` |
-| `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |
+| `pivot` | `range`, `rows`, `value` or `values` | `columns` `summary` `share` `name` |
 | `highlight` | `range`, `when` | as in [the format](format.md#highlights) |
 | `inputRule` | `range`, `accept` | as in [the format](format.md#input-rules) |
 | `clearHighlights` `clearInputRules` | `range` | |
@@ -101,3 +101,4 @@ cells, the others have a `filledBy` with the name of that cell.
 - `border` is `none`, `all`, `outside`, `top`, `bottom`, `left` or `right`.
 - `summary` is `sum`, `count`, `average`, `min` or `max`.
 - In `sort`, `filter` and `pivot`, a column is its letters or the text of its header.
+- `pivot` groups dates with `{"column": "Date", "by": "month"}` in `rows` or `columns`, and shows several numbers with `"values": ["Price", {"column": "Price", "share": "total"}, {"column": "Item", "summary": "unique"}]`. The words are in [the file format](format.md).

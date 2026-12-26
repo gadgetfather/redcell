@@ -49,11 +49,12 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] More print settings: margins, scale, headers and footers
 - [x] Links that open
 - [x] Find in the whole document
+- [x] Pivot tables with several values, eleven kinds of summary, dates by week, month, quarter or year, and shares of a total
 
 ## After that
 
 - **Formulas:** header names such as `SUM(Revenue)` without a table, `LAMBDA` and its helpers, complex numbers, `GETPIVOTDATA`, durations, `REGEX` and other text functions, bond functions, `LINEST` and forecasts with seasons
-- **Pivot tables:** several values, dates grouped by month or year, sorted groups, optional totals, shares of a total, filters, the rows behind a number
+- **Pivot tables:** groups sorted by their numbers, optional totals, filters, numbers in ranges, the rows behind a number, and Excel's own pivot tables in Excel files
 - **Grouped rows** with subtotals
 - **Excel looks:** three-color scales, data bars, icon sets, highlights by formula, and drawing rotated text at its angle (files keep the angle already)
 - **Charts:** donut, radar, bubble and mixed charts, a second axis, trendlines, error bars, reference lines, cells that aren't side by side

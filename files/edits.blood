@@ -3,7 +3,7 @@
 namespace files
 
 /// The edits, in a few lines, for an agent that has not read `docs/agents.md`.
-pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range or everySheet: true}. freeze {rows, columns}. size {row or column, to, size, hidden}. page {paper: A4|Letter|A3|A5|Legal|Tabloid, orientation: portrait|landscape, fitWidth, scale: percent, margins: {top, right, bottom, left} in points, header and footer: {left, middle, right} with words such as {page} {pages} {date} {sheet} {file} in braces, area: the only cells to print}. link {cell, to: a web or mail address or cells such as Sheet2!A1, text: what the cell says; an empty to removes it}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. table {range, name, header: false if the first row is no names, totals: true if the last row is totals}: then formulas can say Name[Column] and [@Column]. renameTable {name, to}. removeTable {name}, which keeps the cells. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
+pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range or everySheet: true}. freeze {rows, columns}. size {row or column, to, size, hidden}. page {paper: A4|Letter|A3|A5|Legal|Tabloid, orientation: portrait|landscape, fitWidth, scale: percent, margins: {top, right, bottom, left} in points, header and footer: {left, middle, right} with words such as {page} {pages} {date} {sheet} {file} in braces, area: the only cells to print}. link {cell, to: a web or mail address or cells such as Sheet2!A1, text: what the cell says; an empty to removes it}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. table {range, name, header: false if the first row is no names, totals: true if the last row is totals}: then formulas can say Name[Column] and [@Column]. renameTable {name, to}. removeTable {name}, which keeps the cells. pivot {range, rows: [columns, or {column, by: day|week|month|quarter|year|weekday} for dates], columns, and value with summary: sum|count|numbers|unique|average|median|min|max|product|deviation|variance and share: total|row|column, or values: [{column, summary, share}]}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
 
 /// What a document holds, in one JSON object: its sheets, how far each is used, and what it lost.
 pub fn describe(d: calc.Doc) -> str {
@@ -124,6 +124,9 @@ pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error 
     if !sheet.is_empty() { home = d.book.tab_named(sheet) ?? fail Error.Refused("There is no sheet named \"$sheet\".") }
     if text.is_empty() { return calc.Area.all(home) }
     if d.area_from(text, home) is .Some(a) { return a }
+    // `Sheet 1!A1` is plain enough without the quotation marks a formula needs.
+    let parts = text.split("!")
+    if parts.len() == 2 && d.book.tab_named(parts[0]) is .Some(tab) && d.area_from(parts[1], tab) is .Some(a) { return a }
     if d.cells_named(text, home) is .Some(a) { return a }
     if d.book.tab_named(text) is .Some(tab) { return calc.Area.all(tab) }
     fail Error.Refused("\"$text\" is not a range such as B2:C9 or Sheet!A1, or a name.")
@@ -224,7 +227,7 @@ priv fn keys_of(op: str) -> str {
         "link" => "cell! to! text"
         "page" => "paper orientation fitWidth scale margins header footer area"
         "chart" => "range! kind! labels title stacked x y width height shares labelAxis valueAxis min max gridlines values legend colors"
-        "pivot" => "range! rows! columns value! summary name"
+        "pivot" => "range! rows! columns value values summary share name"
         "highlight" => "range! when! value to text count percent period formula low high fill color bold italic underline strike"
         "inputRule" => "range! accept! items from min max message"
         _ => ""
@@ -453,12 +456,13 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
         "pivot" => {
             let a = find_area(d, text(e, "range"), sheet)?
             let source = d.used(a) ?? a
-            let rows: Vec<u32> = []
-            each<Error>(e, "rows", { c => rows.push(column_in(d, source, c.as_str() ?? "")? - source.c0) })?
-            let cols: Vec<u32> = []
-            each<Error>(e, "columns", { c => cols.push(column_in(d, source, c.as_str() ?? "")? - source.c0) })?
-            let summary: calc.Summary = match text(e, "summary") { "count" => .Count, "average" => .Average, "min" => .Min, "max" => .Max, _ => .Sum }
-            let p = calc.Pivot { source, rows, cols, value: column_in(d, source, text(e, "value"))? - source.c0, summary }
+            let p = calc.Pivot { source, rows: [], values: [] }
+            let period = "\"by\" is day, week, month, quarter, year or weekday."
+            let kind = "\"summary\" is sum, count, numbers, unique, average, median, min, max, product, deviation or variance, and \"share\" total, row or column."
+            each<Error>(e, "rows", { c => p.rows.push(calc.Field { col: column_in(d, source, part_column(c))? - source.c0, by: part_every(c) ?? fail Error.Refused(period.clone()) }) })?
+            each<Error>(e, "columns", { c => p.cols.push(calc.Field { col: column_in(d, source, part_column(c))? - source.c0, by: part_every(c) ?? fail Error.Refused(period.clone()) }) })?
+            each<Error>(e, "values", { c => p.values.push(part_measure(c, column_in(d, source, part_column(c))? - source.c0) ?? fail Error.Refused(kind.clone())) })?
+            if p.values.is_empty() { p.values.push(part_measure(e, column_in(d, source, text(e, "value"))? - source.c0) ?? fail Error.Refused(kind.clone())) }
             let Some(tab) = d.add_pivot(p) else { fail Error.Refused("A pivot table needs a source with a header row, and at least one column in \"rows\".") }
             if !text(e, "name").is_empty() { let _ = d.rename_tab(tab, text(e, "name")) }
         }

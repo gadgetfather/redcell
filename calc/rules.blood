@@ -177,18 +177,34 @@ pub fn Doc.refusal(d: Doc, p: Pos, c: Content) -> Option<str> {
     })
 }
 
+/// How a pivot table sums up the values of a group. `Count` counts filled cells, `Numbers` only
+/// numbers, and `Unique` each different value once.
 @derive(Copy, Eq, Show)
-pub enum Summary { Sum, Count, Average, Min, Max }
+pub enum Summary { Sum, Count, Numbers, Unique, Average, Median, Min, Max, Product, Deviation, Variance }
 
-/// A pivot table, which fills its tab from `source`. Columns count from the source's first.
+/// What dates have in common to land in one group.
+@derive(Copy, Eq, Show)
+pub enum Every { Each, Day, Week, Month, Quarter, Year, Weekday }
+
+/// What a pivot table's number is a share of.
+@derive(Copy, Eq, Show)
+pub enum Share { None, Total, Row, Column }
+
+/// A column whose values make the groups. Columns count from the source's first.
+@derive(Copy, Eq, Show)
+pub struct Field { pub col: u32, pub by: Every = .Each }
+
+@derive(Copy, Eq, Show)
+pub struct Measure { pub col: u32, pub summary: Summary = .Sum, pub share: Share = .None }
+
+/// A pivot table, which fills its tab from `source`.
 @derive(Eq, Show)
 pub struct Pivot {
     /// Names in the first row, one record in each other row.
     pub source: Area
-    pub rows: Vec<u32>
-    pub cols: Vec<u32> = []
-    pub value: u32
-    pub summary: Summary = .Sum
+    pub rows: Vec<Field>
+    pub cols: Vec<Field> = []
+    pub values: Vec<Measure>
 }
 
 /// The colour of a chart's series, or of a pie's slice, as 0xRRGGBB. The order keeps neighbours
@@ -249,11 +265,13 @@ fn Area.follow(a: Area, m: Move, tab: u32) -> Option<Area> { if a.tab() == tab {
 /// The pivot table after its source changes shape, or nothing if a column it needs is gone.
 fn Pivot.after(p: Pivot, m: Move) -> Option<Pivot> {
     let source = p.source.after(m)?
-    let rows: Vec<u32> = []
-    for c in p.rows { rows.push(p.place(c, m, source)?) }
-    let cols: Vec<u32> = []
-    for c in p.cols { cols.push(p.place(c, m, source)?) }
-    .Some(Pivot { source, rows, cols, value: p.place(p.value, m, source)?, summary: p.summary })
+    let rows: Vec<Field> = []
+    for f in p.rows { rows.push(Field { col: p.place(f.col, m, source)?, ..f }) }
+    let cols: Vec<Field> = []
+    for f in p.cols { cols.push(Field { col: p.place(f.col, m, source)?, ..f }) }
+    let values: Vec<Measure> = []
+    for v in p.values { values.push(Measure { col: p.place(v.col, m, source)?, ..v }) }
+    .Some(Pivot { source, rows, cols, values })
 }
 
 /// Which column of the new source a column of the old one is.

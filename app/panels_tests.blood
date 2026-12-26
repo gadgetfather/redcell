@@ -104,7 +104,7 @@ test "pivot tables: made from the table around the cell, then changed" {
     let h = Hand.new([("A1", "Region"), ("B1", "Item"), ("C1", "Sold"), ("A2", "East"), ("B2", "Pen"), ("C2", "4"), ("A3", "West"), ("B3", "Ink"), ("C3", "5"), ("A4", "East"), ("B4", "Ink"), ("C4", "6")])
     h.click("B3")
     h.panel(.Pivot)
-    assert h.s.form.pivot.rows == [0] && h.s.form.pivot.value == 2
+    assert h.s.form.pivot.rows == [calc.Field { col: 0 }] && h.s.form.pivot.values == [calc.Measure { col: 2 }]
     h.form(.PivotMake)
     assert h.s.tab == 1
 
@@ -121,6 +121,29 @@ test "pivot tables: made from the table around the cell, then changed" {
     h.cmd('z')
     h.cmd('z')
     assert h.s.doc.book.tabs().len() == 1 && h.s.panel is .None
+}
+
+priv fn shown_on(h: Hand, row: u32, col: u32) -> str { h.s.doc.shown(calc.Pos.on(1, row, col)) }
+
+test "pivot tables: several values, shares, and dates by month" {
+    let h = Hand.new([("A1", "Day"), ("B1", "Item"), ("C1", "Sold"), ("A2", "2026-01-05"), ("B2", "Pen"), ("C2", "4"), ("A3", "2026-02-09"), ("B3", "Ink"), ("C3", "6"), ("A4", "2026-02-20"), ("B4", "Ink"), ("C4", "10")])
+    h.click("B3")
+    h.panel(.Pivot)
+    assert h.s.form.pivot.rows == [calc.Field { col: 1 }]
+    h.form(.PivotRow(0)); h.form(.PivotRow(1)); h.form(.PivotMake)
+    h.form(.PivotBy(0, .Month))
+    assert shown_on(h, 1, 0) == "Jan 2026" && shown_on(h, 2, 1) == "16"
+    h.form(.PivotAgain)
+    assert shown_on(h, 0, 2) == "Sold, % of total"
+    assert shown_on(h, 1, 2) == "20.0%" && shown_on(h, 2, 2) == "80.0%"
+    h.form(.PivotShare(.None)); h.form(.PivotSummary(.Median))
+    assert shown_on(h, 2, 2) == "8" && shown_on(h, 2, 1) == "16"
+    h.form(.PivotValue(1))
+    assert shown_on(h, 2, 3) == "2" && h.s.form.measure == 2
+    h.form(.PivotDrop)
+    assert h.s.form.pivot.values.len() == 2 && shown_on(h, 0, 3) == ""
+    h.form(.PivotValue(2))
+    assert !h.s.note.is_empty() && h.s.form.pivot.values.len() == 2
 }
 
 test "sorting by several columns, and filtering by rules" {
