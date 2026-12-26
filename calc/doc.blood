@@ -119,8 +119,53 @@ priv fn opposite(m: Move) -> Move {
     }
 }
 
+/// Moves charts along with the cells they are beside, after rows or columns of `old` were sized,
+/// hidden or shown. A filter leaves them where they are, so filtering a table keeps its chart in view.
+pub fn Sheet.carry_charts(mut s: Sheet, old: Sheet) {
+    if s.charts.is_empty() || (s.cols == old.cols && s.rows == old.rows) { return }
+    let cols = (plain_axis(old.cols), plain_axis(s.cols))
+    let rows = (plain_axis(old.rows), plain_axis(s.rows))
+    for i in 0..s.charts.len() {
+        let c = s.charts[i].clone()
+        s.charts[i].x = carried(c.x, old.cols, cols.0, cols.1)
+        s.charts[i].y = carried(c.y, old.rows, rows.0, rows.1)
+    }
+}
+
+priv fn plain_axis(a: Axis) -> Axis { let b = a.clone(); b.filter([]); b }
+
+priv fn carried(at: f64, shown: Axis, old: Axis, new: Axis) -> f64 {
+    let line = shown.first_at(at)
+    let place = at + new.start(line) - old.start(line)
+    // A line that shrinks keeps the corner inside it, so a chart comes back with a hidden column.
+    let room = new.size(line).to_f64()
+    if room < old.size(line).to_f64() { place -= (at - shown.start(line) - room).max(0.0) }
+    place.max(0.0)
+}
+
+/// Moves charts past a place where rows or columns came in or went out.
+priv fn push_charts(mut s: Sheet, m: Move) {
+    for i in 0..s.charts.len() {
+        let c = s.charts[i].clone()
+        match m {
+            .InsertRows { at, count } => { if c.y >= s.rows.start(at) { s.charts[i].y += s.rows.normal.to_f64() * count.to_f64() } }
+            .InsertCols { at, count } => { if c.x >= s.cols.start(at) { s.charts[i].x += s.cols.normal.to_f64() * count.to_f64() } }
+            .DeleteRows { at, count } => {
+                let from = s.rows.start(at)
+                if c.y > from { s.charts[i].y = (c.y - (s.rows.start(at + count) - from)).max(from) }
+            }
+            .DeleteCols { at, count } => {
+                let from = s.cols.start(at)
+                if c.x > from { s.charts[i].x = (c.x - (s.cols.start(at + count) - from)).max(from) }
+            }
+            .Copied { .. } => return
+        }
+    }
+}
+
 /// Moves everything in a layout that points at rows or columns.
 priv fn reshape_sheet(mut s: Sheet, m: Move) {
+    push_charts(mut s, m)
     match m {
         .InsertRows { at, count } => { s.rows.shift(at, count, true); if at < s.frozen_rows { s.frozen_rows += count } }
         .DeleteRows { at, count } => {

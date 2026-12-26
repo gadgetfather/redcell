@@ -136,10 +136,8 @@ fn finish(mut d: calc.Doc, p: Pack) {
     let _ = d.book.recalc_all()
     // Files leave out the height of a row that is just as tall as its text.
     for tab in d.book.tabs() {
-        let old = d.layout(tab).rows
         let s = d.fit_rows(tab, .None)
-        // Charts stay beside the cells they were beside.
-        for i in 0..s.charts.len() { let row = old.at(s.charts[i].y); s.charts[i].y += s.rows.start(row) - old.start(row) }
+        s.carry_charts(d.sheet(tab))
         d.load_sheet(tab, s)
         d.refilter(tab)
     }

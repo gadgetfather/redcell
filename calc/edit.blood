@@ -36,6 +36,8 @@ pub fn Patch.on(p: Patch, s: Style) -> Style {
 /// Puts typed text in a cell. Answers why not, if the cell's input rule refuses it.
 pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
     let t = parse_input(text)
+    // In a cell of percentages 15 is 15%, and 0.15 is too, as in Excel.
+    if t.format.is_none() && t.content is .Num(x) && x.abs() >= 1.0 && d.style(p).format is .Percent { t.content = .Num(x / 100.0) }
     if d.refusal(p, t.content) is .Some(why) { return .Some(why) }
     if t.content == d.book.content(p) { return .None }
     let own = d.book.look(p)
@@ -648,9 +650,11 @@ pub fn Doc.merge_loses(d: Doc, a: Area) -> bool {
     n > 1
 }
 
-/// Changes a tab's layout.
+/// Changes a tab's layout. Charts stay beside the cells they are beside when sizes change.
 pub fn Doc.set_sheet(mut d: Doc, tab: u32, sheet: Sheet, area: Area) -> bool {
-    d.apply([.Layout { tab, sheet: sheet.clone() }], area)
+    let new = sheet.clone()
+    new.carry_charts(d.sheet(tab))
+    d.apply([.Layout { tab, sheet: new }], area)
 }
 
 /// Inserts or deletes rows or columns. Answers false if cells would fall off the sheet.
