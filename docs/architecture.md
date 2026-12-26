@@ -22,7 +22,7 @@ test and safe to run on files from strangers.
 2. **A formula becomes a small program.** `compile` (`calc/parse.blood`) turns `=A1*2+1` into the steps
    `A1`, `2`, `*`, `1`, `+`. Running a flat list of steps is faster than walking a tree.
 3. **Its inputs are recorded** in the dependency index, described below.
-4. **It runs** in `eval` (`calc/eval.blood`), which also holds the function library.
+4. **It runs** in `eval` (`calc/eval.blood`). The function library is there and in `calc/more.blood`.
 
 ## Storage
 

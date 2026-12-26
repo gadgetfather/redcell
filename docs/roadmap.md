@@ -16,5 +16,7 @@
 
 ## Later
 
+- Array formulas, `OFFSET`, `INDIRECT` and `SUBTOTAL`
+- Arabic, Hebrew, Hindi and other joined scripts in PDFs
 - Live collaboration
 - Macros

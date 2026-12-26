@@ -1,0 +1,249 @@
+/// The expected values were worked out by LibreOffice on the same sheet, except XLOOKUP, XMATCH,
+/// TEXTBEFORE and TEXTAFTER, which it doesn't have; those were worked out by hand.
+namespace calc
+
+fn stock(formula: str) -> str {
+    let s = sheet([
+        ("A1", "apple"), ("B1", "3"), ("C1", "1.5"), ("A2", "Pear"), ("B2", "5"), ("C2", "2"),
+        ("A3", "fig"), ("B3", "8"), ("C3", "0.25"), ("A4", "pear"), ("B4", "9"), ("C4", "4.75"),
+        ("A5", "banana"), ("B5", "3"), ("C5", "7"), ("A6", "mango"), ("B6", "12"), ("C6", "3.5"),
+        ("A7", "pear"), ("B7", "2"), ("C7", "6"), ("A8", "date"), ("B8", "7"), ("C8", "9.25"),
+        ("E1", "1"), ("F1", "one"), ("E2", "3"), ("F2", "three"), ("E3", "4"), ("F3", "four"),
+        ("E4", "5"), ("F4", "five"), ("E5", "9"), ("F5", "nine"), ("G1", "=DATE(2026,12,25)"), ("G2", "=DATE(2026,12,25)"),
+        ("G3", "=DATE(2026,12,28)"), ("H1", "-70000"), ("H2", "12000"), ("H3", "15000"), ("H4", "18000"), ("H5", "21000"),
+        ("H6", "26000"),
+    ])
+    let _ = s.set(at("K99"), .Formula("=$formula"))
+    s.shown(at("K99"))
+}
+
+fn expect_stock(cases: [(str, str)]) needs { std.test.Asserts } {
+    for c in cases { std.test.assert_eq(c.0, stock(c.0), c.1) }
+}
+
+test "counting and adding up by several conditions" {
+    expect_stock([
+        ("COUNTIFS(A1:A8,\"pear\",B1:B8,\">4\")", "2"),
+        ("COUNTIFS(A1:A8,\"p*\")", "3"),
+        ("COUNTIF(A1:A8,\"*an*\")", "2"),
+        ("COUNTIF(A1:A8,\"p??r\")", "3"),
+        ("COUNTIF(A1:A9,\"<>p*\")", "6"),
+        ("COUNTIFS(A1:A12,\"\",B1:B12,\"\")", "4"),
+        ("SUMIFS(C1:C8,A1:A8,\"pear\",B1:B8,\">4\")", "6.75"),
+        ("SUMIFS(C1:C8,B1:B8,\">=3\",B1:B8,\"<9\")", "20"),
+        ("AVERAGEIFS(C1:C8,A1:A8,\"pear\")", "4.25"),
+        ("AVERAGEIFS(C1:C8,A1:A8,\"none\")", "#DIV/0!"),
+        ("MAXIFS(C1:C8,A1:A8,\"p*\")", "6"),
+        ("MINIFS(C1:C8,A1:A8,\"p*\")", "2"),
+        ("MAXIFS(C1:C8,A1:A8,\"zzz\")", "0"),
+    ])
+}
+
+test "choosing and checking" {
+    expect_stock([
+        ("IFS(B1>10,\"big\",B1>2,\"mid\",TRUE,\"low\")", "mid"),
+        ("IFS(FALSE,1)", "#N/A"),
+        ("SWITCH(B1,1,\"one\",3,\"three\",\"other\")", "three"),
+        ("SWITCH(B1,1,\"one\",\"other\")", "other"),
+        ("SWITCH(B1,1,\"one\")", "#N/A"),
+        ("IFNA(VLOOKUP(\"zzz\",A1:C8,2,FALSE),\"none\")", "none"),
+        ("IFNA(1/0,\"none\")", "#DIV/0!"),
+        ("XOR(TRUE,FALSE,TRUE)", "FALSE"),
+        ("XOR(TRUE,TRUE,TRUE)", "TRUE"),
+        ("ISNA(NA())", "TRUE"),
+        ("ISERR(NA())", "FALSE"),
+        ("ISERR(1/0)", "TRUE"),
+        ("ISLOGICAL(TRUE)", "TRUE"),
+        ("ISNONTEXT(A1)", "FALSE"),
+        ("ISEVEN(-3)", "FALSE"),
+        ("ISODD(5.9)", "TRUE"),
+        ("N(TRUE)", "1"),
+        ("N(A1)", "0"),
+        ("T(A1)", "apple"),
+        ("T(5)", ""),
+    ])
+}
+
+test "lookups" {
+    expect_stock([
+        ("XLOOKUP(\"PEAR\",A1:A8,C1:C8)", "2"),
+        ("XLOOKUP(\"zzz\",A1:A8,C1:C8,\"no such\")", "no such"),
+        ("XLOOKUP(\"zzz\",A1:A8,C1:C8)", "#N/A"),
+        ("XLOOKUP(6,B1:B8,A1:A8,,-1)", "Pear"),
+        ("XLOOKUP(6,B1:B8,A1:A8,,1)", "date"),
+        ("XLOOKUP(\"b*\",A1:A8,B1:B8,,2)", "3"),
+        ("XLOOKUP(\"pear\",A1:A8,C1:C8,,0,-1)", "6"),
+        ("SUM(XLOOKUP(\"fig\",A1:A8,B1:C8))", "8.25"),
+        ("XMATCH(\"fig\",A1:A8)", "3"),
+        ("XMATCH(6,B1:B8,-1)", "2"),
+        ("LOOKUP(4.5,E1:E5,F1:F5)", "four"),
+        ("LOOKUP(0,E1:E5,F1:F5)", "#N/A"),
+        ("LOOKUP(99,E1:F5)", "nine"),
+        ("VLOOKUP(\"ba*\",A1:C8,2,FALSE)", "3"),
+        ("MATCH(\"*g\",A1:A8,0)", "3"),
+        ("SUM(INDEX(B1:C8,0,2))", "34.25"),
+        ("SUM(INDEX(B1:C8,2,0))", "7"),
+    ])
+}
+
+test "ranks and statistics" {
+    expect_stock([
+        ("LARGE(B1:B8,2)", "9"),
+        ("SMALL(B1:B8,3)", "3"),
+        ("LARGE(B1:B8,99)", "#NUM!"),
+        ("RANK(5,B1:B8)", "5"),
+        ("RANK(5,B1:B8,1)", "4"),
+        ("RANK(77,B1:B8)", "#N/A"),
+        ("PERCENTILE(C1:C8,0.3)", "2.15"),
+        ("QUARTILE(C1:C8,1)", "1.875"),
+        ("QUARTILE(C1:C8,4)", "9.25"),
+        ("MODE(B1:B8)", "3"),
+        ("MODE(C1:C3)", "#N/A"),
+        ("STDEVP(C1:C8)", "2.85163741339954"),
+        ("VARP(C1:C8)", "8.1318359375"),
+        ("GEOMEAN(C1:C8)", "2.88836279733662"),
+        ("CORREL(B1:B8,C1:C8)", "-0.145090816799316"),
+        ("SLOPE(C1:C8,B1:B8)", "-0.127025036818851"),
+        ("INTERCEPT(C1:C8,B1:B8)", "5.05927835051546"),
+        ("FORECAST(10,C1:C8,B1:B8)", "3.78902798232695"),
+    ])
+}
+
+test "whole numbers and rounding" {
+    expect_stock([
+        ("TRUNC(-3.789,2)", "-3.78"),
+        ("TRUNC(8.9)", "8"),
+        ("QUOTIENT(-7,2)", "-3"),
+        ("GCD(24,36,60)", "12"),
+        ("LCM(4,6,10)", "60"),
+        ("FACT(10)", "3628800"),
+        ("COMBIN(52,5)", "2598960"),
+        ("PERMUT(10,3)", "720"),
+        ("EVEN(-1)", "-2"),
+        ("EVEN(3)", "4"),
+        ("EVEN(0)", "0"),
+        ("ODD(0)", "1"),
+        ("ODD(2)", "3"),
+        ("ODD(-2)", "-3"),
+        ("MROUND(10,3)", "9"),
+        ("MROUND(-10,-3)", "-9"),
+        ("MROUND(1.3,0.2)", "1.4"),
+        ("SUMSQ(3,4)", "25"),
+        ("SINH(1)", "1.1752011936438"),
+        ("COSH(1)", "1.54308063481524"),
+        ("TANH(0.5)", "0.46211715726001"),
+    ])
+}
+
+test "loans, savings and investments" {
+    expect_stock([
+        ("PMT(0.05/12,360,200000)", "-1073.64324602428"),
+        ("PMT(0.05/12,360,200000,0,1)", "-1069.18829479596"),
+        ("PMT(0,10,1000)", "-100"),
+        ("PMT(0.08/12,10,0,5000)", "-485.182711346248"),
+        ("PV(0.06/12,60,-300)", "15517.6682253393"),
+        ("PV(0.06/12,60,-300,-1000,1)", "16336.6287627103"),
+        ("FV(0.06/12,10,-200,-500,1)", "2581.40337406014"),
+        ("FV(0,10,-200,-500)", "2500"),
+        ("NPER(0.01,-100,1000)", "10.5886444594232"),
+        ("NPER(0.01,-100,-1000,10000,1)", "59.6738656742946"),
+        ("RATE(48,-200,8000)", "0.00770147248820189"),
+        ("RATE(360,-1000,180000)", "0.00442003323333934"),
+        ("RATE(10,0,-1000,2000)", "0.0717734625362932"),
+        ("IPMT(0.1/12,1,36,8000)", "-66.6666666666667"),
+        ("IPMT(0.1/12,20,36,8000)", "-33.9656954926247"),
+        ("PPMT(0.1/12,20,36,8000)", "-224.171802058076"),
+        ("IPMT(0.1/12,1,36,8000,0,1)", "0"),
+        ("IPMT(0.1/12,5,36,8000,0,1)", "-59.7065275848998"),
+        ("PPMT(0.1/12,5,36,8000,0,1)", "-196.297602217448"),
+        ("NPV(0.1,-10000,3000,4200,6800)", "1188.44341233522"),
+        ("IRR(H1:H6)", "0.0866309480365316"),
+        ("IRR(H1:H4)", "-0.182137464145527"),
+        ("SLN(30000,7500,10)", "2250"),
+    ])
+}
+
+test "dates and workdays" {
+    expect_stock([
+        ("EDATE(DATE(2026,1,31),1)", "46081"),
+        ("EDATE(DATE(2024,2,29),-12)", "44985"),
+        ("EOMONTH(DATE(2026,12,26),0)", "46387"),
+        ("EOMONTH(DATE(2026,12,26),-10)", "46081"),
+        ("DAYS(DATE(2026,12,26),DATE(2025,12,26))", "365"),
+        ("DATEDIF(DATE(2020,2,29),DATE(2026,12,26),\"Y\")", "6"),
+        ("DATEDIF(DATE(2020,2,29),DATE(2026,12,26),\"M\")", "81"),
+        ("DATEDIF(DATE(2020,2,29),DATE(2026,12,26),\"D\")", "2492"),
+        ("DATEDIF(DATE(2020,2,29),DATE(2026,12,26),\"YM\")", "9"),
+        ("DATEDIF(DATE(2020,3,28),DATE(2026,12,26),\"MD\")", "28"),
+        ("DATEDIF(DATE(2020,3,28),DATE(2026,12,26),\"YD\")", "273"),
+        ("NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,31))", "23"),
+        ("NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,31),G1:G3)", "21"),
+        ("NETWORKDAYS(DATE(2026,12,31),DATE(2026,12,1))", "-23"),
+        ("NETWORKDAYS(DATE(2026,12,26),DATE(2026,12,27))", "0"),
+        ("WORKDAY(DATE(2026,12,24),5)", "46387"),
+        ("WORKDAY(DATE(2026,12,24),5,G1:G3)", "46391"),
+        ("WORKDAY(DATE(2026,12,26),-3)", "46379"),
+        ("WEEKNUM(DATE(2026,12,26))", "52"),
+        ("WEEKNUM(DATE(2026,1,4),2)", "1"),
+        ("WEEKNUM(DATE(2023,1,1),2)", "1"),
+        ("WEEKNUM(DATE(2021,1,1),21)", "53"),
+        ("ISOWEEKNUM(DATE(2021,1,1))", "53"),
+        ("ISOWEEKNUM(DATE(2024,12,30))", "1"),
+        ("WEEKDAY(DATE(2026,12,26))", "7"),
+        ("WEEKDAY(DATE(2026,12,26),2)", "6"),
+        ("WEEKDAY(DATE(2026,12,28),3)", "0"),
+        ("DATEVALUE(\"2026-12-26\")", "46382"),
+        ("TIME(12,30,0)", "0.520833333333333"),
+        ("TIME(27,0,0)", "0.125"),
+    ])
+}
+
+test "taking text apart" {
+    expect_stock([
+        ("TEXT(1234.567,\"#,##0.00\")", "1,234.57"),
+        ("TEXT(0.256,\"0.0%\")", "25.6%"),
+        ("TEXT(DATE(2026,12,26),\"yyyy-mm-dd\")", "2026-12-26"),
+        ("TEXT(DATE(2026,12,26),\"dddd, mmmm d\")", "Saturday, December 26"),
+        ("TEXT(5,\"000\")", "005"),
+        ("TEXTJOIN(\", \",TRUE,A1:A10)", "apple, Pear, fig, pear, banana, mango, pear, date"),
+        ("TEXTJOIN(\"-\",FALSE,A7:A10,1)", "pear-date---1"),
+        ("CONCAT(A1:B2)", "apple3Pear5"),
+        ("PROPER(\"o'neil mc-donald 2nd ÉCOLE\")", "O'Neil Mc-Donald 2Nd École"),
+        ("SEARCH(\"N\",\"Statements\")", "8"),
+        ("SEARCH(\"e\",\"Statements\",6)", "7"),
+        ("SEARCH(\"m?n\",\"Statements\")", "6"),
+        ("SEARCH(\"a*t\",\"xx abc t\")", "4"),
+        ("SEARCH(\"q\",\"abc\")", "#VALUE!"),
+        ("REPLACE(\"abcdefghijk\",6,5,\"*\")", "abcde*k"),
+        ("REPLACE(\"héllo\",2,1,\"e\")", "hello"),
+        ("EXACT(\"a\",\"A\")", "FALSE"),
+        ("CHAR(65)", "A"),
+        ("CODE(\"Apple\")", "65"),
+        ("UNICODE(\"é\")", "233"),
+        ("UNICHAR(8364)", "€"),
+        ("SUBSTITUTE(\"a-b-c-d\",\"-\",\"+\",2)", "a-b+c-d"),
+        ("SUBSTITUTE(\"a-b\",\"-\",\"+\",5)", "a-b"),
+        ("TEXTBEFORE(\"a/b/c\",\"/\",2)", "a/b"),
+        ("TEXTAFTER(\"a/b/c\",\"/\",-1)", "c"),
+        ("CORREL(A1:A3,B1:B3)", "#DIV/0!"),
+    ])
+}
+
+test "a pattern takes any text and one character" {
+    let cases: [(str, str, bool); 9] = [
+        ("a*c", "abbc", true), ("a*c", "abcd", false), ("*", "", true), ("?", "", false), ("?", "é", true)
+        ("*a*b", "xaxxbab", true), ("~*", "*", true), ("~*", "x", false), ("a?*", "a", false)
+    ]
+    for c in cases { assert fits(c.0, c.1) == c.2 }
+}
+
+test "random numbers stay in range, differ by cell and change when recalculated" {
+    let s = Book.new()
+    for r in 0u32..200 { let _ = s.set(Pos.new(r, 0), .Formula("=RAND()")) }
+    let _ = s.set(at("C1"), .Formula("=AND(MIN(A1:A200)>=0,MAX(A1:A200)<1,ABS(AVERAGE(A1:A200)-0.5)<0.1)"))
+    assert s.shown(at("C1")) == "TRUE"
+    assert s.shown(at("A1")) != s.shown(at("A2"))
+    let before = s.shown(at("A1"))
+    let _ = s.recalc_all()
+    assert s.shown(at("A1")) != before
+}

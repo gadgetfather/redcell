@@ -47,7 +47,7 @@ A misspelt key is refused, not ignored.
 ```
 
 Any edit also takes `sheet`, a sheet's name. Without it, or a name in the range (`Costs!A1`), the first sheet
-is meant. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026-01-31"` a date. Add
+is meant. The [functions](functions.md) are Excel's. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026-01-31"` a date. Add
 `"raw": true` to keep text as it is.
 
 | op | needs | may have |
