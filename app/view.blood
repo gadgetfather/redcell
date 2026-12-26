@@ -68,8 +68,9 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
     let shift = ui.Mods { cmd: true, shift: true }
     v.key(.Char { ch: '+' }, shift, .Do(.ZoomIn))
     v.key(.Char { ch: '=' }, shift, .Do(.ZoomIn))
-    let plain: [(u32, Cmd); 21] = [
-        ('=', .ZoomIn), ('+', .ZoomIn), ('-', .ZoomOut), ('0', .Zoom(100)),
+    let plain: [(u32, Cmd); 23] = [
+        ('k', .Panel(.Link)),
+        ('=', .ZoomIn), ('+', .ZoomIn), ('-', .ZoomOut), ('0', .Zoom(100)), ('4', .Pin),
         ('n', .New), ('o', .Open), ('s', .Save), ('z', .Undo), ('x', .Cut), ('c', .Copy), ('v', .Paste), ('a', .SelectAll), ('f', .Find),
         ('b', .Bold), ('i', .Italic), ('u', .Underline), ('p', .Print), ('y', .Redo), ('t', .NewTab), (']', .MoreDecimals), ('[', .FewerDecimals),
     ]
@@ -102,10 +103,10 @@ priv fn split(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str) {
     x += 17.0
 }
 
-fn format_name(s: calc.Style) -> str {
+fn format_name(b: calc.Book, s: calc.Style) -> str {
     match s.format {
         .General => "Automatic", .Number => "Number", .Currency => "Currency", .Percent => "Percent"
-        .Date => "Date", .Time => "Time", .DateTime => "Date and time", .Code => "Custom"
+        .Date => "Date", .Time => "Time", .DateTime => "Date and time", .Code => calc.KINDS[b.kind_of(s)]
     }
 }
 
@@ -143,8 +144,8 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         icon(mut v, c, mut x, "undo", "Undo", "arrow.counterclockwise", .Do(.Undo))
         icon(mut v, c, mut x, "redo", "Redo", "arrow.clockwise", .Do(.Redo))
         split(mut v, c, mut x, "s2")
-        tool(mut v, c, mut x, "format", "${format_name(look)} \u{25BE}", if w < 700.0 { 100.0 } else { 118.0 }, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y }))
-        if w >= 700.0 {
+        tool(mut v, c, mut x, "format", "${format_name(s.doc.book, look)} \u{25BE}", if w < 700.0 { 100.0 } else { 118.0 }, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y }))
+        if w >= 800.0 {
             tool(mut v, c, mut x, "less", ".0", 28.0, false, 0, .Do(.FewerDecimals))
             tool(mut v, c, mut x, "more", ".00", 32.0, false, 0, .Do(.MoreDecimals))
         }
@@ -152,7 +153,7 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         tool(mut v, c, mut x, "bold", "B", 28.0, look.bold, ui.FACE_BOLD, .Do(.Bold))
         tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ITALIC, .Do(.Italic))
         tool(mut v, c, mut x, "underline", "U", 28.0, look.underline, 0, .Do(.Underline))
-        if w >= 940.0 {
+        if w >= 960.0 {
             tool(mut v, c, mut x, "font", "${if look.font == 0 { "Font" } else { shorten(s.doc.book.font_at(look.font), 14) }} \u{25BE}", if look.font == 0 { 54.0 } else { 118.0 }, is_open(s, .Font), 0, .Menu(MenuAt { kind: .Font, x, y }))
         }
         tool(mut v, c, mut x, "size", "${if look.size == 0 { 10u32 } else { look.size }} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y }))
@@ -160,11 +161,12 @@ priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
         tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y }))
         tool(mut v, c, mut x, "border", "Borders \u{25BE}", 76.0, is_open(s, .Border), 0, .Menu(MenuAt { kind: .Border, x, y }))
         tool(mut v, c, mut x, "align", "Align \u{25BE}", 60.0, is_open(s, .Align), 0, .Menu(MenuAt { kind: .Align, x, y }))
-        if w >= 820.0 {
+        if w >= 740.0 {
             split(mut v, c, mut x, "s4")
-            tool(mut v, c, mut x, "filter", "Filter", 50.0, s.sheet().filter.is_some(), 0, .Do(.Filter))
-            tool(mut v, c, mut x, "find", "Find", 44.0, s.panel is .Find, 0, .Do(.Find))
+            tool(mut v, c, mut x, "insert", "Insert \u{25BE}", 62.0, is_open(s, .Insert), 0, .Menu(MenuAt { kind: .Insert, x, y }))
+            tool(mut v, c, mut x, "data", "Data \u{25BE}", 54.0, is_open(s, .Data) || s.sheet().filter.is_some(), 0, .Menu(MenuAt { kind: .Data, x, y }))
         }
+        if w >= 860.0 { tool(mut v, c, mut x, "find", "Find", 44.0, s.panel is .Find, 0, .Do(.Find)) }
     }
 }
 
@@ -179,13 +181,14 @@ priv fn draw_bar(s: State, mut v: ui.View<Msg>, c: Colors) {
         v.on_key(.Enter, ui.Mods {}, .JumpGo)
         let rule = v.style(ui.Style { bg: .Some(c.edge) })
         v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: rule })
-        let fx = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.aligned(13.0, ITALIC, .Center) })
-        v.text_box("fx", "fx", .Fixed(24.0), .Hug, fx)
+        let listed = s.panel is .Functions
+        let fx = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(0.0, 0.0), color: .Some(if listed { c.accent } else { c.muted }), bg: .Some(c.page), hover_bg: .Some(c.hover), font: ui.Font.aligned(13.0, ITALIC, .Center) })
+        v.button_box("fx", "fx", .Fixed(24.0), .Fixed(24.0), fx, .Do(.Panel(.Functions)))
         // An empty field shows its name, which must not look like something typed.
         let st = v.style(ui.Style { bg: .Some(c.page), color: .Some(if s.field.value.is_empty() { c.muted } else { c.text }), font: ui.Font.sized(13.0, 0), pad: ui.Insets.xy(4.0, 0.0) })
         let hint = if s.doc.book.filled_by(s.cursor) is .Some(p) { "Filled by the formula in ${p.name()}" } else { "Formula" }
         v.text_field("formula", hint, s.field, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: st }, { move ch => .Field(ch, true) })
-        editor_keys(mut v, false, false)
+        editor_keys(s, mut v, false, false)
     }
 }
 
@@ -224,6 +227,8 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>, c: Colors) {
                 color: .Some(if on { c.accent } else { c.text }), bg: .Some(if on { c.page } else { c.panel }), hover_bg: .Some(if on { c.page } else { c.hover })
             })
             v.col_at("tab", t.to_u64(), ui.Box { w: .Hug, h: .Fixed(25.0), max_w: 180.0, style: st }) { mut v => v.text("name", name, ui.StyleId.none()) }
+            // So that VoiceOver and the keyboard can press it too.
+            v.on_click(.Tab(t))
             v.on_input({ move e =>
                 match e.kind {
                     .Down { button, clicks } => {
@@ -300,16 +305,16 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             // The window library puts Undo, Redo, Cut, Copy, Paste and Select All above these.
             act("Paste values", "\u{21E7}\u{2318}V", .PasteValues), act("Paste styles", "", .PasteStyles), gap()
             act("Clear content", "\u{232B}", .Clear), act("Clear content and style", "", .ClearAll), gap()
-            act("Find and replace", "\u{2318}F", .Find)
+            act("Pin reference with $$", "\u{2318}4", .Pin), act("Find and replace", "\u{2318}F", .Find)
         ]
         .Insert => [
             act("Row above", "", .RowAbove), act("Row below", "", .RowBelow), act("Column before", "", .ColBefore), act("Column after", "", .ColAfter), act("Sheet", "\u{2318}T", .NewTab), gap()
             act("Column chart", "", .Chart(.Column)), act("Bar chart", "", .Chart(.Bar)), act("Line chart", "", .Chart(.Line)), act("Area chart", "", .Chart(.Area)), act("Pie chart", "", .Chart(.Pie)), act("Scatter chart", "", .Chart(.Scatter)), gap()
-            act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
+            act("Function\u{2026}", "", .Panel(.Functions)), act("Link\u{2026}", "\u{2318}K", .Panel(.Link)), act("Comment\u{2026}", "\u{21E7}\u{2318}K", .Panel(.Comment)), act("Pivot table\u{2026}", "", .Panel(.Pivot))
         ]
         .Data => [
-            act("Sort A to Z", "", .SortUp), act("Sort Z to A", "", .SortDown)
-            Item { on: s.sheet().filter.is_some(), ..act("Filter", "", .Filter) }, gap()
+            act("Sort A to Z", "", .SortUp), act("Sort Z to A", "", .SortDown), act("Sort by several columns\u{2026}", "", .Panel(.Sort)), gap()
+            Item { on: s.sheet().filter.is_some(), ..act("Filter", "", .Filter) }, act("Filter by rules\u{2026}", "", .Panel(.Filter)), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight)), act("Input rules\u{2026}", "", .Panel(.Input))
         ]
         .View => [
@@ -342,6 +347,8 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             out.push(Item { on: page.turn is .Sideways, ..act("Landscape", "", .Turn(.Sideways)) })
             out.push(gap())
             out.push(Item { on: page.fit, ..act("Fit all columns on one page", "", .FitWidth) })
+            out.push(gap())
+            out.push(act("Margins, headers and more\u{2026}", "", .Panel(.Page)))
             out
         }
         .Help => [act("Keyboard shortcuts", "", .Shortcuts), gap(), act("Buy the maker a coffee\u{2026}", "", .Support)]
@@ -349,14 +356,15 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
             Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
             act("More decimals", "\u{2318}]", .MoreDecimals), act("Fewer decimals", "\u{2318}[", .FewerDecimals), gap()
-            under("Number", .Format), under("Font", .Font), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
+            under("Number", .Format), under("Font", .Font), under("Text size", .Size), under("Text color", .Ink), under("Fill color", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight))
         ]
         .Format => [
             Item { on: look.format is .General, ..act("Automatic", "", .Format(.General)) }, Item { on: look.format is .Number, ..act("Number", "1,234.50", .Format(.Number)) }
             Item { on: look.format is .Percent, ..act("Percent", "12%", .Format(.Percent)) }, gap()
             act("Dollar", "$$", .Currency('$')), act("Euro", "\u{20AC}", .Currency(0x20AC)), act("Pound", "\u{A3}", .Currency(0xA3)), act("Rupee", "\u{20B9}", .Currency(0x20B9)), act("Yen", "\u{A5}", .Currency(0xA5)), gap()
-            Item { on: look.format is .Date, ..act("Date", "2026-12-26", .Format(.Date)) }, Item { on: look.format is .Time, ..act("Time", "14:30:00", .Format(.Time)) }, Item { on: look.format is .DateTime, ..act("Date and time", "", .Format(.DateTime)) }
+            Item { on: look.format is .Date, ..act("Date", "2026-12-26", .Format(.Date)) }, Item { on: look.format is .Time, ..act("Time", "14:30:00", .Format(.Time)) }, Item { on: look.format is .DateTime, ..act("Date and time", "", .Format(.DateTime)) }, gap()
+            act("More formats\u{2026}", "", .Panel(.Number))
         ]
         .Size => {
             let out: Vec<Item> = []
@@ -383,11 +391,13 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
                 let rgb: Option<u32> = .Some(p.1)
                 out.push(Item { on: now == rgb, swatch: rgb, ..act(p.0, "", if fill { .Fill(rgb) } else { .Ink(rgb) }) })
             }
+            out.push(gap())
+            out.push(act("More colors\u{2026}", "", .Panel(if fill { .Fill } else { .Ink })))
             out
         }
         .Border => [
             act("All borders", "", .Border(.All)), act("Outside", "", .Border(.Outside)), act("Top", "", .Border(.Top)), act("Bottom", "", .Border(.Bottom))
-            act("Left", "", .Border(.Left)), act("Right", "", .Border(.Right)), gap(), act("No borders", "", .Border(.None))
+            act("Left", "", .Border(.Left)), act("Right", "", .Border(.Right)), gap(), act("No borders", "", .Border(.None)), gap(), act("Line and color\u{2026}", "", .Panel(.Border))
         ]
         .Align => [
             Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
@@ -404,7 +414,13 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             if !cols && !rows { out.pop() ?? gap(); out.push(gap()) }
             if !rows { out.push(act("Insert column before", "", .ColBefore)); out.push(act("Insert column after", "", .ColAfter)); out.push(act(if s.area.cols() > 1 { "Delete columns" } else { "Delete column" }, "", .DeleteCols)) }
             if cols && !rows { out.push(act("Hide", "", .HideCols)) }
-            if !cols && !rows { out.push(gap()); out.push(act(if s.doc.comment_at(s.cursor).is_some() { "Edit comment\u{2026}" } else { "Add comment\u{2026}" }, "", .Panel(.Comment))) }
+            if !cols && !rows {
+                out.push(gap())
+                out.push(act(if s.doc.comment_at(s.cursor).is_some() { "Edit comment\u{2026}" } else { "Add comment\u{2026}" }, "", .Panel(.Comment)))
+                let link = s.doc.link_at(s.cursor)
+                if link.is_some() { out.push(act("Open link", "", .OpenLink)) }
+                out.push(act(if link.is_some() { "Edit link\u{2026}" } else { "Add link\u{2026}" }, "", .Panel(.Link)))
+            }
             out.push(gap())
             out.push(act("Sort A to Z", "", .SortUp))
             out.push(act("Sort Z to A", "", .SortDown))
@@ -421,6 +437,10 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Filter => {
             let out: Vec<Item> = []
             if s.filter is .Some(f) {
+                out.push(act("Sort A to Z", "", .SortTable { col: f.col, down: false }))
+                out.push(act("Sort Z to A", "", .SortTable { col: f.col, down: true }))
+                out.push(act("Filter by rules\u{2026}", "", .RuleFor(f.col)))
+                out.push(gap())
                 let all = f.on.all({ x => x })
                 out.push(Item { label: "Show all", on: all, msg: .Tick(.None) })
                 out.push(gap())
@@ -490,7 +510,7 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
 priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .None => "" }
+    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .Fill => "Fill color", .Ink => "Text color", .Border => "Borders", .Page => "Page setup", .Link => "Link", .None => "" }
     v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
             v.text("title", name, title)
@@ -505,6 +525,14 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
                 .Pivot => draw_pivot_panel(s, mut v, c)
                 .Chart => draw_chart_panel(s, mut v, c)
                 .Comment => draw_comment_panel(s, mut v, c)
+                .Functions => draw_function_panel(s, mut v, c)
+                .Filter => draw_filter_panel(s, mut v, c)
+                .Sort => draw_sort_panel(s, mut v, c)
+                .Number => draw_number_panel(s, mut v, c)
+                .Fill | .Ink => draw_color_panel(s, mut v, c)
+                .Border => draw_border_panel(s, mut v, c)
+                .Page => draw_page_panel(s, mut v, c)
+                .Link => draw_link_panel(s, mut v, c)
                 .None => {}
             }
         }
@@ -514,12 +542,34 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
 priv fn draw_find_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     v.field("find", "Find", s.find.text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.find.text) }, { move t => .FindText(t) })
     v.on_key(.Enter, ui.Mods {}, .FindNext)
+    v.on_key(.Enter, ui.Mods { shift: true }, .FindBack)
     v.field("with", "Replace with", s.with, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.with) }, { move t => .WithText(t) })
+    let several = s.doc.visible_tabs().len() > 1
+    if several { choices(mut v, c, "where", 2, [Pick { label: "Every sheet", on: !s.find_here, msg: .FindHere(false) }, Pick { label: "This sheet", on: s.find_here, msg: .FindHere(true) }]) }
     tick(mut v, c, "case", "Match case", s.find.match_case, .FindCase)
+    tick(mut v, c, "whole", "Whole cell only", s.find.whole_cell, .FindWhole)
+    tick(mut v, c, "formulas", "Look in formulas", s.find.formulas, .FindFormulas)
     let st = ui.kit.ButtonStyle { fill: true }
+    let plain = ui.kit.ButtonStyle { kind: .Secondary, fill: true }
     ui.kit.button(mut v, "next", "Find next", st, theme_of(s.dark), .FindNext)
-    ui.kit.button(mut v, "one", "Replace", st, theme_of(s.dark), .ReplaceOne)
-    ui.kit.button(mut v, "all", "Replace all", st, theme_of(s.dark), .ReplaceAll)
+    ui.kit.button(mut v, "back", "Find previous", plain, theme_of(s.dark), .FindBack)
+    ui.kit.button(mut v, "one", "Replace", plain, theme_of(s.dark), .ReplaceOne)
+    ui.kit.button(mut v, "all", if several && !s.find_here { "Replace on every sheet" } else { "Replace all" }, plain, theme_of(s.dark), .ReplaceAll)
+    if s.find.text.is_empty() { return }
+    let n = s.hits.len()
+    section(mut v, c, if n == 0 { "Nothing found" } else if n == 1 { "1 cell" } else { "$n cells" })
+    for i in 0..std.num.min(n, 100) {
+        let p = s.hits[i]
+        let on = p == s.cursor
+        let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(if on { c.accent } else { c.edge }), radius: 6.0, hover_bg: .Some(c.hover) })
+        let text = if s.find.formulas { s.doc.book.content(p).input() } else { s.doc.shown(p) }
+        v.col_at("hit", i, ui.Box { w: .Fill, h: .Fixed(40.0), justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Form(.Show(calc.Area.of(p, p))))
+            v.text_box("text", calc.cut(text.replace("\n", " "), 12.5, PANEL_W - 60.0), .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, 0) }))
+            v.text_box("where", calc.cut(if several { "${s.doc.book.tab_name(p.tab())}, ${p.name()}" } else { p.name() }, 11.5, PANEL_W - 60.0), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
+        }
+    }
+    if n > 100 { v.text_box("more", "and ${n - 100} more", .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.5, 0) })) }
 }
 
 /// An empty field shows what belongs in it, in a quieter colour.
@@ -547,7 +597,7 @@ fn section(mut v: ui.View<Msg>, c: Colors, title: str) {
 }
 
 /// One of a few things to choose from.
-struct Pick { label: str, on: bool, msg: Msg }
+struct Pick { label: str, on: bool, msg: Msg, ink: Option<u32> = .None }
 
 /// Buttons in rows, for picking one or some of a few things.
 fn choices(mut v: ui.View<Msg>, c: Colors, key: str, across: u64, list: Vec<Pick>) {
@@ -560,7 +610,7 @@ fn choices(mut v: ui.View<Msg>, c: Colors, key: str, across: u64, list: Vec<Pick
                 let on = list[k].on
                 let st = v.style(ui.Style {
                     radius: 6.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.edge }), font: ui.Font.aligned(12.5, if on { ui.FACE_MEDIUM } else { 0 }, .Center)
-                    color: .Some(if on { c.accent } else { c.text }), bg: .Some(if on { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover)
+                    color: .Some(if list[k].ink is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else if on { c.accent } else { c.text }), bg: .Some(if on { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover)
                 })
                 v.button_box("c$k", list[k].label, .Fixed(w), .Fixed(28.0), st, list[k].msg.clone())
             }

@@ -13,6 +13,7 @@ redcell find book.xlsx invoice
 redcell set book.xlsx A1=5 'B1==A1*2'       # everything after the first = is what you would type
 redcell edit book.xlsx edits.json --out new.xlsx
 redcell convert book.xlsx book.md
+redcell functions lookup                    # functions for formulas, with their arguments
 ```
 
 Formats, by file ending: `.xlsx`, `.csv`, `.tsv`, `.json`, `.redcell`, `.xls`, `.ods` and Apple `.numbers` for reading, and `.md` for writing. The best one
@@ -32,7 +33,7 @@ Read the file again before each round of edits, since the person may have saved 
 ## MCP server
 
 `redcell mcp` serves the same work as tools over standard input and output: `info`, `read`, `find`,
-`edit` and `convert`.
+`functions`, `edit` and `convert`.
 
 ```json
 {"mcpServers": {"redcell": {"command": "/Applications/Redcell.app/Contents/Helpers/redcell", "args": ["mcp"]}}}
@@ -65,7 +66,7 @@ cells, the others have a `filledBy` with the name of that cell.
 |---|---|---|
 | `set` | `cell` or `range` with `value`; or `range` with `values` (rows); or `cells` (`{"A1": 5}`) | `raw` |
 | `clear` | `range` | |
-| `format` | `range` | `bold` `italic` `underline` `strike` `wrap` `size` `font` `decimals` `fill` `color` `align` `valign` `format` `currency` `border` `borderColor` |
+| `format` | `range` | `bold` `italic` `underline` `strike` `wrap` `size` `font` `decimals` `fill` `color` `align` `valign` `format` `currency` `border` `borderColor` `borderLine` (`thin` `medium` `thick` `double` `dashed` `dotted`) |
 | `insertRows` `deleteRows` | `at` (row number) | `count` |
 | `insertColumns` `deleteColumns` | `at` (letters) | `count` |
 | `addSheet` | | `name` |
@@ -77,14 +78,15 @@ cells, the others have a `filledBy` with the name of that cell.
 | `merge` `unmerge` | `range` | |
 | `fill` | `from`, `to` (contains `from`) | |
 | `sort` | `range`, `by` (a column, or a list of `{"column", "descending"}`) | `header` `descending` |
-| `filter` | `range` | `show` or `hide`: `{"Column": ["text"]}` |
+| `filter` | `range` | `show` or `hide`: `{"Column": ["text"]}`; `rules`: a list of `{"column", "when"}` with what `highlight` takes; `match`: `all` or `any` |
 | `clearFilter` | | |
-| `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
+| `replace` | `find`, `with` | `range` `everySheet` `matchCase` `wholeCell` `formulas` |
 | `freeze` | | `rows` `columns` |
 | `comment` | `cell`, `text` (empty takes it away) | `author` |
-| `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth`, for PDFs and printing |
+| `link` | `cell`, `to`: a web or mail address or cells such as `Sheet2!A1`, empty to remove | `text` (what the cell says) |
+| `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth` `scale` (percent) `margins` (`{"top": 72, "right": 36, "bottom": 72, "left": 36}` in points) `header` `footer` (`{"left": "", "middle": "{page} of {pages}", "right": "{date}"}`, also `{sheet}` `{file}` `{time}`) `area` (the only cells to print), for PDFs and printing. What you leave out stays |
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
-| `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `x` `y` `width` `height` |
+| `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `shares` (100%) `labelAxis` `valueAxis` (names) `min` `max` `gridlines` `values` (write each number) `legend`: `none` `top` `right` `bottom` `colors` `x` `y` `width` `height` |
 | `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |
 | `highlight` | `range`, `when` | as in [the format](format.md#highlights) |
 | `inputRule` | `range`, `accept` | as in [the format](format.md#input-rules) |

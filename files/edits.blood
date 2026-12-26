@@ -3,7 +3,7 @@
 namespace files
 
 /// The edits, in a few lines, for an agent that has not read `docs/agents.md`.
-pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when: greater|less|between|equal|contains|blank|duplicate|scale, value, to, text, fill, color, bold}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
+pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range or everySheet: true}. freeze {rows, columns}. size {row or column, to, size, hidden}. page {paper: A4|Letter|A3|A5|Legal|Tabloid, orientation: portrait|landscape, fitWidth, scale: percent, margins: {top, right, bottom, left} in points, header and footer: {left, middle, right} with words such as {page} {pages} {date} {sheet} {file} in braces, area: the only cells to print}. link {cell, to: a web or mail address or cells such as Sheet2!A1, text: what the cell says; an empty to removes it}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
 
 /// What a document holds, in one JSON object: its sheets, how far each is used, and what it lost.
 pub fn describe(d: calc.Doc) -> str {
@@ -34,7 +34,7 @@ pub fn describe(d: calc.Doc) -> str {
     let errors: Vec<str> = []
     for tab in d.book.tabs() {
         d.book.each_used(calc.Area.all(tab)) { p =>
-            if errors.len() < 100 && d.book.value(p) is .Err(e) { errors.push("${d.area_text(calc.Area.of(p, p), std.u32.MAX)}: ${e.text()}") }
+            if errors.len() < 100 && d.book.value(p) is .Err(e) { errors.push("${d.area_text(calc.Area.of(p, p), std.u32.MAX)}: ${e.text()} ${d.explain(p) ?? ""}") }
         }
     }
     if !errors.is_empty() { o.key("errors"); list(mut o, errors) }
@@ -71,7 +71,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             let shown = d.shown(p)
             let plain = v.show_as(calc.Style {})
             let from = d.book.filled_by(p)
-            if !full || (from.is_none() && d.comment_at(p).is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
+            if !full || (from.is_none() && d.comment_at(p).is_none() && d.link_at(p).is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
                 if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
                 continue
             }
@@ -81,7 +81,9 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             o.near("value")
             if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
             if content is .Formula(src) { o.str("formula", src) }
+            if d.explain(p) is .Some(why) { o.str("why", why) }
             if d.comment_at(p) is .Some(c) { o.str("comment", c.text) }
+            if d.link_at(p) is .Some(to) { o.str("link", to) }
             if from is .Some(q) { o.str("filledBy", q.name()) }
             if shown != plain { o.str("shown", shown) }
             o.b.push_byte('}')
@@ -179,7 +181,7 @@ priv fn keys_of(op: str) -> str {
     match op {
         "set" => "cell range value values cells raw"
         "clear" | "merge" | "unmerge" | "clearHighlights" | "clearInputRules" => "range!"
-        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign format currency border borderColor"
+        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign format currency border borderColor borderLine"
         "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => "at! count"
         "addSheet" => "name"
         "renameSheet" => "name!"
@@ -187,15 +189,16 @@ priv fn keys_of(op: str) -> str {
         "moveSheet" => "to!"
         "fill" => "from! to!"
         "sort" => "range! header by! descending"
-        "filter" => "range! show hide"
-        "replace" => "find! with! range matchCase wholeCell formulas"
+        "filter" => "range! show hide rules match"
+        "replace" => "find! with! range matchCase wholeCell formulas everySheet"
         "freeze" => "rows columns"
         "size" => "row column to size hidden"
         "comment" => "cell! text! author"
-        "page" => "paper orientation fitWidth"
-        "chart" => "range! kind! labels title stacked x y width height"
+        "link" => "cell! to! text"
+        "page" => "paper orientation fitWidth scale margins header footer area"
+        "chart" => "range! kind! labels title stacked x y width height shares labelAxis valueAxis min max gridlines values legend colors"
         "pivot" => "range! rows! columns value! summary name"
-        "highlight" => "range! when! value to text low high fill color bold"
+        "highlight" => "range! when! value to text count percent period formula low high fill color bold italic underline strike"
         "inputRule" => "range! accept! items from min max message"
         _ => ""
     }
@@ -260,7 +263,9 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
                     "none" => .None, "all" => .All, "outside" => .Outside, "top" => .Top, "bottom" => .Bottom, "left" => .Left, "right" => .Right
                     _ => fail Error.Refused("\"border\" is one of none, all, outside, top, bottom, left and right.")
                 }
-                let _ = d.border(a, edges, color(e, "borderColor") ?? 0x808080)
+                let line = text(e, "borderLine")
+                let kind = if line.is_empty() { calc.LineKind.Thin } else { line_kind(line) ?? fail Error.Refused("\"borderLine\" is one of thin, medium, thick, double, dashed, mediumDashed, dotted and dashDot.") }
+                let _ = d.border(a, edges, calc.Border { rgb: color(e, "borderColor") ?? 0x808080, kind })
             }
         }
         "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => {
@@ -322,13 +327,18 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
                     f.hidden.push((col, hidden))
                 }
             }
+            f.any = text(e, "match") == "any"
+            each<Error>(e, "rules", { k =>
+                let Some(when) = read_when(k)? else { fail Error.Refused("\"when\" is not a condition Redcell knows.") }
+                f.rules.push(calc.FilterRule { col: column_in(d, f.area, text(k, "column"))?, when })
+            })?
             let _ = d.set_filter(a.tab(), .Some(f))
         }
         "clearFilter" => { let _ = d.set_filter(find_area(d, "", sheet)?.tab(), .None) }
         "replace" => {
             let q = calc.Query { text: text(e, "find"), match_case: yes(e, "matchCase"), whole_cell: yes(e, "wholeCell"), formulas: yes(e, "formulas") }
             done(!q.text.is_empty(), "\"find\" is empty.")?
-            let places = d.find(find_area(d, text(e, "range"), sheet)?, q)
+            let places = if yes(e, "everySheet") { d.find_everywhere(q) } else { d.find(find_area(d, text(e, "range"), sheet)?, q) }
             let _ = d.replace(places, q, text(e, "with"))
         }
         "freeze" => {
@@ -342,12 +352,23 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
             let at = find_area(d, text(e, "cell"), sheet)?.first()
             let _ = d.set_comment(calc.Comment { at, text: text(e, "text"), author: text(e, "author") })
         }
+        "link" => {
+            let at = find_area(d, text(e, "cell"), sheet)?.first()
+            let to = text(e, "to")
+            if !text(e, "text").is_empty() { let _ = d.put_all([(at, .Text(text(e, "text")))]) }
+            if to.is_empty() { let _ = d.set_link(at, .None) } else {
+                let link = d.link_from(to, at.tab())
+                done(link.is_some(), "A link is a web address, a mail address, or cells such as Sheet2!A1.")?
+                let _ = d.set_link(at, link)
+            }
+        }
         "page" => {
             let tab = find_area(d, "", sheet)?.tab()
             let s = d.layout(tab)
-            s.page = page_of(e)
+            s.page = page_of(d, e, s.page, tab)
             let name = text(e, "paper")
             done(name.is_empty() || std.text.lower(name) == "automatic" || !(s.page.paper is .Auto), "Paper is A3, A4, A5, Letter, Legal, Tabloid or automatic.")?
+            done(s.page.area.is_some() || text(e, "area").is_empty(), "The area to print is cells such as A1:D20.")?
             let _ = d.set_sheet(tab, s, calc.Area.of(calc.Pos.on(tab, 0, 0), calc.Pos.on(tab, 0, 0)))
         }
         "size" => {
@@ -370,9 +391,10 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
             let Some(k) = kind else { fail Error.Refused("\"kind\" is one of column, bar, line, area, pie and scatter.") }
             let new = d.new_chart(a, k)
             if e.get("labels").is_some() { new.labels = .Some(find_area(d, text(e, "labels"), sheet)?) }
+            chart_options(mut new, e)
             let s = d.layout(a.tab())
             s.charts.push(calc.Chart {
-                title: text(e, "title"), stacked: yes(e, "stacked"), x: number(e, "x") ?? new.x, y: number(e, "y") ?? new.y
+                title: text(e, "title"), stacked: yes(e, "stacked") || new.shares, x: number(e, "x") ?? new.x, y: number(e, "y") ?? new.y
                 w: std.num.clamp(number(e, "width") ?? new.w, 80.0, 5000.0), h: std.num.clamp(number(e, "height") ?? new.h, 60.0, 5000.0)
                 ..new.clone()
             })

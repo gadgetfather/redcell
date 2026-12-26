@@ -482,6 +482,8 @@ priv struct Parser {
     names: Vec<(str, u32)> = []
     kept: u32 = 0
     given: Vec<str> = []
+    /// What the parser stopped at, where it knows more than the place.
+    about: str = ""
     out: Program = Program {}
 }
 
@@ -499,6 +501,62 @@ pub fn compile(src: str, tabs: Vec<str>, home: u32) -> Program {
     if failed is .Some(e) { return Program { ops: [Op.Err(e)], refused: .Some(e) } }
     p.out.spreads = spreads(p.out)
     move p.out
+}
+
+priv fn name_error(mut p: Parser, name: str) -> Error { p.about = name.clone(); .Name }
+
+/// Why a formula with its leading `=` can't be worked out, for a person, or nothing if it can.
+pub fn trouble(src: str, tabs: Vec<str>, home: u32) -> Option<str> {
+    let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: tabs.clone(), home }
+    let kind: Error = match try_parse(mut p) { .Err(e) => e, .Ok(_) => { if peek(mut p) == 0 && p.at >= p.s.len() { return .None }; .Syntax } }
+    if kind is .Num { return .Some("One of its numbers is too large.") }
+    if kind is .Name {
+        let near = nearest_name(p.about)
+        return .Some("Redcell doesn't know \u{201C}${p.about}\u{201D}.${if near.is_empty() { " Text needs quotation marks." } else { " Did you mean $near?" }}")
+    }
+    if !p.about.is_empty() { return .Some(p.about) }
+    let quotes: u64 = 0
+    let open: i64 = 0
+    for b in p.s { if b == '"' { quotes += 1 } else if quotes % 2 == 0 { if b == '(' { open += 1 } else if b == ')' { open -= 1 } } }
+    if quotes % 2 == 1 { return .Some("A quotation mark is missing at the end of a text.") }
+    let rest = std.bytes.to_str(p.s.view_of()[std.num.min(p.at, p.s.len())..]) ?? ""
+    rest = rest.trim().clone()
+    if open > 0 && rest.is_empty() { return .Some(if open == 1 { "A closing bracket is missing." } else { "$open closing brackets are missing." }) }
+    if rest.is_empty() { return .Some("Something is missing at the end.") }
+    if open < 0 && rest.starts_with(")") { return .Some("There is a closing bracket too many.") }
+    if rest.starts_with(";") { return .Some("Values are separated by commas here, not by semicolons.") }
+    if rest.starts_with("\u{201C}") || rest.starts_with("\u{201D}") { return .Some("Text needs straight quotation marks, like \"this\".") }
+    .Some("Redcell can't make sense of it from \u{201C}${cut_words(rest)}\u{201D} on.")
+}
+
+priv fn cut_words(t: str) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for c in t.chars() { if n == 24 { out.push("\u{2026}"); break }; out.push_char(c); n += 1 }
+    out
+}
+
+/// The function whose name differs least, if it differs by little.
+priv fn nearest_name(name: str) -> str {
+    let best: (u64, str) = (if name.len() < 4 { 2 } else { 3 }, "")
+    for f in FUNCTIONS { let d = distance(name, f.name); if d < best.0 { best = (d, f.name.clone()) } }
+    best.1
+}
+
+/// How many letters have to be added, dropped or changed to turn one word into the other.
+priv fn distance(a: str, b: str) -> u64 {
+    let row: Vec<u64> = []
+    for j in 0..b.len() + 1 { row.push(j) }
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let next = std.num.min(std.num.min(row[j] + 1, row[j + 1] + 1), corner + (if a.byte(i) == b.byte(j) { 0u64 } else { 1 }))
+            corner = row[j + 1]
+            row[j + 1] = next
+        }
+    }
+    row[b.len()]
 }
 
 /// The names that `LET` gives anywhere in a formula, in upper case.
@@ -613,6 +671,8 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
         p.at += 1
     } else if b == '"' {
         parse_text(mut p)?
+    } else if is_digit(b) && scan_rows(p.s, p.at).is_some() {
+        parse_name(mut p)?
     } else if is_digit(b) || b == '.' {
         parse_number(mut p)?
     } else if b == '{' {
@@ -758,6 +818,11 @@ priv fn parse_name(mut p: Parser) fails { Error } {
         qualified = true
         p.at = found.1
     }
+    if scan_rows(p.s, p.at) is .Some((a, b)) {
+        p.at = b.end
+        p.out.ops.push(if tab == NO_TAB { .Err(.Ref) } else { .Area(Area.of(Pos.on(tab, a.row ?? 0, a.col), Pos.on(tab, b.row ?? 0, b.col))) })
+        return
+    }
     if scan_ref(p.s, p.at, true) is .Some(a) {
         let ranged = a.end < p.s.len() && p.s[a.end] == ':'
         let to: Option<RefToken> = if ranged { scan_ref(p.s, a.end + 1, true) } else { .None }
@@ -789,7 +854,7 @@ priv fn parse_name(mut p: Parser) fails { Error } {
             let known = p.names[p.names.len() - 1 - k].clone()
             if known.0 == name { p.out.ops.push(.Kept(known.1)); return }
         }
-        fail .Name
+        fail name_error(mut p, name)
     }
     p.at += 1
     if name == "LET" { return parse_let(mut p)? }
@@ -816,12 +881,16 @@ priv fn parse_name(mut p: Parser) fails { Error } {
             let next = peek(mut p)
             p.at += 1
             if next == ')' { break }
-            if next != ',' { fail .Syntax }
+            if next != ',' { p.at -= 1; fail .Syntax }
         }
     }
     for f in FUNCTIONS {
         if f.name == name {
-            if argc < f.min || argc > f.max { fail .Syntax }
+            if argc < f.min || argc > f.max {
+                let wants = if f.max >= 200 { "at least ${f.min}" } else if f.min == f.max { "${f.min}" } else { "${f.min} to ${f.max}" }
+                p.about = "$name takes $wants ${if wants == "1" || wants == "at least 1" { "value" } else { "values" }}, and here it has $argc."
+                fail .Syntax
+            }
             if first_end == start + 1 && (f.func is .Row | .Column | .Rows | .Columns | .Offset) { as_place(mut p.out.ops, start) }
             if f.func is .Offset | .Indirect { p.out.roves = true }
             if f.func is .Subtotal | .Aggregate { p.out.sees_rows = true }
@@ -829,5 +898,5 @@ priv fn parse_name(mut p: Parser) fails { Error } {
             return
         }
     }
-    fail .Name
+    fail name_error(mut p, name)
 }

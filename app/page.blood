@@ -1,0 +1,120 @@
+/// The panel for how a sheet goes on paper: margins, size, headers and footers, and which cells.
+namespace redcell
+
+/// Margins to pick from, in points, clockwise from the top. The first is what a sheet starts with.
+priv const MARGINS: [(str, f32, f32, f32, f32); 3] = [("Normal", 40.0, 40.0, 58.0, 40.0), ("Narrow", 36.0, 18.0, 36.0, 18.0), ("Wide", 72.0, 72.0, 72.0, 72.0)]
+/// What can stand in a header, and what it is replaced with.
+priv const WORDS: [(str, str); 6] = [("{page}", "page number"), ("{pages}", "number of pages"), ("{date}", "today's date"), ("{time}", "the time now"), ("{sheet}", "name of the sheet"), ("{file}", "name of the file")]
+
+/// Points in the unit that margins are typed in, and its name: inches with American paper, or centimeters.
+priv fn unit(s: State) -> (f64, str) {
+    let k = s.sheet().page.paper
+    let inches = if k is .Auto { std.num.min(s.paper.w, s.paper.h) > 600.0 && std.num.min(s.paper.w, s.paper.h) < 620.0 } else { k is .Letter | .Legal | .Tabloid }
+    if inches { (72.0, "inches") } else { (72.0 / 2.54, "centimeters") }
+}
+
+/// Fills in the fields that hold numbers.
+fn fill_page_form(mut s: State) {
+    let page = s.sheet().page.clone()
+    let m = page.margins ?? calc.Margins {}
+    let one = unit(s).0
+    let list: Vec<str> = []
+    for x in [m.top, m.right, m.bottom, m.left] { let t: str = ""; calc.push_general(mut t, (x.to_f64() / one * 100.0).round() / 100.0); list.push(t) }
+    s.form = Form { edges: list, at: .Some(calc.Pos.on(s.tab, 0, 0)), seen: s.doc.rev, a: if page.scale is .Some(x) { "$x%" } else { "" } }
+}
+
+/// Changes the page while someone types. All of it is one edit, until they do something else.
+priv fn type_page(mut s: State, page: calc.PageSetup) {
+    if page == s.sheet().page { return }
+    let before = s.doc.rev
+    set_page(mut s, page)
+    if s.doc.rev == before { return }
+    if s.typed_at == before { s.doc.join(2) }
+    s.typed_at = s.doc.rev
+    s.form.seen = s.typed_at
+}
+
+fn page_margins(mut s: State, k: u64) {
+    let m = MARGINS[k]
+    let margins: Option<calc.Margins> = if k == 0 { .None } else { .Some(calc.Margins { top: m.1, right: m.2, bottom: m.3, left: m.4 }) }
+    set_page(mut s, calc.PageSetup { margins, ..s.sheet().page.clone() })
+    fill_page_form(mut s)
+}
+
+fn page_edge(mut s: State, k: u64, t: str) {
+    if k >= s.form.edges.len() { return }
+    s.form.edges[k] = t.clone()
+    let Some(x) = axis_end(s, t) else { return }
+    if x < 0.0 { return }
+    let v = std.num.min((x * unit(s).0 * 100.0).round() / 100.0, 1000.0).to_f32()
+    let m = s.sheet().page.margins ?? calc.Margins {}
+    match k { 0 => { m.top = v }, 1 => { m.right = v }, 2 => { m.bottom = v }, _ => { m.left = v } }
+    type_page(mut s, calc.PageSetup { margins: .Some(m), ..s.sheet().page.clone() })
+}
+
+/// A size such as `80` or `80%`. Empty leaves it to the sheet, and one out of reach waits for more digits.
+fn page_scale(mut s: State, t: str) {
+    s.form.a = t.clone()
+    let scale: Option<u32> = .None
+    if !t.trim().is_empty() {
+        let Some(x) = axis_end(s, t.replace("%", "")) else { return }
+        if x < calc.LEAST_SCALE.to_f64() || x > calc.MOST_SCALE.to_f64() { return }
+        scale = .Some(x.round().to_u32())
+    }
+    type_page(mut s, calc.PageSetup { scale, fit: s.sheet().page.fit && scale.is_none(), ..s.sheet().page.clone() })
+}
+
+/// The parts of the header are 0 to 2, and those of the footer 3 to 5.
+fn page_strip(mut s: State, k: u64, t: str) {
+    let page = s.sheet().page.clone()
+    let strip = if k < 3 { page.header.clone() } else { page.footer.clone() ?? calc.Strip {} }
+    match k % 3 { 0 => { strip.left = t.clone() }, 1 => { strip.middle = t.clone() }, _ => { strip.right = t.clone() } }
+    if k < 3 { page.header = strip } else { page.footer = .Some(strip) }
+    type_page(mut s, page)
+}
+
+fn draw_page_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let page = s.sheet().page.clone()
+    section(mut v, c, "Margins in ${unit(s).1}")
+    let list: Vec<Pick> = []
+    let now = page.margins ?? calc.Margins {}
+    for i in 0..MARGINS.len() { let m = MARGINS[i]; list.push(Pick { label: m.0, on: now == calc.Margins { top: m.1, right: m.2, bottom: m.3, left: m.4 }, msg: .Form(.PageMargins(i)) }) }
+    choices(mut v, c, "margins", 3, list)
+    if s.form.edges.len() == 4 {
+        for pair in [(0u64, "Top", 2u64, "Bottom"), (3, "Left", 1, "Right")] {
+            v.row(pair.1, ui.Box { w: .Fill, h: .Fixed(30.0), gap: 6.0, align: .Center }) { mut v =>
+                for one in [(pair.0, pair.1), (pair.2, pair.3)] {
+                    let k = one.0
+                    v.text_box("name$k", one.1, .Fixed(46.0), .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(12.5, 0) }))
+                    input_line(mut v, c, "edge$k", "0", s.form.edges[k], .PageDone, { move t => .Form(.PageEdge(k, t)) })
+                }
+            }
+        }
+    }
+    section(mut v, c, "Size")
+    choices(mut v, c, "size", 2, [
+        Pick { label: "Automatic", on: !page.fit && page.scale.is_none(), msg: .Form(.PageScale("")) }, Pick { label: "Fit the width", on: page.fit, msg: .Do(.FitWidth) }
+    ])
+    input_line(mut v, c, "scale", "Or a size, such as 80%", s.form.a, .PageDone, { move t => .Form(.PageScale(t)) })
+    section(mut v, c, "Header")
+    let foot = page.footer.clone()
+    let texts = [page.header.left.clone(), page.header.middle.clone(), page.header.right.clone()]
+    let places: [str; 3] = ["Left", "Middle", "Right"]
+    for i in 0u64..3 { input_line(mut v, c, "head$i", places[i], texts[i], .PageDone, { move t => .Form(.PageStrip(i, t)) }) }
+    section(mut v, c, "Footer")
+    tick(mut v, c, "usual", "Sheet name and page number", foot.is_none(), .Form(.PageFooter))
+    if foot is .Some(f) {
+        let texts = [f.left.clone(), f.middle.clone(), f.right.clone()]
+        for i in 0u64..3 { input_line(mut v, c, "foot$i", places[i], texts[i], .PageDone, { move t => .Form(.PageStrip(i + 3, t)) }) }
+    }
+    section(mut v, c, "Words to use in them")
+    for w in WORDS {
+        v.row(w.0, ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
+            v.text_box("a", w.0, .Fixed(64.0), .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
+            v.text_box("b", w.1, .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.5, 0) }))
+        }
+    }
+    section(mut v, c, "Print")
+    choices(mut v, c, "area", 2, [Pick { label: "Whole sheet", on: page.area.is_none(), msg: .Form(.PageArea(false)) }, Pick { label: "Selected cells", on: page.area.is_some(), msg: .Form(.PageArea(true)) }])
+    if page.area is .Some(a) { v.text_box("cells", "Only ${s.doc.area_text(a, s.tab)}", .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted) })) }
+}

@@ -106,6 +106,12 @@ fn keep(mut s: State, now: f64) needs { std.sys.Fs, std.sys.Clock } {
     s.keeper.at = now
 }
 
+/// Ends the copies as the window closes. By then its changes are saved, or nobody wants them.
+fn stop_keeping(mut s: State) needs { std.sys.Fs } {
+    if s.keeper.kept { drop_copy(s.keeper, s.keeper.slot) }
+    s.keeper = Keeper {}
+}
+
 /// Whether the loop should wake soon to make a copy.
 fn State.wants_copy(s: State) -> bool { !s.keeper.folder.is_empty() && s.doc.is_changed() && !(s.keeper.kept && s.keeper.change == s.doc.change()) }
 

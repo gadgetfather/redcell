@@ -1,68 +1,6 @@
 /// What spreadsheet formats have in common: format codes, formulas and colors.
 namespace files
 
-/// Gives a style the number format a code stands for. Codes that Redcell's own formats write come
-/// back as those formats, which people can adjust; any other is kept as it is.
-fn apply_code(mut book: calc.Book, mut s: calc.Style, code: str) {
-    s.format = .General
-    s.decimals = 2
-    s.currency = '$'
-    let c = code.trim().replace("\\-", "-").replace("\\ ", " ")
-    if c.is_empty() || std.text.ascii_lower_str(c) == "general" { return }
-    match std.text.ascii_lower_str(c) {
-        "yyyy-mm-dd" => { s.format = .Date; return }
-        "hh:mm:ss" => { s.format = .Time; return }
-        "yyyy-mm-dd hh:mm:ss" => { s.format = .DateTime; return }
-        _ => {}
-    }
-    for symbol in calc.CURRENCIES {
-        let sign: str = ""
-        sign.push_scalar(symbol)
-        for head in ["\"$sign\"", "[$$$sign]", sign.clone(), "\\$sign"] {
-            if c.starts_with(head) && grouped_places(c[head.len()..].clone()) is .Some(n) {
-                s.format = .Currency
-                s.currency = symbol
-                s.decimals = n
-                return
-            }
-        }
-    }
-    if grouped_places(c) is .Some(n) { s.format = .Number; s.decimals = n; return }
-    if c.ends_with("%") {
-        if places(c[0..c.len() - 1].clone(), "0") is .Some(n) { s.format = .Percent; s.decimals = n; return }
-    }
-    s.format = .Code
-    s.code = book.code_of(code)
-}
-
-priv fn grouped_places(c: str) -> Option<u32> { places(c, "#,##0") }
-
-/// How many decimals a code has, if it is `whole` and then only decimals.
-priv fn places(c: str, whole: str) -> Option<u32> {
-    if !c.starts_with(whole) { return .None }
-    let rest: view str = c[whole.len()..]
-    if rest.is_empty() { return .Some(0) }
-    if rest.byte(0) != '.' || rest.len() < 2 || rest.len() > 10 { return .None }
-    for i in 1..rest.len() { if rest.byte(i) != '0' { return .None } }
-    .Some((rest.len() - 1).to_u32())
-}
-
-/// The code for a style's number format, as spreadsheet files write it.
-fn code_of(d: calc.Doc, s: calc.Style) -> str {
-    let zeros: str = if s.decimals > 0 { "." } else { "" }
-    for _i in 0..s.decimals { zeros.push_byte('0') }
-    match s.format {
-        .General => "General"
-        .Number => "#,##0$zeros"
-        .Currency => { let c: str = "\""; c.push_scalar(s.currency); c.push("\"#,##0$zeros"); c }
-        .Percent => "0$zeros%"
-        .Date => "yyyy-mm-dd"
-        .Time => "hh:mm:ss"
-        .DateTime => "yyyy-mm-dd hh:mm:ss"
-        .Code => d.book.code_at(s.code)
-    }
-}
-
 priv fn word_byte(b: u8) -> bool {
     (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '\\' || b >= 128
 }

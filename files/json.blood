@@ -41,6 +41,23 @@ fn Out.num(mut o: Out, name: str, v: f64) { o.near(name); push_num(mut o.b, v) }
 fn Out.yes(mut o: Out, name: str, v: bool) { if v { o.near(name); o.b.push_str("true") } }
 fn Out.color(mut o: Out, name: str, c: Option<u32>) { if c is .Some(rgb) { o.str(name, hex(rgb)) } }
 
+/// A border: its color, with its line if that isn't a thin one.
+fn Out.edge(mut o: Out, name: str, e: Option<calc.Border>) {
+    let Some(x) = e else { return }
+    if x.kind is .Thin { o.str(name, hex(x.rgb)); return }
+    o.near(name)
+    o.b.push_byte('{')
+    o.first = true
+    o.str("color", hex(x.rgb))
+    o.str("line", line_name(x.kind))
+    o.b.push_byte('}')
+    o.first = false
+}
+
+fn line_name(k: calc.LineKind) -> str { for x in calc.LINE_KINDS { if x.0 == k { return x.1.clone() } }; "thin" }
+
+fn line_kind(t: str) -> Option<calc.LineKind> { for x in calc.LINE_KINDS { if x.1 == t { return .Some(x.0) } }; .None }
+
 fn hex(rgb: u32) -> str {
     let b = std.bytes.Bytes.new()
     b.push_byte('#')
@@ -97,10 +114,10 @@ fn write_style(mut o: Out, d: calc.Doc, s: calc.Style) {
     if s.currency != '$' { let c: str = ""; c.push_scalar(s.currency); o.str("currency", c) }
     o.color("fill", s.fill)
     o.color("color", s.ink)
-    o.color("borderTop", s.top)
-    o.color("borderRight", s.right)
-    o.color("borderBottom", s.bottom)
-    o.color("borderLeft", s.left)
+    o.edge("borderTop", s.top)
+    o.edge("borderRight", s.right)
+    o.edge("borderBottom", s.bottom)
+    o.edge("borderLeft", s.left)
     o.b.push_byte('}')
     o.first = false
 }
@@ -189,12 +206,45 @@ priv fn paper_name(k: calc.PaperKind) -> Option<str> {
     .None
 }
 
-/// How a tab goes on paper, which edits describe in the same way as files.
-fn page_of(n: std.json.DocNode) -> calc.PageSetup {
-    let out = calc.PageSetup { fit: yes(n, "fitWidth"), turn: match text(n, "orientation") { "landscape" => .Sideways, "portrait" => .Upright, _ => .Auto } }
-    let name = std.text.lower(text(n, "paper"))
-    for p in calc.PAPERS { if std.text.lower(p.name) == name { out.paper = p.kind } }
+/// How a tab goes on paper, which edits describe in the same way as files. What it leaves out stays as in `old`.
+fn page_of(d: calc.Doc, n: std.json.DocNode, old: calc.PageSetup, tab: u32) -> calc.PageSetup {
+    let out = old.clone()
+    if n.get("fitWidth").is_some() { out.fit = yes(n, "fitWidth") }
+    if n.get("orientation").is_some() { out.turn = match text(n, "orientation") { "landscape" => .Sideways, "portrait" => .Upright, _ => .Auto } }
+    if n.get("paper").is_some() {
+        out.paper = .Auto
+        let name = std.text.lower(text(n, "paper"))
+        for p in calc.PAPERS { if std.text.lower(p.name) == name { out.paper = p.kind } }
+    }
+    if n.get("scale").is_some() { out.scale = if number(n, "scale") is .Some(x) { .Some(std.num.clamp(x.round(), calc.LEAST_SCALE.to_f64(), calc.MOST_SCALE.to_f64()).to_u32()) } else { .None } }
+    if n.get("margins") is .Some(m) {
+        let at = calc.Margins {}
+        out.margins = .None
+        if number(n, "margins") is .Some(x) { let all = points(x); out.margins = .Some(calc.Margins { top: all, right: all, bottom: all, left: all }) }
+        if m.is_object() {
+            out.margins = .Some(calc.Margins {
+                top: points(number(m, "top") ?? at.top.to_f64()), right: points(number(m, "right") ?? at.right.to_f64())
+                bottom: points(number(m, "bottom") ?? at.bottom.to_f64()), left: points(number(m, "left") ?? at.left.to_f64())
+            })
+        }
+    }
+    if n.get("header") is .Some(h) { out.header = strip_of(h) }
+    if n.get("footer") is .Some(f) { out.footer = if f.is_null() { .None } else { .Some(strip_of(f)) } }
+    if n.get("area").is_some() { out.area = d.area_from(text(n, "area"), tab) }
     out
+}
+
+/// A header or footer: its three parts, or a text for the middle.
+priv fn strip_of(n: std.json.DocNode) -> calc.Strip {
+    if n.as_str() is .Some(t) { return calc.Strip { middle: t.clone() } }
+    calc.Strip { left: text(n, "left"), middle: text(n, "middle"), right: text(n, "right") }
+}
+
+priv fn write_strip(mut o: Out, name: str, s: calc.Strip) {
+    o.key(name)
+    o.open('{')
+    for x in [("left", s.left.clone()), ("middle", s.middle.clone()), ("right", s.right.clone())] { if !x.1.is_empty() { o.str(x.0, x.1) } }
+    o.shut('}')
 }
 
 priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
@@ -211,6 +261,16 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
         if paper_name(s.page.paper) is .Some(name) { o.str("paper", name) }
         if !(s.page.turn is .Auto) { o.str("orientation", if s.page.turn is .Sideways { "landscape" } else { "portrait" }) }
         o.yes("fitWidth", s.page.fit)
+        if s.page.scale is .Some(x) { o.num("scale", x.to_f64()) }
+        if s.page.margins is .Some(m) {
+            o.key("margins")
+            o.open('{')
+            for x in [("top", m.top), ("right", m.right), ("bottom", m.bottom), ("left", m.left)] { o.num(x.0, (x.1.to_f64() * 100.0).round() / 100.0) }
+            o.shut('}')
+        }
+        if !s.page.header.is_empty() { write_strip(mut o, "header", s.page.header) }
+        if s.page.footer is .Some(f) { write_strip(mut o, "footer", f) }
+        if s.page.area is .Some(a) { o.str("area", d.area_text(a, tab)) }
         o.shut('}')
     }
     if s.rows.normal != calc.ROW_HEIGHT { o.key("rowHeight"); push_num(mut o.b, s.rows.normal.to_f64()) }
@@ -219,6 +279,20 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
     let looks: Map<u32, u32> = Map.new()
     for item in s.col_looks { looks.insert(item.0, slots.get(item.1) ?? 0) }
     write_axis(mut o, s.cols, looks, false)
+    if !s.links.is_empty() {
+        o.key("links")
+        o.open('[')
+        for l in s.links {
+            o.key("")
+            o.b.push_byte('{')
+            o.first = true
+            o.str("cell", l.at.name())
+            o.str("to", l.to)
+            o.b.push_byte('}')
+            o.first = false
+        }
+        o.shut(']')
+    }
     if !s.comments.is_empty() {
         o.key("comments")
         o.open('[')
@@ -249,8 +323,24 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
         o.b.push_byte('{')
         o.first = true
         for item in f.hidden { strings(mut o, col_name(item.0), item.1) }
-        o.b.push_str("}}")
+        o.b.push_byte('}')
         o.first = false
+        if !f.rules.is_empty() {
+            if f.any { o.str("match", "any") }
+            o.near("rules")
+            o.b.push_byte('[')
+            for i in 0..f.rules.len() {
+                if i > 0 { o.b.push_str(", ") }
+                o.b.push_byte('{')
+                o.first = true
+                o.str("column", col_name(f.rules[i].col))
+                write_when(mut o, f.rules[i].when)
+                o.b.push_byte('}')
+            }
+            o.b.push_byte(']')
+            o.first = false
+        }
+        o.b.push_byte('}')
     }
     if !s.highlights.is_empty() {
         o.key("highlights")
@@ -275,6 +365,21 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
             if !c.title.is_empty() { o.str("title", c.title) }
             o.num("x", c.x); o.num("y", c.y); o.num("width", c.w); o.num("height", c.h)
             o.yes("stacked", c.stacked)
+            o.yes("shares", c.shares)
+            if !c.label_name.is_empty() { o.str("labelAxis", c.label_name) }
+            if !c.value_name.is_empty() { o.str("valueAxis", c.value_name) }
+            if c.low is .Some(v) { o.num("min", v) }
+            if c.high is .Some(v) { o.num("max", v) }
+            if !c.grid { o.near("gridlines"); o.b.push_str("false") }
+            o.yes("values", c.numbers)
+            if !(c.legend is .Auto) { o.str("legend", legend_name(c.legend)) }
+            if !c.inks.is_empty() {
+                let list: Vec<str> = []
+                for i in 0u32..256 {
+                    if c.ink_at(i) is .Some(rgb) { list.push(hex(rgb)) } else if c.inks.any({ k => k.0 > i }) { list.push("") } else { break }
+                }
+                strings(mut o, "colors", list)
+            }
             if c.labels is .Some(a) { o.str("labels", d.area_text(a, tab)) }
             o.near("series")
             o.b.push_byte('[')
@@ -354,6 +459,29 @@ fn col_name(col: u32) -> str {
     s
 }
 
+fn legend_name(k: calc.Legend) -> str { match k { .Auto => "auto", .None => "none", .Top => "top", .Right => "right", .Bottom => "bottom" } }
+
+/// What a file or an edit says about a chart's looks. Anything left out stays as it is.
+fn chart_options(mut c: calc.Chart, x: std.json.DocNode) {
+    if x.get("shares").is_some() { c.shares = yes(x, "shares"); if c.shares { c.stacked = true } }
+    if x.get("labelAxis").is_some() { c.label_name = text(x, "labelAxis") }
+    if x.get("valueAxis").is_some() { c.value_name = text(x, "valueAxis") }
+    if x.get("min").is_some() { c.low = number(x, "min") }
+    if x.get("max").is_some() { c.high = number(x, "max") }
+    if x.get("gridlines").is_some() { c.grid = yes(x, "gridlines") }
+    if x.get("values").is_some() { c.numbers = yes(x, "values") }
+    for k in [calc.Legend.Auto, .None, .Top, .Right, .Bottom] { if legend_name(k) == text(x, "legend") { c.legend = k } }
+    if x.get("colors") is .Some(list) && list.is_array() {
+        c.inks = []
+        let i: u32 = 0
+        let it = list.elems()
+        while it.next(list) is .Some(k) {
+            if from_hex(k.as_str() ?? "") is .Some(rgb) { c.inks.push((i, rgb)) }
+            i += 1
+        }
+    }
+}
+
 fn chart_name(k: calc.ChartKind) -> str {
     match k { .Column => "column", .Bar => "bar", .Line => "line", .Area => "area", .Pie => "pie", .Scatter => "scatter" }
 }
@@ -362,7 +490,19 @@ priv fn write_highlight(mut o: Out, d: calc.Doc, h: calc.Highlight, tab: u32) {
     o.b.push_byte('{')
     o.first = true
     o.str("area", d.area_text(h.area, tab))
-    match h.when {
+    write_when(mut o, h.when)
+    o.color("fill", h.fill)
+    o.color("color", h.ink)
+    o.yes("bold", h.bold)
+    o.yes("italic", h.italic)
+    o.yes("underline", h.underline)
+    o.yes("strike", h.strike)
+    o.b.push_byte('}')
+    o.first = false
+}
+
+priv fn write_when(mut o: Out, w: calc.When) {
+    match w {
         .Greater(x) => { o.str("when", "greater"); o.num("value", x) }
         .Less(x) => { o.str("when", "less"); o.num("value", x) }
         .AtLeast(x) => { o.str("when", "atLeast"); o.num("value", x) }
@@ -374,13 +514,16 @@ priv fn write_highlight(mut o: Out, d: calc.Doc, h: calc.Highlight, tab: u32) {
         .Blank => o.str("when", "blank")
         .NotBlank => o.str("when", "notBlank")
         .Duplicate => o.str("when", "duplicate")
+        .Unique => o.str("when", "unique")
+        .Lacks(t) => { o.str("when", "notContains"); o.str("text", t) }
+        .StartsWith(t) => { o.str("when", "startsWith"); o.str("text", t) }
+        .EndsWith(t) => { o.str("when", "endsWith"); o.str("text", t) }
+        .Top { count, percent, low } => { o.str("when", if low { "bottom" } else { "top" }); o.num("count", count.to_f64()); o.yes("percent", percent) }
+        .Average { above } => o.str("when", if above { "aboveAverage" } else { "belowAverage" })
+        .During(p) => { o.str("when", "during"); for x in calc.PERIODS { if x.1 == p { o.str("period", x.0) } } }
+        .Formula(src) => { o.str("when", "formula"); o.str("formula", src) }
         .Scale { low, high } => { o.str("when", "scale"); o.str("low", hex(low)); o.str("high", hex(high)) }
     }
-    o.color("fill", h.fill)
-    o.color("color", h.ink)
-    o.yes("bold", h.bold)
-    o.b.push_byte('}')
-    o.first = false
 }
 
 priv fn write_rule(mut o: Out, d: calc.Doc, r: calc.InputRule, tab: u32) {
@@ -412,6 +555,11 @@ fn text(n: std.json.DocNode, key: str) -> str {
 fn number(n: std.json.DocNode, key: str) -> Option<f64> { if n.get(key) is .Some(v) { v.as_f64() } else { .None } }
 fn count(n: std.json.DocNode, key: str, limit: u64) -> u32 { std.num.clamp(number(n, key) ?? 0.0, 0.0, limit.to_f64()).to_u32() }
 fn yes(n: std.json.DocNode, key: str) -> bool { if n.get(key) is .Some(v) { v.as_bool() ?? false } else { false } }
+fn edge(n: std.json.DocNode, key: str) -> Option<calc.Border> {
+    let e = n.get(key) ?? return .None
+    if e.is_object() { .Some(calc.Border { rgb: color(e, "color") ?? 0, kind: line_kind(text(e, "line")) ?? .Thin }) } else { .Some(calc.Border { rgb: color(n, key)? }) }
+}
+
 fn color(n: std.json.DocNode, key: str) -> Option<u32> { from_hex(text(n, key)) }
 
 /// Runs `f` over the items of an array member, if there is one.
@@ -468,7 +616,7 @@ priv fn read_style(mut d: calc.Doc, n: std.json.DocNode) -> calc.Style {
         bold: yes(n, "bold"), italic: yes(n, "italic"), underline: yes(n, "underline"), strike: yes(n, "strike"), wrap: yes(n, "wrap")
         size: count(n, "size", 400), decimals: if n.get("decimals").is_some() { count(n, "decimals", 9) } else { 2 }
         fill: color(n, "fill"), ink: color(n, "color")
-        top: color(n, "borderTop"), right: color(n, "borderRight"), bottom: color(n, "borderBottom"), left: color(n, "borderLeft")
+        top: edge(n, "borderTop"), right: edge(n, "borderRight"), bottom: edge(n, "borderBottom"), left: edge(n, "borderLeft")
     }
     let font = text(n, "font")
     if !font.is_empty() { s.font = d.book.font_of(font) }
@@ -493,7 +641,7 @@ priv fn look(n: std.json.DocNode, styles: Vec<u32>) -> u32 {
 
 priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u32>) fails { Error } {
     let s = calc.Sheet { hidden: yes(n, "hidden"), zoom: percent(number(n, "zoom") ?? 100.0), frozen_rows: count(n, "frozenRows", 1000), frozen_cols: count(n, "frozenColumns", 1000) }
-    if n.get("page") is .Some(p) { s.page = page_of(p) }
+    if n.get("page") is .Some(p) { s.page = page_of(d, p, calc.PageSetup {}, tab) }
     if number(n, "rowHeight") is .Some(h) && h >= 1.0 && h < 5000.0 { s.rows.normal = h.to_f32() }
     if number(n, "columnWidth") is .Some(w) && w >= 1.0 && w < 5000.0 { s.cols.normal = w.to_f32() }
     let rows: Vec<calc.Line> = []
@@ -507,6 +655,10 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
     each<Error>(n, "comments", { x =>
         let Some(p) = calc.parse_pos(text(x, "cell")) else { fail Error.Broken("a comment is on no cell") }
         add_comment(mut s, calc.Pos.on(tab, p.row, p.local_col()), text(x, "author"), text(x, "text"))
+    })?
+    each<Error>(n, "links", { x =>
+        let Some(p) = calc.parse_pos(text(x, "cell")) else { fail Error.Broken("a link is on no cell") }
+        if !text(x, "to").is_empty() { s.put_link(calc.Link { at: calc.Pos.on(tab, p.row, p.local_col()), to: text(x, "to") }) }
     })?
     let cols: Vec<calc.Line> = []
     each<Error>(n, "columns", { x =>
@@ -526,6 +678,10 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
                 if calc.parse_pos("${x.key_str()}1") is .Some(p) { filter.hidden.push((calc.Pos.on(tab, 0, p.col).col, texts(x.value))) }
             }
         }
+        filter.any = text(f, "match") == "any"
+        each<Error>(f, "rules", { x =>
+            if calc.parse_pos("${text(x, "column")}1") is .Some(p) && read_when(x)? is .Some(when) { filter.rules.push(calc.FilterRule { col: calc.Pos.on(tab, 0, p.col).col, when }) }
+        })?
         s.filter = .Some(filter)
     }
     each<Error>(n, "highlights", { x => if read_highlight(d, x, tab, area(d, x, "area", tab)?)? is .Some(h) { s.highlights.push(h) } })?
@@ -538,11 +694,13 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
             let name_at: Option<calc.Area> = if r.get("nameFrom").is_some() { .Some(area(d, r, "nameFrom", tab)?) } else { .None }
             series.push(calc.Series { name: text(r, "name"), name_at, values: area(d, r, "values", tab)? })
         })?
+        let new = calc.Chart { id: s.charts.len().to_u32() + 1, kind, title: text(x, "title"), series, stacked: yes(x, "stacked") }
+        chart_options(mut new, x)
         s.charts.push(calc.Chart {
-            id: s.charts.len().to_u32() + 1, kind, title: text(x, "title"), series, stacked: yes(x, "stacked")
             labels: if x.get("labels").is_some() { .Some(area(d, x, "labels", tab)?) } else { .None }
             x: number(x, "x") ?? 0.0, y: number(x, "y") ?? 0.0
             w: std.num.clamp(number(x, "width") ?? 480.0, 80.0, 5000.0), h: std.num.clamp(number(x, "height") ?? 300.0, 60.0, 5000.0)
+            ..new
         })
     })?
     if n.get("pivot") is .Some(p) && p.is_object() { s.pivot = .Some(read_pivot(d, p, tab)?) }
@@ -559,7 +717,7 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
             let value: calc.Content = if x.value.get("value") is .Some(v) { content_of(v) } else { .Empty }
             let src = text(x.value, "formula")
             if src.is_empty() { d.book.put(p, value) } else {
-                let _ = d.book.put_imported(p, if src.starts_with("=") { src.clone() } else { "=$src" }, value_of(value))
+                let _ = d.book.put_imported(p, if src.starts_with("=") { src.clone() } else { "=$src" }, if calc.error_named(text(x.value, "error")) is .Some(e) { .Err(e) } else { value_of(value) })
             }
         }
     }
@@ -577,16 +735,30 @@ fn content_of(n: std.json.DocNode) -> calc.Content {
 }
 
 fn read_highlight(d: calc.Doc, n: std.json.DocNode, tab: u32, place: calc.Area) -> Option<calc.Highlight> fails { Error } {
+    let Some(when) = read_when(n)? else { return .None }
+    .Some(calc.Highlight { area: place, when, fill: color(n, "fill"), ink: color(n, "color"), bold: yes(n, "bold"), italic: yes(n, "italic"), underline: yes(n, "underline"), strike: yes(n, "strike") })
+}
+
+/// A condition, in the words that highlights and filters share.
+fn read_when(n: std.json.DocNode) -> Option<calc.When> fails { Error } {
     let value = number(n, "value") ?? 0.0
     let t = text(n, "text")
-    let when: calc.When = match text(n, "when") {
+    let count = std.num.clamp(number(n, "count") ?? 10.0, 1.0, 1048576.0).to_u32()
+    .Some(match text(n, "when") {
         "greater" => .Greater(value), "less" => .Less(value), "atLeast" => .AtLeast(value), "atMost" => .AtMost(value), "between" => .Between(value, number(n, "to") ?? value)
         "equal" => .Equal(t), "notEqual" => .NotEqual(t), "contains" => .Contains(t)
-        "blank" => .Blank, "notBlank" => .NotBlank, "duplicate" => .Duplicate
+        "notContains" => .Lacks(t), "startsWith" => .StartsWith(t), "endsWith" => .EndsWith(t)
+        "blank" => .Blank, "notBlank" => .NotBlank, "duplicate" => .Duplicate, "unique" => .Unique
+        "top" | "bottom" => .Top { count, percent: yes(n, "percent"), low: text(n, "when") == "bottom" }
+        "aboveAverage" => .Average { above: true }, "belowAverage" => .Average { above: false }
+        "during" => {
+            for x in calc.PERIODS { if x.0 == text(n, "period") { return .Some(.During(x.1)) } }
+            return .None
+        }
+        "formula" => { let src = text(n, "formula"); .Formula(if src.starts_with("=") { src } else { "=$src" }) }
         "scale" => .Scale { low: color(n, "low") ?? 0xFFFFFF, high: color(n, "high") ?? 0xC8102E }
         _ => return .None
-    }
-    .Some(calc.Highlight { area: place, when, fill: color(n, "fill"), ink: color(n, "color"), bold: yes(n, "bold") })
+    })
 }
 
 fn read_rule(d: calc.Doc, n: std.json.DocNode, tab: u32, place: calc.Area) -> Option<calc.InputRule> fails { Error } {

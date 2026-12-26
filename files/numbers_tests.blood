@@ -119,14 +119,14 @@ test "Apple Numbers files open with a tab for each table" {
     assert s.merges.len() == 1 && d.area_text(s.merges[0], 0) == "A5:B5"
     assert s.highlights.len() == 1 && s.highlights[0].when == .Less(0.0) && s.highlights[0].ink == .Some(0xFF0000)
     assert d.style(calc.Pos.new(0, 2)).fill == .Some(0x336699) && d.style(calc.Pos.new(2, 1)).valign == .Bottom
-    assert d.style(calc.Pos.new(2, 0)).bottom == .Some(0x0000FF) && d.style(calc.Pos.new(2, 2)).bottom == .None
+    assert d.style(calc.Pos.new(2, 0)).bottom == .Some(calc.Border { rgb: 0x0000FF }) && d.style(calc.Pos.new(2, 2)).bottom == .None
     // The header grew to two lines, and the chart moved down with the rest.
     assert s.charts[0].y > 400.0 && s.charts[0].y < 440.0
     assert s.charts.len() == 1 && s.charts[0] == calc.Chart {
         id: 1, kind: .Column, title: "Trip", labels: d.area_from("A2:A4", 0), stacked: true, x: 0.0, y: s.charts[0].y, w: 400.0, h: 200.0
         series: [calc.Series { name: "To \"tal", values: calc.Area { r0: 1, c0: 2, r1: 3, c1: 2 } }]
     }
-    assert d.losses == ["Pictures.", "Sheets with several tables, which became one tab for each table."]
+    assert d.losses == ["Pictures.", "Sheets with several tables, which became one tab for each table.", "The colors, legends and axis names of charts."]
 }
 
 test "damaged Numbers files never stop the app" {

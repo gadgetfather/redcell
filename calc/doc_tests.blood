@@ -127,8 +127,8 @@ test "styles of cells and columns" {
     assert d.style_area(whole, Patch { format: .Some(.Percent), decimals: .Some(0), bold: .Some(true) })
     let _ = d.type_in(at("B900"), "0.5")
     assert d.shown(at("B900")) == "50%"
-    assert d.border(span("A1", "C3"), .Outside, 0)
-    assert d.style(at("A1")).left == .Some(0) && d.style(at("B2")).left == .None && d.style(at("B1")).bold
+    assert d.border(span("A1", "C3"), .Outside, Border { rgb: 0 })
+    assert d.style(at("A1")).left == .Some(Border { rgb: 0 }) && d.style(at("B2")).left == .None && d.style(at("B1")).bold
     let _ = d.undo()
     assert d.style(at("A1")).left == .None
 }
@@ -159,10 +159,67 @@ test "highlights" {
     let d = typed([("A1", "1"), ("A2", "5"), ("A3", "3"), ("A4", "5")])
     let area = span("A1", "A4")
     let hit = Highlight { area, when: .Duplicate, fill: .Some(255) }
-    assert hit.check(.Num(5.0), "5", d.facts(hit)) == .Some(.Some(255))
-    assert hit.check(.Num(1.0), "1", d.facts(hit)) == .None
-    let scale = Highlight { area, when: .Scale { low: 0, high: 0xffffff } }
-    assert scale.check(.Num(3.0), "3", d.facts(scale)) == .Some(.Some(0x808080))
+    assert tinted(d, hit, "A2") == .Some(255) && tinted(d, hit, "A1") == .None
+    assert tinted(d, Highlight { area, when: .Scale { low: 0, high: 0xffffff } }, "A3") == .Some(0x808080)
+}
+
+/// The fill that one highlight gives a cell.
+fn tinted(d: Doc, h: Highlight, cell: str) -> Option<u32> { d.style_shown(at(cell), [h.clone()], [d.facts(h.when, h.area)]).fill }
+
+/// The cells of `area` that a condition picks out.
+fn picked(d: Doc, when: When, area: Area) -> str {
+    let out: Vec<str> = []
+    let f = d.facts(when, area)
+    for r in area.r0..=area.r1 { for c in area.c0..=area.c1 { let p = Pos.new(r, c); if d.holds(when, area, p, f) { out.push(p.name()) } } }
+    std.text.join(out, " ")
+}
+
+test "conditions on numbers and texts" {
+    let d = typed([("A1", "1"), ("A2", "5"), ("A3", "3"), ("A4", "5"), ("A5", "word"), ("B1", "North"), ("B2", "northwest"), ("B3", "South"), ("B4", "South")])
+    let n = span("A1", "A6")
+    let t = span("B1", "B5")
+    assert picked(d, .Top { count: 1, percent: false, low: false }, n) == "A2 A4" && picked(d, .Top { count: 2, percent: false, low: true }, n) == "A1 A3"
+    assert picked(d, .Top { count: 50, percent: true, low: true }, n) == "A1 A3" && picked(d, .Top { count: 1, percent: true, low: true }, n) == "A1"
+    assert picked(d, .Average { above: true }, n) == "A2 A4" && picked(d, .Average { above: false }, n) == "A1 A3"
+    assert picked(d, .StartsWith("north"), t) == "B1 B2" && picked(d, .EndsWith("TH"), t) == "B1 B3 B4" && picked(d, .Lacks("th"), t) == "B5"
+    assert picked(d, .Unique, t) == "B1 B2" && picked(d, .Blank, t) == "B5"
+}
+
+test "conditions on dates count from today" {
+    let d = Doc.new()
+    // Saturday 26 December 2026.
+    d.tick(date_serial(2026, 12, 26).to_f64() + 0.5)
+    for i in 0u32..60 { d.book.put(Pos.new(i, 0), .Num((date_serial(2026, 12, 1) + i.to_i64()).to_f64())) }
+    let days = span("A1", "A60")
+    assert picked(d, .During(.Today), days) == "A26" && picked(d, .During(.Yesterday), days) == "A25" && picked(d, .During(.Tomorrow), days) == "A27"
+    let spans: [(Period, f64, f64); 8] = [(.Last7Days, 20.0, 26.0), (.ThisWeek, 20.0, 26.0), (.LastWeek, 13.0, 19.0), (.NextWeek, 27.0, 33.0), (.ThisMonth, 1.0, 31.0), (.LastMonth, -29.0, 0.0), (.NextMonth, 32.0, 62.0), (.NextYear, 32.0, 396.0)]
+    for x in spans {
+        let first = date_serial(2026, 12, 1).to_f64() - 1.0
+        assert x.0.days(d.book.now) == (first + x.1, first + x.2)
+    }
+}
+
+test "a condition that is a formula follows its cells" {
+    let d = typed([("A1", "1"), ("A2", "5"), ("A3", "9"), ("B1", "2"), ("B2", "2"), ("B3", "20"), ("D1", "4")])
+    let area = span("A1", "A3")
+    assert picked(d, .Formula("=A1>B1"), area) == "A2" && picked(d, .Formula("=A1>$$D$$1"), area) == "A2 A3" && picked(d, .Formula("=NOPE(1)"), area) == ""
+    let s = d.layout(0)
+    s.highlights.push(Highlight { area, when: .Formula("=A1>$$D$$1"), fill: .Some(255) })
+    assert d.set_sheet(0, s, area)
+    assert d.reshape(0, .InsertRows { at: 0, count: 1 })
+    assert d.sheet(0).highlights[0].when == .Formula("=A2>$$D$$2") && d.sheet(0).highlights[0].area == span("A2", "A4")
+    // The first row of the area goes, and the next one takes its place.
+    assert d.reshape(0, .DeleteRows { at: 1, count: 1 })
+    let left = d.sheet(0).highlights[0].clone()
+    assert left.area == span("A2", "A3") && left.when == .Formula("=A2>#REF!")
+    let _ = d.undo()
+    assert d.sheet(0).highlights[0].when == .Formula("=A2>$$D$$2")
+    let two = d.add_tab("Two") ?? 0
+    let s2 = d.layout(two)
+    s2.highlights.push(Highlight { area: Area.of(Pos.on(two, 0, 0), Pos.on(two, 5, 0)), when: .Formula("=A1='Sheet 1'!$$D$$2"), fill: .Some(255) })
+    assert d.set_sheet(two, s2, area)
+    assert d.rename_tab(0, "One") && d.reshape(0, .InsertRows { at: 0, count: 2 })
+    assert d.sheet(two).highlights[0].when == .Formula("=A1=One!$$D$$4")
 }
 
 test "deleting a tab and taking it back" {
@@ -249,9 +306,10 @@ test "every kind of chart draws inside its box" {
     let list = [("A1", "Month"), ("B1", "East"), ("C1", "West"), ("A2", "Jan"), ("B2", "4"), ("C2", "-7"), ("A3", "Feb"), ("B3", "x"), ("C3", "2e9"), ("A4", "A very long name for a month"), ("B4", "12"), ("C4", "")]
     for c in list { let _ = d.type_in(parse_pos(c.0) ?? Pos.new(0, 0), c.1) }
     for kind in [ChartKind.Column, .Bar, .Line, .Area, .Pie, .Scatter] {
-        for stacked in [false, true] {
+        for look in 0u64..5 {
+            let stacked = look % 2 == 1
             for size in [(480.0f32, 300.0f32), (120.0, 90.0), (2000.0, 100.0)] {
-                let c = Chart { stacked, title: "A chart with quite a long title", ..d.new_chart(Area.of(Pos.new(0, 0), Pos.new(3, 2)), kind) }
+                let c = Chart { stacked, shares: look == 3, numbers: look > 1, label_name: if look > 1 { "A name for the months" } else { "" }, value_name: if look > 1 { "Money" } else { "" }, legend: [Legend.Auto, .Top, .Right, .Bottom, .None][look], inks: [(0, 0x123456)], title: "A chart with quite a long title", ..d.new_chart(Area.of(Pos.new(0, 0), Pos.new(3, 2)), kind) }
                 for s in d.plot(c, size.0, size.1) {
                     let (x, y, r, b) = match s {
                         .Rect { x, y, w, h, .. } => (x, y, x + w, y + h)

@@ -1,0 +1,38 @@
+namespace calc
+
+test "the function around the caret" {
+    let src = "=IF(SUM(A1,(B2+3),\"(,\") > 2, "
+    assert call_at(src, 3).is_none() && call_at(src, 4) == .Some(Call { name: "IF", arg: 0 })
+    assert call_at(src, 14) == .Some(Call { name: "SUM", arg: 1 }) && call_at(src, 22) == .Some(Call { name: "SUM", arg: 2 })
+    assert call_at(src, src.len()) == .Some(Call { name: "IF", arg: 1 })
+    assert call_at("=(1+", 4).is_none() && call_at("=SUM(1)", 7).is_none()
+}
+
+test "where a function name can be typed" {
+    assert name_start("=su", 3) == .Some(1) && name_start("=1+av", 5) == .Some(3) && name_start("=norm.s", 7) == .Some(1)
+    for t in ["su", "=", "=12", "=\"su", "=A1:", "=SUM(", "=Costs!a"] { assert name_start(t, t.len()).is_none() }
+    // Not in front of a bracket, or in the middle of a name.
+    assert name_start("=SUM(1)", 4).is_none() && name_start("=SUM", 2).is_none()
+}
+
+test "texts from the same column" {
+    let d = Doc.new()
+    let list = ["Apple", "apricot", "Banana", "", "Apple", "=1", "Avocado"]
+    for i in 0..list.len() { let _ = d.type_in(Pos.new(i.to_u32(), 0), list[i]) }
+    assert d.column_texts(Pos.new(3, 0), "a", 9) == ["Apple", "apricot", "Avocado"]
+    assert d.column_texts(Pos.new(3, 0), "a", 1) == ["Apple"] && d.column_texts(Pos.new(3, 0), "AV", 9) == ["Avocado"]
+    assert d.column_texts(Pos.new(3, 0), "apple", 9).is_empty() && d.column_texts(Pos.new(3, 1), "a", 9).is_empty() && d.column_texts(Pos.new(3, 0), " ", 9).is_empty()
+}
+
+test "pinning a reference goes round" {
+    let tabs: Vec<str> = ["Sheet 1", "Costs"]
+    let turns = [("=A1*2", "=$$A$$1*2"), ("=$$A$$1*2", "=A$$1*2"), ("=A$$1*2", "=$$A1*2"), ("=$$A1*2", "=A1*2"), ("=B2:C9", "=$$B$$2:$$C$$9"), ("=A:B", "=$$A:$$B"), ("=2:3", "=$$2:$$3"), ("=$$2:$$3", "=2:3"), ("=Costs!A1", "=Costs!$$A$$1")]
+    for t in turns {
+        let Some(got) = pin(t.0, 2, 2, tabs, 0) else { assert t.0 == "a reference"; continue }
+        assert got.0 == t.1 && got.0.starts_with(got.0[0..got.2])
+    }
+    assert pin("=SUM(1)", 2, 2, tabs, 0).is_none()
+    // The one at the caret, or all that are selected.
+    assert pin("=A1+B2", 5, 5, tabs, 0) is .Some(x) && x.0 == "=A1+$$B$$2" && x.1 == 4 && x.2 == 8
+    assert pin("=A1+B$$2", 0, 7, tabs, 0) is .Some(x) && x.0 == "=$$A$$1+$$B$$2"
+}

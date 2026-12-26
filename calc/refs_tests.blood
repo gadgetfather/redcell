@@ -90,3 +90,18 @@ test "sorting keeps references to other places" {
     let _ = d.undo()
     assert d.shown(Pos.new(1, 1)) == "24"
 }
+
+test "whole rows" {
+    let m = Move.Copied { rows: 2, cols: 1 }
+    assert shift(r"=SUM(2:5)+SUM($2:$2)+12:3.5", m) == r"=SUM(4:7)+SUM($2:$2)+12:3.5"
+    assert shift("=SUM(2:5)", Move.InsertCols { at: 0, count: 2 }) == "=SUM(2:5)" && shift("=SUM(2:5)", Move.DeleteCols { at: 0, count: 2 }) == "=SUM(2:5)"
+    assert shift("=SUM(2:5)", Move.InsertRows { at: 2, count: 1 }) == "=SUM(2:6)" && shift("=SUM(2:2)", Move.DeleteRows { at: 1, count: 1 }) == "=SUM(#REF!)"
+    assert on_two("=SUM(Two!1:2)") == "=SUM(Two!2:3)"
+    let d = Doc.new()
+    for c in [("A1", "1"), ("B1", "2"), ("A2", "10"), ("A5", "=SUM(1:1)"), ("A6", "=SUM('Sheet 1'!1:2)"), ("A7", "=INDEX($$1:$$1,2)"), ("A8", "=1:3")] {
+        if parse_pos(c.0) is .Some(p) { let _ = d.type_in(p, c.1) }
+    }
+    let _ = d.type_in(Pos.new(0, 9), "4")
+    assert d.shown(Pos.new(4, 0)) == "7" && d.shown(Pos.new(5, 0)) == "17" && d.shown(Pos.new(6, 0)) == "2"
+    assert d.area_text(Area.of(Pos.new(1, 0), Pos.new(2, (MAX_COLS - 1).to_u32())), 0) == "2:3"
+}

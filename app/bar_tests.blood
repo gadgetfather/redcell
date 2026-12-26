@@ -60,3 +60,76 @@ test "the menu bar lists every command once, and its lines do what they say" {
     assert later.spec == bar.spec
     assert later.marks != bar.marks
 }
+
+test "the page panel sets margins, a size, headers and the cells to print" {
+    let s = State {}
+    let _ = s.doc.type_in(at("A1"), "7")
+    tap(mut s, .Do(.Panel(.Page)))
+    assert s.form.edges == ["1.41", "1.41", "2.05", "1.41"]
+    tap(mut s, .Form(.PageMargins(2)))
+    assert s.form.edges == ["2.54", "2.54", "2.54", "2.54"]
+    for t in ["1", "1.", "1.5"] { tap(mut s, .Form(.PageEdge(3, t.clone()))) }
+    assert ((s.sheet().page.margins ?? calc.Margins {}).left - 42.52).abs() < 0.01
+    tap(mut s, .Do(.Undo))
+    assert (s.sheet().page.margins ?? calc.Margins {}).left == 72.0 && s.form.edges[3] == "2.54"
+    // Typing after an undo is an edit of its own, and leaves the one before it alone.
+    tap(mut s, .Form(.PageEdge(3, "1")))
+    tap(mut s, .Do(.Undo))
+    assert (s.sheet().page.margins ?? calc.Margins {}).left == 72.0
+    for t in ["8", "80", "80%"] { tap(mut s, .Form(.PageScale(t.clone()))) }
+    assert s.sheet().page.scale == .Some(80)
+    tap(mut s, .Form(.PageScale("")))
+    assert s.sheet().page.scale.is_none()
+    tap(mut s, .Form(.PageStrip(1, "Report {page}")))
+    tap(mut s, .Form(.PageFooter))
+    tap(mut s, .Form(.PageStrip(5, "end")))
+    assert s.sheet().page.header.middle == "Report {page}" && (s.sheet().page.footer.clone() ?? calc.Strip {}).right == "end"
+    tap(mut s, .Form(.PageArea(true)))
+    assert s.sheet().page.area == .Some(s.area)
+}
+
+test "a link is set in its panel, and one to cells goes there" {
+    let s = State {}
+    let _ = s.doc.type_in(at("A1"), "Go")
+    let _ = s.doc.add_tab("Two")
+    s.select(at("A1"), at("A1"))
+    tap(mut s, .Do(.Panel(.Link)))
+    tap(mut s, .Form(.A("example.com")))
+    tap(mut s, .Form(.SetLink))
+    assert s.doc.own_link(at("A1")) == .Some("https://example.com") && s.form.a == "https://example.com"
+    // The browser is asked for by the window's loop.
+    tap(mut s, .Do(.OpenLink))
+    assert s.asks.len() == 1
+    tap(mut s, .Form(.A("Two!C3")))
+    tap(mut s, .Form(.SetLink))
+    tap(mut s, .Do(.OpenLink))
+    assert s.asks.len() == 1 && s.tab == 1 && s.cursor == calc.Pos.on(1, 2, 2)
+}
+
+test "finding goes through every sheet, forward and back, and replaces on all of them at once" {
+    let s = State {}
+    let _ = s.doc.add_tab("Two")
+    let _ = s.doc.add_tab("Three")
+    for c in [(0u32, 0u32, 0u32, "red"), (0, 4, 1, "Red cell"), (1, 2, 0, "blue"), (2, 1, 3, "infrared")] { let _ = s.doc.type_in(calc.Pos.on(c.0, c.1, c.2), c.3) }
+    tap(mut s, .Do(.Find))
+    tap(mut s, .FindText("red"))
+    assert s.hits.len() == 3
+    // The active cell is a match already, so the next one is after it.
+    let seen: Vec<str> = []
+    for _i in 0..3 { tap(mut s, .FindNext); seen.push("${s.tab}${s.cursor.name()}") }
+    assert seen == ["0B5", "2D2", "0A1"]
+    tap(mut s, .FindBack)
+    assert s.tab == 2 && s.cursor == calc.Pos.on(2, 1, 3)
+    tap(mut s, .FindHere(true))
+    assert s.hits.len() == 1
+    tap(mut s, .FindHere(false))
+    tap(mut s, .FindWhole)
+    assert s.hits.len() == 1
+    tap(mut s, .FindWhole)
+    tap(mut s, .WithText("green"))
+    tap(mut s, .ReplaceAll)
+    assert s.doc.shown(calc.Pos.on(0, 4, 1)) == "green cell" && s.doc.shown(calc.Pos.on(2, 1, 3)) == "infragreen" && s.hits.is_empty()
+    // One undo brings all of it back.
+    tap(mut s, .Do(.Undo))
+    assert s.doc.shown(calc.Pos.on(0, 0, 0)) == "red" && s.doc.shown(calc.Pos.on(2, 1, 3)) == "infrared" && s.hits.len() == 3
+}

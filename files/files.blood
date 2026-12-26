@@ -6,6 +6,10 @@ pub enum Kind {
     /// Redcell's own format: JSON that keeps everything. See `docs/format.md`.
     Redcell
     Xlsx
+    /// An Excel workbook that may have macros, and an Excel template. The same inside, but Excel
+    /// refuses a file that is named one and says it is another.
+    Xlsm
+    Xltx
     /// Excel 97 to 2003. It can be opened, not saved.
     Xls
     /// LibreOffice and OpenOffice. It can be opened, not saved.
@@ -54,7 +58,9 @@ pub fn kind_of(path: str) -> Option<Kind> {
     let ending = std.text.ascii_lower_str(path[dot + 1..].clone())
     match ending {
         "redcell" | "json" => .Some(.Redcell)
-        "xlsx" | "xlsm" | "xltx" => .Some(.Xlsx)
+        "xlsx" => .Some(.Xlsx)
+        "xlsm" => .Some(.Xlsm)
+        "xltx" => .Some(.Xltx)
         "xls" | "xlt" => .Some(.Xls)
         "ods" | "ots" => .Some(.Ods)
         "numbers" => .Some(.Numbers)
@@ -94,7 +100,7 @@ pub fn open(data: [u8], path: str) -> calc.Doc fails { Error } {
         .Some(.Csv) => read_table(data, 0)?
         // Programs often give a table in plain text this name.
         .Some(.Xls) => if data.len > 8 && data[0] == 9 && data[1] <= 4 { fail Error.Refused(TOO_OLD) } else if data.len > 0 && data[0] == '<' { fail Error.Refused("This .xls file is a web page inside. Open it in a browser and copy the table from there.") } else { read_table(data, 0)? }
-        .Some(.Xlsx) | .Some(.Ods) | .Some(.Numbers) => fail Error.Broken("it is not a workbook inside")
+        .Some(.Xlsx) | .Some(.Xlsm) | .Some(.Xltx) | .Some(.Ods) | .Some(.Numbers) => fail Error.Broken("it is not a workbook inside")
         .Some(.Markdown) | .Some(.Pdf) => fail Error.OneWay
         .None => {
             if data.len > 0 && (data[0] == '{' || data[0] == '[') { return read_json(data)? }
@@ -112,7 +118,7 @@ priv fn starts(data: [u8], with: str) -> bool {
 pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
     match kind {
         .Redcell => write_json(d)
-        .Xlsx => write_xlsx(d)?
+        .Xlsx | .Xlsm | .Xltx => write_xlsx(d, kind)?
         .Ods | .Xls | .Numbers => fail Error.OnlyOpens
         .Csv => write_table(d, tab, ',')
         .Tsv => write_table(d, tab, '\t')
@@ -125,7 +131,7 @@ pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
 pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
     match kind {
         .Redcell => []
-        .Xlsx => xlsx_losses(d)
+        .Xlsx | .Xlsm | .Xltx => xlsx_losses(d)
         .Ods | .Xls | .Numbers => []
         .Pdf => ["A PDF can't be opened as a spreadsheet again."]
         .Csv | .Tsv | .Markdown => {
@@ -137,6 +143,17 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
             if used > 1 && !(kind is .Markdown) { out.push("Only one sheet is saved.") }
             if d.book.formula_count() > 0 { out.push("Formulas are saved as their values.") }
             out.push("Formatting is not saved.")
+            let extras: [(str, bool); 6] = [("Charts", false), ("Comments", false), ("Filters", false), ("Highlights", false), ("Input rules", false), ("Links", false)]
+            for tab in d.book.tabs() {
+                let s = d.sheet(tab)
+                extras[0].1 = extras[0].1 || !s.charts.is_empty()
+                extras[1].1 = extras[1].1 || !s.comments.is_empty()
+                extras[2].1 = extras[2].1 || s.filter.is_some()
+                extras[3].1 = extras[3].1 || !s.highlights.is_empty()
+                extras[4].1 = extras[4].1 || !s.inputs.is_empty()
+                extras[5].1 = extras[5].1 || !s.links.is_empty()
+            }
+            for x in extras { if x.1 { out.push("${x.0} are not saved.") } }
             out
         }
     }
@@ -145,7 +162,9 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
 /// A document, or one of its tabs, as a PDF. `paper` is for tabs that don't choose their own.
 pub fn print(d: calc.Doc, tab: Option<u32>, paper: calc.Paper, title: str, fonts: Fonts) -> Vec<u8> fails { Error } {
     let set = typeset(fonts)
-    write_pdf(d.pages_in(paper, tab, set.meter()), title, set)?
+    let meter = set.meter()
+    meter.file = title.clone()
+    write_pdf(d.pages_in(paper, tab, meter), title, set)?
 }
 
 /// The font files that Redcell can take letters from.

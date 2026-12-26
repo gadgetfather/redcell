@@ -1,0 +1,85 @@
+namespace redcell
+
+test "words from the column are offered, and only taken when chosen" {
+    let h = Hand.new([("A1", "North"), ("A2", "Northwest"), ("A3", "South")])
+    h.click("A4")
+    h.text("no")
+    assert h.s.offers.len() == 2
+    // Return without choosing keeps what was typed.
+    h.key(.Enter)
+    assert h.shown("A4") == "no" && h.s.offers.is_empty()
+    h.text("no")
+    h.key(.Backspace)
+    h.text("orth")
+    // A whole word is done, so the arrow key moves on.
+    assert h.s.offers.is_empty()
+    h.key(.Down)
+    assert h.shown("A5") == "north"
+    h.text("nor")
+    h.key(.Down); h.key(.Down); h.key(.Enter)
+    assert h.shown("A6").starts_with("North") && h.s.cursor == at("A7")
+    h.text("so")
+    // Under the cell: the first line of the list.
+    let (x, y) = h.place("A8")
+    h.send(.Down { x, y: y + 5.0 }); h.send(.Up { x, y: y + 5.0 })
+    assert h.shown("A7") == "South" && !h.s.is_editing()
+}
+
+test "functions are offered, and wait for their arguments" {
+    let h = Hand.new([("A1", "1"), ("A2", "2")])
+    h.click("C1")
+    h.text("=aver")
+    assert h.s.offers_functions() && h.s.offers[0].label == "AVERAGE"
+    h.key(.Tab)
+    assert h.s.field.value == "=AVERAGE(" && h.s.is_editing() && h.s.offers.is_empty()
+    h.drag(h.place("A1"), h.place("A2"))
+    h.key(.Enter)
+    assert h.shown("C1") == "1.5"
+    // Escape closes the list first, then the edit.
+    h.text("=su")
+    h.key(.Escape)
+    assert h.s.is_editing() && h.s.offers.is_empty()
+    h.key(.Escape)
+    assert !h.s.is_editing() && h.shown("C2") == ""
+    // Return takes nothing that wasn't chosen.
+    h.text("=LET(s,4,s")
+    assert !h.s.offers.is_empty()
+    h.key(.Enter)
+    assert h.shown("C2") == "4"
+}
+
+test "pinning with F4, also a reference that was just clicked" {
+    let h = Hand.new([("A1", "7")])
+    h.click("C1")
+    h.text("=")
+    h.click("A1")
+    h.key(.F { n: 4 })
+    assert h.s.field.value == "=$$A$$1"
+    h.key(.F { n: 4 })
+    h.text("*2")
+    assert h.s.field.value == "=A$$1*2"
+    h.key(.Enter)
+    assert h.shown("C1") == "14"
+}
+
+test "the list of functions puts one in" {
+    let h = Hand.new([("A1", "7")])
+    h.click("C1")
+    let c = ui.Cmds.new<Msg>()
+    update(mut h.s, .Do(.Panel(.Functions)), mut c)
+    update(mut h.s, .Form(.A("highest number.")), mut c)
+    h.show()
+    let i: u64 = 0
+    while i < calc.HELP.len() && calc.HELP[i].name != "MAX" { i += 1 }
+    update(mut h.s, .PutFunction(i), mut c)
+    assert h.s.field.value == "=MAX("
+    update(mut h.s, .PutFunction(i), mut c)
+    assert h.s.field.value == "=MAX(MAX(" && h.s.panel is .Functions
+}
+
+test "the argument the caret is in" {
+    for t in [("COUNTIFS", 0u64, 0u64), ("COUNTIFS", 3, 1), ("SUMIFS", 0, 0), ("SUMIFS", 3, 1), ("SUMIFS", 4, 2), ("SUM", 5, 0), ("CHOOSE", 4, 1), ("IF", 2, 2)] {
+        if calc.help_on(t.0) is .Some(h) { assert h.at(t.1).1 == .Some(t.2) }
+    }
+    assert calc.help_on("IF") is .Some(h) && h.at(3).1.is_none()
+}

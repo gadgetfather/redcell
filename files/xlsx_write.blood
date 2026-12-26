@@ -11,6 +11,7 @@ pub fn xlsx_losses(d: calc.Doc) -> Vec<str> {
     let out: Vec<str> = []
     for tab in d.book.tabs() {
         if d.sheet(tab).pivot.is_some() { out.push("The pivot table on ${d.book.tab_name(tab)} is saved as plain values.") }
+        if d.sheet(tab).filter is .Some(f) && is_loose(f) { out.push("The filter on ${d.book.tab_name(tab)} matches any of its rules, which Excel can only do in one column. The rows it hides stay hidden.") }
     }
     let broken: u64 = 0
     d.book.each_formula { p, _src => if d.book.refused(p) == .Some(.Syntax) && !d.book.is_imported(p) { broken += 1 } }
@@ -46,7 +47,7 @@ priv fn put_part(mut z: zip.Archive, path: str, b: std.bytes.Bytes) fails { Erro
     z.put(path, b.view_of(), .Deflated) catch { e => fail Error.Refused("This document is too large for an Excel file ($path: $e).") }
 }
 
-pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
+fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
     let z = zip.Archive.new()
     let styles = Styles {}
     let strings = Strings {}
@@ -54,7 +55,7 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
     let types = std.bytes.Bytes.new()
     types.push_str("$HEAD<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>")
     let spread = "application/vnd.openxmlformats-officedocument.spreadsheetml"
-    types.push_str("<Override PartName=\"/xl/workbook.xml\" ContentType=\"$spread.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"$spread.styles+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"$spread.sharedStrings+xml\"/>")
+    types.push_str("<Override PartName=\"/xl/workbook.xml\" ContentType=\"${match kind { .Xlsm => "application/vnd.ms-excel.sheet.macroEnabled.main+xml", .Xltx => "$spread.template.main+xml", _ => "$spread.sheet.main+xml" }}\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"$spread.styles+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"$spread.sharedStrings+xml\"/>")
     let book = std.bytes.Bytes.new()
     book.push_str("$HEAD<workbook xmlns=\"$MAIN\" xmlns:r=\"$REL\"><workbookPr/><bookViews><workbookView activeTab=\"${tabs.index_of(d.visible_tabs()[0]) ?? 0}\"/></bookViews><sheets>")
     let rels = std.bytes.Bytes.new()
@@ -78,7 +79,22 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
             xml.escape_text(mut names, fixed(d, f.area))
             names.push_str("</definedName>")
         }
-        if d.sheet(tab).charts.is_empty() && d.sheet(tab).comments.is_empty() { continue }
+        let s = d.layout(tab)
+        if s.page.area is .Some(a) {
+            names.push_str("<definedName name=\"_xlnm.Print_Area\" localSheetId=\"$i\">")
+            xml.escape_text(mut names, fixed(d, a))
+            names.push_str("</definedName>")
+        }
+        if s.frozen_rows + s.frozen_cols > 0 {
+            let name = calc.quote_tab(file_name(d, tab))
+            let lines: str = ""
+            if s.frozen_cols > 0 { lines.push("$name!$$A:$$"); calc.push_col(mut lines, s.frozen_cols - 1) }
+            if s.frozen_rows > 0 { if !lines.is_empty() { lines.push(",") }; lines.push("$name!$$1:$$${s.frozen_rows}") }
+            names.push_str("<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"$i\">")
+            xml.escape_text(mut names, lines)
+            names.push_str("</definedName>")
+        }
+        if s.charts.is_empty() && s.comments.is_empty() && !s.links.any({ l => !l.to.starts_with("#") }) { continue }
         let sheet_rels = std.bytes.Bytes.new()
         sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
         if !d.sheet(tab).charts.is_empty() { sheet_rels.push_str("<Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/>") }
@@ -87,6 +103,12 @@ pub fn write_xlsx(d: calc.Doc) -> Vec<u8> fails { Error } {
             put_part(mut z, "xl/comments$n.xml", write_notes(d.layout(tab)))?
             put_part(mut z, "xl/drawings/notes$n.vml", write_note_boxes(d.layout(tab)))?
             types.push_str("<Override PartName=\"/xl/comments$n.xml\" ContentType=\"$spread.comments+xml\"/>")
+        }
+        for k in 0..s.links.len() {
+            if s.links[k].to.starts_with("#") { continue }
+            sheet_rels.push_str("<Relationship Id=\"rId${k + 10}\" Type=\"$REL/hyperlink\"")
+            put_attr(mut sheet_rels, "Target", s.links[k].to)
+            sheet_rels.push_str(" TargetMode=\"External\"/>")
         }
         sheet_rels.push_str("</Relationships>")
         put_part(mut z, "xl/worksheets/_rels/sheet$n.xml.rels", sheet_rels)?
@@ -211,8 +233,8 @@ priv fn write_border(s: calc.Style) -> str {
     o.push_str("<border>")
     for side in [("left", s.left), ("right", s.right), ("top", s.top), ("bottom", s.bottom)] {
         if side.1 is .Some(c) {
-            o.push_str("<${side.0} style=\"thin\">")
-            put_color(mut o, "color", c)
+            o.push_str("<${side.0} style=\"${line_name(c.kind)}\">")
+            put_color(mut o, "color", c.rgb)
             o.push_str("</${side.0}>")
         } else { o.push_str("<${side.0}/>") }
     }
@@ -242,7 +264,7 @@ priv fn write_styles(d: calc.Doc, styles: Styles) -> std.bytes.Bytes {
     for look in styles.looks {
         let s = d.book.style_at(look)
         let x = std.bytes.Bytes.new()
-        let number: u64 = if s.format is .General { 0 } else { 164 + slot(mut codes, code_of(d, s)) }
+        let number: u64 = if s.format is .General { 0 } else { 164 + slot(mut codes, d.book.code_for(s)) }
         let font = slot(mut fonts, write_font(d, s))
         let fill: u64 = 0
         if s.fill is .Some(c) {
@@ -283,9 +305,12 @@ priv fn write_styles(d: calc.Doc, styles: Styles) -> std.bytes.Bytes {
     o.push_str("<dxfs count=\"${styles.marks.len()}\">")
     for h in styles.marks {
         o.push_str("<dxf>")
-        if h.bold || h.ink.is_some() {
+        if h.bold || h.italic || h.underline || h.strike || h.ink.is_some() {
             o.push_str("<font>")
             if h.bold { o.push_str("<b/>") }
+            if h.italic { o.push_str("<i/>") }
+            if h.strike { o.push_str("<strike/>") }
+            if h.underline { o.push_str("<u/>") }
             if h.ink is .Some(c) { put_color(mut o, "color", c) }
             o.push_str("</font>")
         }
@@ -332,13 +357,33 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
         for i in 0..s.inputs.len() { write_validation(mut o, d, s.inputs[s.inputs.len() - 1 - i], tab) }
         o.push_str("</dataValidations>")
     }
-    o.push_str("<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>")
-    if s.page != (calc.PageSetup {}) {
+    if !s.links.is_empty() {
+        o.push_str("<hyperlinks>")
+        for k in 0..s.links.len() {
+            let l = s.links[k].clone()
+            o.push_str("<hyperlink ref=\"${l.at.name()}\"")
+            if l.to.starts_with("#") { put_attr(mut o, "location", l.to[1..]) } else { o.push_str(" r:id=\"rId${k + 10}\"") }
+            o.push_str("/>")
+        }
+        o.push_str("</hyperlinks>")
+    }
+    let edge = s.page.margins ?? calc.Margins { left: 50.4, right: 50.4, top: 54.0, bottom: 54.0 }
+    o.push_str("<pageMargins")
+    for x in [("left", edge.left), ("right", edge.right), ("top", edge.top), ("bottom", edge.bottom)] { put_attr(mut o, x.0, decimal((x.1.to_f64() / 72.0 * 100_000.0).round() / 100_000.0)) }
+    o.push_str(" header=\"0.3\" footer=\"0.3\"/>")
+    if !(s.page.paper is .Auto) || !(s.page.turn is .Auto) || s.page.fit || s.page.scale.is_some() {
         o.push_str("<pageSetup")
         for p in calc.PAPERS { if p.kind == s.page.paper { o.push_str(" paperSize=\"${p.excel}\"") } }
+        if s.page.scale is .Some(x) { o.push_str(" scale=\"$x\"") }
         if s.page.fit { o.push_str(" fitToWidth=\"1\" fitToHeight=\"0\"") }
         if !(s.page.turn is .Auto) { o.push_str(if s.page.turn is .Sideways { " orientation=\"landscape\"" } else { " orientation=\"portrait\"" }) }
         o.push_str("/>")
+    }
+    if !s.page.header.is_empty() || s.page.footer.is_some() {
+        o.push_str("<headerFooter>")
+        if !s.page.header.is_empty() { o.push_str("<oddHeader>"); xml.escape_text(mut o, strip_codes(s.page.header)); o.push_str("</oddHeader>") }
+        if s.page.footer is .Some(f) { o.push_str("<oddFooter>"); xml.escape_text(mut o, strip_codes(f)); o.push_str("</oddFooter>") }
+        o.push_str("</headerFooter>")
     }
     if !s.charts.is_empty() { o.push_str("<drawing r:id=\"rId1\"/>") }
     if !s.comments.is_empty() { o.push_str("<legacyDrawing r:id=\"rId2\"/>") }
@@ -453,22 +498,75 @@ priv fn put_cell(mut o: std.bytes.Bytes, d: calc.Doc, p: calc.Pos, mut styles: S
 priv fn write_filter(mut o: std.bytes.Bytes, d: calc.Doc, f: calc.Filter, tab: u32) {
     let a = d.used(f.area) ?? f.area
     o.push_str("<autoFilter ref=\"${d.area_text(calc.Area { r1: std.num.max(a.r1, f.area.r0), ..f.area }, tab)}\">")
-    for item in f.hidden {
-        if item.1.is_empty() { continue }
+    for col in f.area.c0..=a.c1 {
+        let rules: Vec<calc.When> = []
+        if !is_loose(f) { for r in f.rules { if r.col == col { rules.push(r.when.clone()) } } }
         let gone: Set<str> = Set.new()
-        for t in item.1 { let _ = gone.insert(t.clone()) }
-        o.push_str("<filterColumn colId=\"${item.0 - f.area.c0}\"><filters")
-        let shown: Vec<str> = []
-        for t in d.filter_texts(f, item.0) { if !gone.contains(t) { shown.push(t.clone()) } }
-        if shown.any({ t => t.is_empty() }) { o.push_str(" blank=\"1\"") }
-        o.push_byte('>')
-        for t in shown { if !t.is_empty() { o.push_str("<filter"); put_attr(mut o, "val", t); o.push_str("/>") } }
-        o.push_str("</filters></filterColumn>")
+        for item in f.hidden { if item.0 == col { for t in item.1 { let _ = gone.insert(t.clone()) } } }
+        if rules.is_empty() && gone.len() == 0 { continue }
+        o.push_str("<filterColumn colId=\"${col - f.area.c0}\">")
+        if gone.len() > 0 || !write_rules(mut o, d, f, col, rules) {
+            // The texts that show say the same, as long as nothing changes.
+            let shown: Vec<str> = []
+            let one = calc.Filter { hidden: [], rules: [], ..f.clone() }
+            for r in f.rules { if r.col == col && !is_loose(f) { one.rules.push(r.clone()) } }
+            let passed = d.texts_passing(one, col)
+            for t in d.filter_texts(f, col) { if !gone.contains(t) && passed.contains(t) { shown.push(t.clone()) } }
+            o.push_str("<filters")
+            if shown.any({ t => t.is_empty() }) { o.push_str(" blank=\"1\"") }
+            o.push_byte('>')
+            for t in shown { if !t.is_empty() { o.push_str("<filter"); put_attr(mut o, "val", t); o.push_str("/>") } }
+            o.push_str("</filters>")
+        }
+        o.push_str("</filterColumn>")
     }
     o.push_str("</autoFilter>")
 }
 
-/// A constant as a rule writes it: a number, or text in quotes.
+/// Whether a filter matches any of its rules in several columns, which Excel can't.
+priv fn is_loose(f: calc.Filter) -> bool { f.any && f.rules.any({ r => r.col != f.rules[0].col }) }
+
+/// Writes a column's rules the way Excel has them. Answers false, with nothing written, if it hasn't.
+priv fn write_rules(mut o: std.bytes.Bytes, d: calc.Doc, f: calc.Filter, col: u32, rules: Vec<calc.When>) -> bool {
+    if rules.len() == 1 {
+        match rules[0] {
+            .Blank => { o.push_str("<filters blank=\"1\"/>"); return true }
+            .Top { count, percent, low } => { o.push_str("<top10${if low { " top=\"0\"" } else { "" }}${if percent { " percent=\"1\"" } else { "" }} val=\"$count\"/>"); return true }
+            .Average { above } => { o.push_str("<dynamicFilter type=\"${if above { "above" } else { "below" }}Average\"/>"); return true }
+            .During(p) if !(p is .Last7Days) => {
+                let (first, last) = p.days(d.book.now)
+                for x in calc.PERIODS { if x.1 == p { o.push_str("<dynamicFilter type=\"${x.0}\" val=\"$first\" maxVal=\"${last + 1.0}\"/>") } }
+                return true
+            }
+            .Between(x, y) => { o.push_str("<customFilters and=\"1\">"); put_custom(mut o, "greaterThanOrEqual", decimal(x)); put_custom(mut o, "lessThanOrEqual", decimal(y)); o.push_str("</customFilters>"); return true }
+            _ => {}
+        }
+    }
+    if rules.len() > 2 { return false }
+    let list: Vec<(str, str)> = []
+    for w in rules {
+        list.push(match w {
+            .Greater(x) => ("greaterThan", decimal(x)), .AtLeast(x) => ("greaterThanOrEqual", decimal(x)), .Less(x) => ("lessThan", decimal(x)), .AtMost(x) => ("lessThanOrEqual", decimal(x))
+            .Equal(t) => ("equal", tilde(t)), .NotEqual(t) => ("notEqual", tilde(t)), .Contains(t) => ("equal", "*${tilde(t)}*"), .Lacks(t) => ("notEqual", "*${tilde(t)}*")
+            .StartsWith(t) => ("equal", "${tilde(t)}*"), .EndsWith(t) => ("equal", "*${tilde(t)}"), .NotBlank => ("notEqual", " ")
+            _ => return false
+        })
+    }
+    o.push_str(if list.len() == 2 && !f.any { "<customFilters and=\"1\">" } else { "<customFilters>" })
+    for x in list { put_custom(mut o, x.0, x.1) }
+    o.push_str("</customFilters>")
+    true
+}
+
+priv fn put_custom(mut o: std.bytes.Bytes, op: str, v: str) {
+    o.push_str(if op == "equal" { "<customFilter" } else { "<customFilter operator=\"$op\"" })
+    put_attr(mut o, "val", v)
+    o.push_str("/>")
+}
+
+/// A text for a place that reads `*` and `?` as any letters.
+priv fn tilde(t: str) -> str { t.replace("~", "~~").replace("*", "~*").replace("?", "~?") }
+
 priv fn put_constant(mut o: std.bytes.Bytes, t: str) {
     if calc.parse_input(t).content is .Num(x) { push_num(mut o, x); return }
     xml.escape_text(mut o, "\"${t.replace("\"", "\"\"")}\"")
@@ -478,6 +576,24 @@ priv fn put_compare(mut o: std.bytes.Bytes, op: str, x: f64) {
     o.push_str(" type=\"cellIs\" operator=\"$op\"><formula>")
     push_num(mut o, x)
     o.push_str("</formula>")
+}
+
+priv fn put_text_mark(mut o: std.bytes.Bytes, kind: str, op: str, t: str, formula: str) {
+    o.push_str(" type=\"$kind\" operator=\"$op\"")
+    put_attr(mut o, "text", t)
+    o.push_str("><formula>")
+    xml.escape_text(mut o, formula)
+    o.push_str("</formula>")
+}
+
+/// The first and last day of a period, as formulas.
+fn period_formulas(p: calc.Period) -> (str, str) {
+    match p {
+        .Today => ("TODAY()", "TODAY()"), .Yesterday => ("TODAY()-1", "TODAY()-1"), .Tomorrow => ("TODAY()+1", "TODAY()+1"), .Last7Days => ("TODAY()-6", "TODAY()")
+        .ThisWeek => ("TODAY()-WEEKDAY(TODAY())+1", "TODAY()-WEEKDAY(TODAY())+7"), .LastWeek => ("TODAY()-WEEKDAY(TODAY())-6", "TODAY()-WEEKDAY(TODAY())"), .NextWeek => ("TODAY()-WEEKDAY(TODAY())+8", "TODAY()-WEEKDAY(TODAY())+14")
+        .ThisMonth => ("EOMONTH(TODAY(),-1)+1", "EOMONTH(TODAY(),0)"), .LastMonth => ("EOMONTH(TODAY(),-2)+1", "EOMONTH(TODAY(),-1)"), .NextMonth => ("EOMONTH(TODAY(),0)+1", "EOMONTH(TODAY(),1)")
+        .ThisYear => ("DATE(YEAR(TODAY()),1,1)", "DATE(YEAR(TODAY()),12,31)"), .LastYear => ("DATE(YEAR(TODAY())-1,1,1)", "DATE(YEAR(TODAY())-1,12,31)"), .NextYear => ("DATE(YEAR(TODAY())+1,1,1)", "DATE(YEAR(TODAY())+1,12,31)")
+    }
 }
 
 priv fn write_mark(mut o: std.bytes.Bytes, d: calc.Doc, h: calc.Highlight, priority: u64, tab: u32, mut styles: Styles) {
@@ -501,13 +617,22 @@ priv fn write_mark(mut o: std.bytes.Bytes, d: calc.Doc, h: calc.Highlight, prior
         .Between(x, y) => { put_compare(mut o, "between", x); o.push_str("<formula>"); push_num(mut o, y); o.push_str("</formula>") }
         .Equal(t) => { o.push_str(" type=\"cellIs\" operator=\"equal\"><formula>"); put_constant(mut o, t); o.push_str("</formula>") }
         .NotEqual(t) => { o.push_str(" type=\"cellIs\" operator=\"notEqual\"><formula>"); put_constant(mut o, t); o.push_str("</formula>") }
-        .Contains(t) => {
-            o.push_str(" type=\"containsText\" operator=\"containsText\"")
-            put_attr(mut o, "text", t)
+        .Contains(t) => put_text_mark(mut o, "containsText", "containsText", t, "NOT(ISERROR(SEARCH(\"${t.replace("\"", "\"\"")}\",$cell)))")
+        .Lacks(t) => put_text_mark(mut o, "notContainsText", "notContains", t, "ISERROR(SEARCH(\"${t.replace("\"", "\"\"")}\",$cell))")
+        .StartsWith(t) => put_text_mark(mut o, "beginsWith", "beginsWith", t, "LEFT($cell,LEN(\"${t.replace("\"", "\"\"")}\"))=\"${t.replace("\"", "\"\"")}\"")
+        .EndsWith(t) => put_text_mark(mut o, "endsWith", "endsWith", t, "RIGHT($cell,LEN(\"${t.replace("\"", "\"\"")}\"))=\"${t.replace("\"", "\"\"")}\"")
+        .Unique => o.push_str(" type=\"uniqueValues\">")
+        .Top { count, percent, low } => o.push_str(" type=\"top10\"${if percent { " percent=\"1\"" } else { "" }}${if low { " bottom=\"1\"" } else { "" }} rank=\"$count\">")
+        .Average { above } => o.push_str(" type=\"aboveAverage\"${if above { "" } else { " aboveAverage=\"0\"" }}>")
+        .During(p) => {
+            let (first, last) = period_formulas(p)
+            let known = !(p is .ThisYear | .LastYear | .NextYear)
+            if known { for x in calc.PERIODS { if x.1 == p { o.push_str(" type=\"timePeriod\" timePeriod=\"${x.0}\"") } } } else { o.push_str(" type=\"expression\"") }
             o.push_str("><formula>")
-            xml.escape_text(mut o, "NOT(ISERROR(SEARCH(\"${t.replace("\"", "\"\"")}\",$cell)))")
+            xml.escape_text(mut o, "AND($cell>=$first,$cell<$last+1)")
             o.push_str("</formula>")
         }
+        .Formula(src) => { o.push_str(" type=\"expression\"><formula>"); xml.escape_text(mut o, file_formula(d, src)); o.push_str("</formula>") }
         .Blank => o.push_str(" type=\"containsBlanks\"><formula>LEN(TRIM($cell))=0</formula>")
         .NotBlank => o.push_str(" type=\"notContainsBlanks\"><formula>LEN(TRIM($cell))&gt;0</formula>")
         .Duplicate => o.push_str(" type=\"duplicateValues\">")
@@ -589,6 +714,8 @@ priv fn put_title(mut o: std.bytes.Bytes, t: str) {
 
 priv fn rgb_hex(rgb: u32) -> str { hex(rgb)[1..].clone() }
 
+priv const GRID: str = "<c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"E1E1E1\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"
+
 priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
     let o = std.bytes.Bytes.new()
     o.push_str("$HEAD<c:chartSpace xmlns:c=\"$DRAW/chart\" xmlns:a=\"$DRAW/main\" xmlns:r=\"$REL\"><c:chart>")
@@ -598,7 +725,7 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
     let scatter = c.kind is .Scatter
     o.push_str("<c:$tag>")
     let flat = c.kind is .Column | .Bar
-    let group = if c.stacked { "stacked" } else if flat { "clustered" } else { "standard" }
+    let group = if c.shares && c.stacked { "percentStacked" } else if c.stacked { "stacked" } else if flat { "clustered" } else { "standard" }
     if flat { o.push_str("<c:barDir val=\"${if c.kind is .Bar { "bar" } else { "col" }}\"/>") }
     if scatter { o.push_str("<c:scatterStyle val=\"lineMarker\"/>") } else if !(c.kind is .Pie) { o.push_str("<c:grouping val=\"$group\"/>") }
     o.push_str("<c:varyColors val=\"${if c.kind is .Pie { 1u32 } else { 0 }}\"/>")
@@ -607,15 +734,16 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
         o.push_str("<c:ser><c:idx val=\"$i\"/><c:order val=\"$i\"/>")
         if s.name_at is .Some(a) { o.push_str("<c:tx>"); put_ref(mut o, d, a, false); o.push_str("</c:tx>") }
         else if !s.name.is_empty() { o.push_str("<c:tx><c:v>"); put_text(mut o, s.name); o.push_str("</c:v></c:tx>") }
-        let fill = "<a:solidFill><a:srgbClr val=\"${rgb_hex(calc.series_ink(i, false))}\"/></a:solidFill>"
+        let fill = "<a:solidFill><a:srgbClr val=\"${rgb_hex(c.ink_at(i.to_u32()) ?? calc.series_ink(i, false))}\"/></a:solidFill>"
         // A scatter chart is points alone, as Redcell draws it.
         if scatter { o.push_str("<c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"circle\"/><c:size val=\"7\"/><c:spPr>$fill</c:spPr></c:marker>") }
         else if c.kind is .Line { o.push_str("<c:spPr><a:ln w=\"25400\" cap=\"rnd\">$fill<a:round/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>") }
         else if c.kind is .Pie {
             for k in 0..std.num.min(s.values.rows() * s.values.cols(), 256) {
-                o.push_str("<c:dPt><c:idx val=\"$k\"/><c:spPr><a:solidFill><a:srgbClr val=\"${rgb_hex(calc.series_ink(k, false))}\"/></a:solidFill></c:spPr></c:dPt>")
+                o.push_str("<c:dPt><c:idx val=\"$k\"/><c:spPr><a:solidFill><a:srgbClr val=\"${rgb_hex(c.ink_at(k.to_u32()) ?? calc.series_ink(k, false))}\"/></a:solidFill></c:spPr></c:dPt>")
             }
         } else { o.push_str("<c:spPr>$fill</c:spPr>") }
+        if c.numbers { o.push_str("<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/><c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/></c:dLbls>") }
         if c.labels is .Some(a) {
             o.push_str(if scatter { "<c:xVal>" } else { "<c:cat>" })
             put_ref(mut o, d, a, scatter)
@@ -636,11 +764,22 @@ priv fn write_chart(d: calc.Doc, c: calc.Chart) -> std.bytes.Bytes {
     if !(c.kind is .Pie) {
         let (low, side) = if c.kind is .Bar { ("l", "b") } else { ("b", "l") }
         let axis = if scatter { "valAx" } else { "catAx" }
-        o.push_str("<c:$axis><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$low\"/><c:crossAx val=\"2\"/></c:$axis>")
-        o.push_str("<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/><c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"E1E1E1\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:crossAx val=\"1\"/></c:valAx>")
+        o.push_str("<c:$axis><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"$low\"/>")
+        if scatter && c.grid { o.push_str(GRID) }
+        if !c.label_name.is_empty() { put_title(mut o, c.label_name) }
+        o.push_str("<c:crossAx val=\"2\"/></c:$axis>")
+        o.push_str("<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/>")
+        if c.high is .Some(x) { o.push_str("<c:max val=\"${decimal(x)}\"/>") }
+        if c.low is .Some(x) { o.push_str("<c:min val=\"${decimal(x)}\"/>") }
+        o.push_str("</c:scaling><c:delete val=\"0\"/><c:axPos val=\"$side\"/>")
+        if c.grid { o.push_str(GRID) }
+        if !c.value_name.is_empty() { put_title(mut o, c.value_name) }
+        o.push_str("<c:crossAx val=\"1\"/></c:valAx>")
     }
     o.push_str("</c:plotArea>")
-    if c.series.len() > 1 || c.kind is .Pie { o.push_str("<c:legend><c:legendPos val=\"r\"/><c:overlay val=\"0\"/></c:legend>") }
+    let pie = c.kind is .Pie
+    let place = match c.legend { .None => "", .Top => "t", .Right => "r", .Bottom => "b", .Auto => if pie { "r" } else if c.series.len() > 1 { "b" } else { "" } }
+    if !place.is_empty() { o.push_str("<c:legend><c:legendPos val=\"$place\"/><c:overlay val=\"0\"/></c:legend>") }
     o.push_str("<c:plotVisOnly val=\"1\"/></c:chart><c:spPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"D0D0D0\"/></a:solidFill></a:ln></c:spPr></c:chartSpace>")
     o
 }

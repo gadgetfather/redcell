@@ -25,7 +25,7 @@ priv const CONTENT: str = r##"<?xml version="1.0"?><office:document-content SPAC
 <table:table-row table:number-rows-repeated="2"><table:table-cell office:value-type="date" office:date-value="2026-12-26"/><table:table-cell office:value-type="boolean" office:boolean-value="true"/><table:table-cell table:content-validation-name="v1"/></table:table-row>
 <table:table-row table:visibility="collapse"><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="1" office:value-type="string"><text:p>joined</text:p></table:table-cell><table:covered-table-cell/></table:table-row>
 <table:table-row table:number-rows-repeated="1048571"><table:table-cell table:style-name="bold" table:number-columns-repeated="16384"/></table:table-row>
-<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="'My costs'.B1:'My costs'.D1"><calcext:condition calcext:apply-style-name="Good" calcext:value="&gt;1"/></calcext:conditional-format></calcext:conditional-formats>
+<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="'My costs'.B1:'My costs'.D1"><calcext:condition calcext:apply-style-name="Good" calcext:value="&gt;1"/></calcext:conditional-format><calcext:conditional-format calcext:target-range-address="'My costs'.F1:'My costs'.F9"><calcext:condition calcext:apply-style-name="Good" calcext:value="bottom-percent(25)"/><calcext:date-is calcext:style="Good" calcext:date="last-7-days"/><calcext:condition calcext:apply-style-name="Good" calcext:value="begins-with(&quot;ab&quot;)"/><calcext:condition calcext:apply-style-name="Good" calcext:value="formula-is(AND([.F1]&gt;1;[.$A$1]=2))"/></calcext:conditional-format></calcext:conditional-formats>
 </table:table>
 <table:table table:name="It's"><table:table-row><table:table-cell office:value-type="float" office:value="7"/></table:table-row></table:table>
 <table:data-pilot-tables/>
@@ -44,6 +44,10 @@ test "LibreOffice files open with their formulas and looks" {
         if !text.contains(part) { missing.push(part.clone()) }
     }
     assert missing == []
+    // The last rule wins here, and the first one there.
+    let rules: Vec<calc.When> = []
+    for t in d.book.tabs() { for h in d.sheet(t).highlights { if h.area.r1 == 8 { rules.push(h.when.clone()) } } }
+    assert rules == [.Formula("=AND(F1>1,$$A$$1=2)"), .StartsWith("ab"), .During(.Last7Days), .Top { count: 25, percent: true, low: true }]
     assert d.losses == ["Pivot tables, which keep their values."]
 }
 

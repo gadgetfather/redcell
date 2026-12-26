@@ -25,6 +25,12 @@ pub fn Error.text(e: Error) -> str {
     }
 }
 
+/// The error with this name, such as `#N/A`.
+pub fn error_named(t: str) -> Option<Error> {
+    for code in 0u32..10 { if error_from(code).text() == t { return .Some(error_from(code)) } }
+    .None
+}
+
 priv fn error_code(e: Error) -> u32 {
     match e {
         .Div0 => 0, .Value => 1, .Ref => 2, .Name => 3
@@ -131,11 +137,44 @@ pub struct Style {
     /// Colors are 0xRRGGBB. None leaves it to the theme.
     pub fill: Option<u32> = .None
     pub ink: Option<u32> = .None
-    /// Border colors.
-    pub top: Option<u32> = .None
-    pub right: Option<u32> = .None
-    pub bottom: Option<u32> = .None
-    pub left: Option<u32> = .None
+    /// Borders.
+    pub top: Option<Border> = .None
+    pub right: Option<Border> = .None
+    pub bottom: Option<Border> = .None
+    pub left: Option<Border> = .None
+}
+
+@derive(Copy, Eq, Show, Hash)
+pub enum LineKind { Thin, Medium, Thick, Double, Dashed, LongDashed, Dotted, DashDot }
+
+/// The kinds of border lines with their names in files, and for people.
+pub const LINE_KINDS: [(LineKind, str, str); 8] = [
+    (.Thin, "thin", "Thin"), (.Medium, "medium", "Medium"), (.Thick, "thick", "Thick"), (.Double, "double", "Double")
+    (.Dashed, "dashed", "Dashed"), (.LongDashed, "mediumDashed", "Thick dashes"), (.Dotted, "dotted", "Dotted"), (.DashDot, "dashDot", "Dash and dot")
+]
+
+/// The line along one side of a cell.
+@derive(Copy, Eq, Show, Hash)
+pub struct Border { pub rgb: u32, pub kind: LineKind = .Thin }
+
+/// The lines that make up a border, from the edge between two cells: how far off each is, and its width.
+pub fn LineKind.rails(k: LineKind) -> Vec<(f32, f32)> {
+    match k { .Medium | .LongDashed => [(0.0, 2.0)], .Thick => [(-1.0, 3.0)], .Double => [(-1.0, 1.0), (1.0, 1.0)], _ => [(0.0, 1.0)] }
+}
+
+/// The drawn parts of a line of this length, each from and to.
+pub fn LineKind.parts(k: LineKind, long: f32) -> Vec<(f32, f32)> {
+    let steps: Vec<f32> = match k { .Dashed => [4.0, 3.0], .LongDashed => [8.0, 4.0], .Dotted => [1.0, 2.0], .DashDot => [7.0, 3.0, 2.0, 3.0], _ => [] }
+    if steps.is_empty() { return [(0.0, long)] }
+    let out: Vec<(f32, f32)> = []
+    let (at, i): (f32, u64) = (0.0, 0)
+    while at < long {
+        let end = std.num.min(at + steps[i], long)
+        if i % 2 == 0 { out.push((at, end)) }
+        at = end
+        i = (i + 1) % steps.len()
+    }
+    out
 }
 
 /// What someone put in a cell, before any formula runs.

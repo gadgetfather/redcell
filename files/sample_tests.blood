@@ -27,12 +27,13 @@ fn sample() -> calc.Doc {
     let _ = d.style_area(calc.Area.of(calc.Pos.new(1, 1), calc.Pos.new(3, 1)), calc.Patch { format: .Some(.Code), code: .Some(code) })
     let _ = d.style_area(calc.Area.of(calc.Pos.new(4, 0), calc.Pos.new(4, 0)), calc.Patch { wrap: .Some(true), underline: .Some(true), strike: .Some(true) })
     let _ = d.style_area(calc.Area.of(calc.Pos.new(6, 2), calc.Pos.new(6, 2)), calc.Patch { format: .Some(.Number), decimals: .Some(3), align: .Some(.Right) })
-    let _ = d.border(calc.Area.of(calc.Pos.new(1, 0), calc.Pos.new(4, 3)), .All, 0x336699)
+    let _ = d.border(calc.Area.of(calc.Pos.new(1, 0), calc.Pos.new(4, 3)), .All, calc.Border { rgb: 0x336699 })
     let _ = d.style_area(calc.Area { r0: 0, c0: 5, r1: calc.MAX_ROWS.to_u32() - 1, c1: 5 }, calc.Patch { fill: .Some(.Some(0xFFF2CC)) })
     let s = d.layout(0)
     s.frozen_rows = 1
     s.zoom = 125
-    s.page = calc.PageSetup { paper: .Letter, turn: .Upright, fit: true }
+    s.page = calc.PageSetup { paper: .Letter, turn: .Upright, fit: true, margins: .Some(calc.Margins { top: 72.0, right: 25.51, bottom: 72.0, left: 25.51 })
+        header: calc.Strip { left: "R&D {sheet}", right: "2 of {pages}" }, footer: .Some(calc.Strip { middle: "{page}/{pages}", left: "{date} {time} {file}" }), area: .Some(calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(30, 5))) }
     s.frozen_cols = 2
     s.rows.resize(4, 4, 48.0)
     s.rows.hide(9, 9, true)
@@ -41,6 +42,7 @@ fn sample() -> calc.Doc {
     s.merges = [calc.Area.of(calc.Pos.new(10, 0), calc.Pos.new(11, 2))]
     s.filter = .Some(calc.Filter { area: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), hidden: [(0, ["North"])] })
     let col = calc.Area.of(calc.Pos.new(1, 2), calc.Pos.new(4, 2))
+    for l in [(1u32, "https://example.com/a?b=1&c=\"2\""), (2, "mailto:me@example.com"), (3, "#Sheet1!A1"), (4, "https://example.com/#part")] { s.put_link(calc.Link { at: calc.Pos.new(l.0, 0), to: l.1 }) }
     s.highlights = [
         calc.Highlight { area: col, when: .Greater(10.0), fill: .Some(0xC6EFCE), ink: .Some(0x006100), bold: true }
         calc.Highlight { area: col, when: .Between(-5.0, 0.5), fill: .Some(0xFFC7CE) }
@@ -122,6 +124,7 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
         if s.zoom != t.zoom { return "tab $i: its zoom changed" }
         if s.comments != t.comments { return "tab $i: ${s.comments} became ${t.comments}" }
         if s.hidden != t.hidden { return "tab $i: it was hidden or shown" }
+        if s.links != t.links { return "tab $i: ${s.links} became ${t.links}" }
         if s.page != t.page { return "tab $i: ${s.page} became ${t.page}" }
         if s.merges != t.merges { return "tab $i: ${s.merges} became ${t.merges}" }
         if s.filter != t.filter { return "tab $i: ${s.filter} became ${t.filter}" }

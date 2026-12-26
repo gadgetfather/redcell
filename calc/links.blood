@@ -1,0 +1,139 @@
+/// Links on cells: a web page, a mail address, or cells in the same document.
+namespace calc
+
+/// A cell that opens something. `to` is a web or mail address, or `#` and cells such as `#Sheet 2!A1`.
+@derive(Eq, Show)
+pub struct Link { pub at: Pos, pub to: str }
+
+/// The color of a link whose text has none of its own. It reads well on white and on black.
+pub const LINK_INK: u32 = 0x2a76e0
+
+/// Links that Redcell opens. Anything else could start a program.
+pub fn opens(to: str) -> bool {
+    let t = std.text.lower(to)
+    (t.starts_with("https://") && t.len() > 8) || (t.starts_with("http://") && t.len() > 7) || (t.starts_with("mailto:") && t.len() > 7)
+}
+
+/// What someone typed as a link, completed: `example.com` gets `https://`, a mail address `mailto:`, and cells of `d` a `#`.
+/// Nothing if it can't be a link.
+pub fn Doc.link_from(d: Doc, text: str, tab: u32) -> Option<str> {
+    let t = text.trim().clone()
+    if t.is_empty() { return .None }
+    if t.starts_with("#") { return if d.link_place(t, tab).is_some() { .Some(t) } else { .None } }
+    if opens(t) { return .Some(t) }
+    if d.area_from(t, tab) is .Some(a) { return .Some("#${quote_tab(d.book.tab_name(a.tab()))}!${d.area_text(a, a.tab())}") }
+    if t.contains(" ") || t.contains(":") && !t.contains("/") || t.contains("://") { return .None }
+    let i = t.find("@") ?? 0
+    if i > 0 && t[i..].contains(".") && !t.contains("/") { return .Some("mailto:$t") }
+    let host = t[..t.find("/") ?? t.len()].clone()
+    let dot = host.rfind(".") ?? return .None
+    if dot == 0 || dot + 1 >= host.len() || t.contains("@") { return .None }
+    .Some("https://$t")
+}
+
+/// The cells that a link such as `#Sheet 2!A1` or `#Sheet 2` leads to.
+pub fn Doc.link_place(d: Doc, to: str, tab: u32) -> Option<Area> {
+    if !to.starts_with("#") { return .None }
+    let t: str = to[1..].clone()
+    if d.area_from(t, tab) is .Some(a) { return .Some(a) }
+    if t.len() > 1 && t.starts_with("'") && t.ends_with("'") { t = t[1..t.len() - 1].clone().replace("''", "'") }
+    let name = std.text.lower(t)
+    for k in d.book.tabs() { if std.text.lower(d.book.tab_name(k)) == name { return .Some(Area.of(Pos.on(k, 0, 0), Pos.on(k, 0, 0))) } }
+    .None
+}
+
+/// The place of a cell among a sheet's links, which are kept in order, or where it would go.
+priv fn link_slot(links: Vec<Link>, p: Pos) -> (u64, bool) {
+    let (lo, hi) = (0u64, links.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let q = links[mid].at
+        if q == p { return (mid, true) }
+        if q.row < p.row || q.row == p.row && q.col < p.col { lo = mid + 1 } else { hi = mid }
+    }
+    (lo, false)
+}
+
+/// Adds a link, or changes the one on its cell.
+pub fn Sheet.put_link(mut s: Sheet, l: Link) {
+    let (i, there) = link_slot(s.links, l.at)
+    if there { s.links[i] = l.clone() } else if i == s.links.len() { s.links.push(l.clone()) } else { s.links.insert(i, l.clone()) ?? {} }
+}
+
+fn Sheet.sort_links(mut s: Sheet) { s.links.sort_by { a, b => if a.at.row == b.at.row { a.at.col.cmp(b.at.col) } else { a.at.row.cmp(b.at.row) } } }
+
+/// The link that was put on a cell, whatever the cell holds.
+pub fn Doc.own_link(d: Doc, p: Pos) -> Option<str> {
+    let s = d.sheet(p.tab())
+    if s.links.is_empty() { return .None }
+    let (i, there) = link_slot(s.links, p)
+    if there { .Some(s.links[i].to.clone()) } else { .None }
+}
+
+/// What a cell opens: its own link, the one `HYPERLINK` gives, or an address that is its whole text.
+pub fn Doc.link_at(d: Doc, p: Pos) -> Option<str> {
+    let v = d.book.value(p)
+    if v is .Empty { return .None }
+    if d.own_link(p) is .Some(to) { return .Some(to) }
+    if v is .Text(t) && opens(t) && !t.contains(" ") && !t.contains("\n") { return .Some(t.clone()) }
+    if d.book.content(p) is .Formula(src) && linked(src) {
+        if d.book.answer("=${first_part(src)}", p) is .Text(t) { return .Some(t.clone()) }
+    }
+    .None
+}
+
+/// Whether a formula is one `HYPERLINK`.
+priv fn linked(src: str) -> bool { src.len() > 12 && src.is_char_boundary(11) && std.text.lower(src[..11].clone()) == "=hyperlink(" }
+
+/// The first argument of the function that a formula starts with.
+priv fn first_part(src: str) -> str {
+    let from = (src.find("(") ?? 0) + 1
+    let depth: u64 = 0
+    let quote: u8 = 0
+    for i in from..src.len() {
+        let b = src.byte(i)
+        if quote != 0 { if b == quote { quote = 0 }; continue }
+        if b == '"' || b == 0x27 { quote = b; continue }
+        if b == '(' || b == '{' { depth += 1 }
+        if (b == ',' || b == ')') && depth == 0 { return src[from..i].clone() }
+        if b == ')' || b == '}' { depth -= 1 }
+    }
+    src[from..].clone()
+}
+
+/// Puts a link on a cell, or takes it away. An empty cell gets the address as its text, and a cell
+/// without a color of its own looks like a link in other apps too.
+pub fn Doc.set_link(mut d: Doc, p: Pos, to: Option<str>) -> bool {
+    let sheet = d.layout(p.tab())
+    let old = d.own_link(p)
+    if old == to { return false }
+    let look = d.style(p)
+    let content = d.book.content(p)
+    if to is .Some(t) {
+        sheet.put_link(Link { at: p, to: t.clone() })
+        if look.ink.is_none() { look.ink = .Some(LINK_INK); look.underline = true }
+        if content is .Empty { content = .Text(short_link(t)) }
+    } else {
+        sheet.links.retain { l => l.at != p }
+        if look.ink == .Some(LINK_INK) { look.ink = .None; look.underline = false }
+    }
+    let slot = d.book.look_of(look)
+    d.apply([.Layout { tab: p.tab(), sheet }, .Cells([Saved { pos: p, content, look: slot }])], Area.of(p, p))
+}
+
+/// Takes every link off some cells.
+pub fn Doc.drop_links(mut d: Doc, a: Area) -> bool {
+    let sheet = d.layout(a.tab())
+    let n = sheet.links.len()
+    sheet.links.retain { l => !a.contains(l.at) }
+    if sheet.links.len() == n { return false }
+    d.set_sheet(a.tab(), sheet, a)
+}
+
+/// A link without what every link has: `example.com/page` or `Sheet 2!A1`.
+pub fn short_link(to: str) -> str {
+    let t = to.clone()
+    for start in ["https://", "http://", "mailto:", "#"] { if t.starts_with(start) { t = t[start.len()..].clone(); break } }
+    if t.ends_with("/") { t = t[..t.len() - 1].clone() }
+    t
+}

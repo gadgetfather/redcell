@@ -235,6 +235,16 @@ pub fn Book.code_of(mut s: Book, code: str) -> u32 {
 /// The format code in a slot that `code_of` answered.
 pub fn Book.code_at(s: Book, slot: u32) -> str { s.codes[slot.to_u64()].clone() }
 
+/// The colors of cells and their text, the newest first.
+pub fn Book.colors(s: Book) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..s.looks.len() {
+        let look = s.looks[s.looks.len() - 1 - i]
+        for c in [look.fill, look.ink] { if c is .Some(rgb) && !out.contains(rgb) { out.push(rgb) } }
+    }
+    out
+}
+
 /// The slot of a font in this book, added if it is new.
 pub fn Book.font_of(mut s: Book, name: str) -> u32 {
     for i in 0..s.fonts.len() { if s.fonts[i] == name { return i.to_u32() } }
@@ -600,10 +610,29 @@ pub fn Book.put(mut s: Book, p: Pos, content: Content) {
 pub fn Book.put_imported(mut s: Book, p: Pos, src: str, value: Value) -> bool {
     s.put(p, .Formula(src.clone()))
     let id = own_formula(read_cell(s, p)).to_u64()
-    let _ = store_value(mut s, p, value.clone())
     let ok = s.formulas[id].program.refused.is_none()
+    // Without a value to keep, the cell says that it has none.
+    let _ = store_value(mut s, p, if value is .Empty && s.formulas[id].program.refused is .Some(e) { .Err(e) } else { value.clone() })
     s.formulas[id].imported = !ok
     ok
+}
+
+/// Whether a formula that no cell holds would answer TRUE, or a number that isn't 0, at a cell.
+pub fn Book.is_true(s: Book, src: str, at: Pos) -> bool {
+    let program = compile(src, s.tabs, at.tab())
+    if program.refused.is_some() { return false }
+    let stack: Vec<Value> = []
+    let found: Vec<Area> = []
+    match eval(s, program, at, mut stack, mut found) { .Bool(b) => b, .Num(x) => x != 0.0, _ => false }
+}
+
+/// What a formula that no cell holds would answer at a cell.
+pub fn Book.answer(s: Book, src: str, at: Pos) -> Value {
+    let program = compile(src, s.tabs, at.tab())
+    if program.refused is .Some(e) { return .Err(e) }
+    let stack: Vec<Value> = []
+    let found: Vec<Area> = []
+    eval(s, program, at, mut stack, mut found)
 }
 
 /// Why a formula did not compile, if it did not.

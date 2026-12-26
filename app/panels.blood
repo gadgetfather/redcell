@@ -1,4 +1,4 @@
-/// The panel beside the grid for highlights, input rules and pivot tables.
+/// The panel beside the grid for highlights, input rules, filters, sorting and pivot tables.
 namespace redcell
 
 /// What someone has filled in on the panel so far.
@@ -13,24 +13,64 @@ pub struct Form {
     pub b: str = ""
     pub message: str = ""
     pub whole: bool = false
-    /// Which of `TINTS` colours the cells.
+    /// Which of `TINTS` colors the cells, and which the text. One past the last is none.
     pub tint: u64 = 0
+    pub ink: u64 = 7
+    pub bold: bool = false
+    pub italic: bool = false
+    pub underline: bool = false
+    pub strike: bool = false
+    /// Which of `calc.KINDS` is open, and which of `calc.MONEY` is picked.
+    pub kind: u64 = 0
+    pub money: u64 = 0
+    /// The ends of a chart's value axis, and the series whose color is open.
+    pub low: str = ""
+    pub high: str = ""
+    pub slot: Option<u32> = .None
+    /// The margins of the page as text: top, right, bottom and left.
+    pub edges: Vec<str> = []
+    /// The edit that they show, so undo brings them back too.
+    pub seen: u64 = 0
+    /// The column that a filter's next rule is about.
+    pub col: u32 = 0
+    /// The table to sort, whether its first row has names, and the columns to sort by, each up or down.
+    pub table: calc.Area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0))
+    pub head: bool = false
+    pub keys: Vec<(u32, bool)> = []
     /// The pivot table being made, or the one on the open tab.
     pub pivot: calc.Pivot = calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), rows: [], value: 0 }
 }
 
 pub enum FormMsg {
-    When(u64), Accept(u64), A(str), B(str), Message(str), Whole, Tint(u64)
+    When(u64), Accept(u64), A(str), B(str), Message(str), Whole, Tint(u64), Ink(u64), Bold, Italic, Underline, Strike
+    Topic(u64)
     AddHighlight, DropHighlight(u64), AddInput, DropInput(u64), Show(calc.Area)
-    AddComment, DropComment
+    AddComment, DropComment, SetLink, DropLink
+    Column(u32), AddRule, DropRule(u64), MatchAny(bool), DropFilter
+    SortBy(u32), SortFlip(u64), SortDrop(u64), SortHead, SortGo
+    Kind(u64), Money(u64), Code(str), UseCode
+    /// A color from the panel, for what the panel is about, and the line that borders are drawn with.
+    ChartLabels(str), ChartNames(str), ChartLow(str), ChartHigh(str), ChartDone, ChartStack(u64), ChartGrid, ChartNumbers, ChartLegend(calc.Legend), ChartSlot(u32)
+    PageMargins(u64), PageEdge(u64, str), PageScale(str), PageStrip(u64, str), PageFooter, PageArea(bool), PageDone
+    Color(Option<u32>), UseHex, Line(calc.LineKind)
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
 
-const WHENS: [str; 12] = ["Greater than", "At least", "Less than", "At most", "Between", "Contains", "Is", "Is not", "Blank", "Not blank", "Repeated", "Colour scale"]
+/// What conditions are about, and each condition with its topic and how many values it takes.
+const TOPICS: [str; 4] = ["Value", "Text", "Date", "Other"]
+const WHENS: [(str, u64, u64); 34] = [
+    ("Greater than", 0, 1), ("At least", 0, 1), ("Less than", 0, 1), ("At most", 0, 1), ("Between", 0, 2), ("Highest", 0, 1), ("Lowest", 0, 1), ("Above average", 0, 0), ("Below average", 0, 0), ("Color scale", 0, 0)
+    ("Contains", 1, 1), ("Doesn't contain", 1, 1), ("Starts with", 1, 1), ("Ends with", 1, 1), ("Is", 1, 1), ("Is not", 1, 1)
+    ("Today", 2, 0), ("Yesterday", 2, 0), ("Tomorrow", 2, 0), ("Last 7 days", 2, 0), ("This week", 2, 0), ("Last week", 2, 0), ("Next week", 2, 0), ("This month", 2, 0), ("Last month", 2, 0), ("Next month", 2, 0), ("This year", 2, 0), ("Last year", 2, 0), ("Next year", 2, 0)
+    ("Blank", 3, 0), ("Not blank", 3, 0), ("Repeated", 3, 0), ("Only once", 3, 0), ("Formula", 3, 1)
+]
+const SCALE: u64 = 9
+const FIRST_DAY: u64 = 16
 const ACCEPTS: [str; 5] = ["A list", "A list in cells", "Number", "Date", "Checkbox"]
 const TINTS: [(str, u32); 7] = [("Red", 0xfbd5d5), ("Orange", 0xfde3c5), ("Yellow", 0xfdf3c0), ("Green", 0xd3efd8), ("Teal", 0xcdeee9), ("Blue", 0xd5e5fd), ("Purple", 0xe9d8f5)]
-/// The strong end of a colour scale, for each of `TINTS`.
+/// The strong end of a color scale, for each of `TINTS`, and the text in that color.
 priv const DEEP: [u32; 7] = [0xf08a8a, 0xf5b06a, 0xf5d547, 0x7fcf90, 0x6fcabf, 0x86b2fa, 0xbd92e0]
+priv const INKS: [u32; 7] = [0xb42318, 0xb54708, 0x8a6100, 0x1a7f37, 0x0b7a70, 0x1f5fcc, 0x7a35b8]
 
 /// Fills in the form for a panel that opens.
 fn open_form(mut s: State) {
@@ -39,6 +79,37 @@ fn open_form(mut s: State) {
         // One line can be changed in place. Longer ones only get more lines.
         s.form.at = .Some(s.cursor)
         if s.doc.comment_at(s.cursor) is .Some(c) && !c.text.contains("\n") { s.form.a = c.text }
+    }
+    if s.panel is .Link {
+        s.form.at = .Some(s.cursor)
+        let to = s.doc.link_at(s.cursor) ?? ""
+        s.form.a = if to.starts_with("#") { calc.short_link(to) } else { to }
+        return
+    }
+    if s.panel is .Fill | .Ink | .Border {
+        let look = s.doc.style(s.cursor)
+        let now: Option<u32> = match s.panel { .Fill => look.fill, .Ink => look.ink, _ => .Some(s.pen.rgb) }
+        if now is .Some(rgb) { s.form.a = color_text(rgb) }
+        return
+    }
+    if s.panel is .Page { fill_page_form(mut s); return }
+    if s.panel is .Number {
+        let look = s.doc.style(s.cursor)
+        s.form.kind = s.doc.book.kind_of(look)
+        s.form.money = s.doc.book.money_of(look) ?? 0
+        if !(look.format is .General) { s.form.a = s.doc.book.code_for(look) }
+        return
+    }
+    if s.panel is .Filter {
+        s.form.table = if s.sheet().filter is .Some(f) { f.area } else { s.doc.used(table_at(s)) ?? s.area }
+        s.form.col = std.num.clamp(s.cursor.col, s.form.table.c0, s.form.table.c1)
+        return
+    }
+    if s.panel is .Sort {
+        s.form.table = s.doc.used(table_at(s)) ?? s.area
+        s.form.head = s.form.table.rows() > 1 && s.doc.has_header(s.form.table)
+        if s.form.table.c0 <= s.cursor.col && s.cursor.col <= s.form.table.c1 { s.form.keys = [(s.cursor.col, false)] }
+        return
     }
     if !(s.panel is .Pivot) { return }
     if s.sheet().pivot.clone() is .Some(p) { s.form = Form { pivot: p, ..Form {} } }
@@ -68,25 +139,57 @@ priv fn guess_pivot(d: calc.Doc, a: calc.Area) -> calc.Pivot {
 }
 
 /// A number typed as in a cell, so `10%`, `$5` and dates work.
-priv fn number_of(text: str) -> Option<f64> { if calc.parse_input(text.trim()).content is .Num(x) { .Some(x) } else { .None } }
+priv fn number_of(text: str, way: calc.DateWay) -> Option<f64> { if calc.parse_input_as(text.trim(), way).content is .Num(x) { .Some(x) } else { .None } }
 
-priv fn when_of(f: Form) -> Result<calc.When, str> {
+/// The condition someone filled in, for cells of which `at` is the first.
+fn when_of(d: calc.Doc, f: Form, at: calc.Pos) -> Result<calc.When, str> {
     let a = f.a.trim().clone()
-    let x = number_of(a)
-    let need = "Enter a number to compare with."
-    match f.when {
-        0 => .Ok(.Greater(x.ok_or(need)?)), 1 => .Ok(.AtLeast(x.ok_or(need)?)), 2 => .Ok(.Less(x.ok_or(need)?)), 3 => .Ok(.AtMost(x.ok_or(need)?))
-        4 => {
-            let lo = x.ok_or("Enter two numbers.")?
-            let hi = number_of(f.b).ok_or("Enter two numbers.")?
-            .Ok(.Between(std.num.min(lo, hi), std.num.max(lo, hi)))
+    let x = number_of(a, d.way)
+    if f.when < 5 {
+        // Another cell, or something worked out, instead of a number.
+        let one = value_in(d, a, at)
+        let two = value_in(d, f.b.trim(), at)
+        if one.is_none() || (f.when == 4 && two.is_none()) { return .Err(if f.when == 4 { "Enter two numbers, dates or cells." } else { "Enter a number, a date or a cell to compare with." }) }
+        if x.is_none() || (f.when == 4 && number_of(f.b, d.way).is_none()) {
+            let (cell, from, to) = (at.name(), one ?? "", two ?? "")
+            return .Ok(.Formula(if f.when == 4 { "=AND($cell>=$from,$cell<=$to)" } else { "=$cell${[">", ">=", "<", "<="][f.when]}$from" }))
         }
-        5 | 6 | 7 if a.is_empty() => .Err("Enter a value to look for.")
-        5 => .Ok(.Contains(a)), 6 => .Ok(.Equal(a)), 7 => .Ok(.NotEqual(a))
-        8 => .Ok(.Blank), 9 => .Ok(.NotBlank), 10 => .Ok(.Duplicate)
-        _ => .Ok(.Scale { low: 0xffffff, high: DEEP[f.tint] })
+    }
+    let n = x ?? 0.0
+    match f.when {
+        0 => .Ok(.Greater(n)), 1 => .Ok(.AtLeast(n)), 2 => .Ok(.Less(n)), 3 => .Ok(.AtMost(n))
+        4 => { let m = number_of(f.b, d.way) ?? n; .Ok(.Between(std.num.min(n, m), std.num.max(n, m))) }
+        5 | 6 => {
+            let percent = a.ends_with("%")
+            let count = if percent { n * 100.0 } else { n }
+            if count < 1.0 || count > 1000000.0 || (percent && count > 100.0) { return .Err("Enter how many, such as 10, or a share, such as 10%.") }
+            .Ok(.Top { count: count.round().to_u32(), percent, low: f.when == 6 })
+        }
+        7 => .Ok(.Average { above: true }), 8 => .Ok(.Average { above: false })
+        SCALE => .Ok(.Scale { low: 0xffffff, high: DEEP[std.num.min(f.tint, 6)] })
+        10 | 11 | 12 | 13 | 14 | 15 if a.is_empty() => .Err("Enter a text to look for.")
+        10 => .Ok(.Contains(a)), 11 => .Ok(.Lacks(a)), 12 => .Ok(.StartsWith(a)), 13 => .Ok(.EndsWith(a)), 14 => .Ok(.Equal(a)), 15 => .Ok(.NotEqual(a))
+        29 => .Ok(.Blank), 30 => .Ok(.NotBlank), 31 => .Ok(.Duplicate), 32 => .Ok(.Unique)
+        33 => {
+            let src = if a.starts_with("=") { a.clone() } else { "=$a" }
+            if a.is_empty() { return .Err("Enter a formula for ${at.name()}, such as =${at.name()}>10.") }
+            if calc.trouble(src, d.tab_names(), at.tab()) is .Some(why) { return .Err(why) }
+            .Ok(.Formula(src))
+        }
+        _ => .Ok(.During(calc.PERIODS[f.when - FIRST_DAY].1))
     }
 }
+
+/// A value to compare with, as a formula writes it: a number, a fixed cell such as `B1`, or what comes after `=`.
+priv fn value_in(d: calc.Doc, text: str, at: calc.Pos) -> Option<str> {
+    if text.is_empty() { return .None }
+    if text.starts_with("=") { return if calc.trouble(text, d.tab_names(), at.tab()).is_some() { .None } else { .Some("(${text[1..].clone()})") } }
+    if number_of(text, d.way) is .Some(x) { return .Some("$x") }
+    if calc.parse_pos(text.replace("$$", "")) is .Some(p) { return .Some("$$${col_letters(p)}$$${p.row + 1}") }
+    .None
+}
+
+priv fn col_letters(p: calc.Pos) -> str { let out: str = ""; calc.push_col(mut out, p.local_col()); out }
 
 priv fn accept_of(s: State) -> Result<calc.Accept, str> {
     let f = s.form.clone()
@@ -98,8 +201,8 @@ priv fn accept_of(s: State) -> Result<calc.Accept, str> {
         }
         1 => .Ok(.OneIn(s.doc.area_from(f.a.trim(), s.tab).ok_or("Enter the cells that hold the choices, such as A1:A9.")?))
         2 => {
-            let lo = number_of(f.a)
-            let hi = number_of(f.b)
+            let lo = number_of(f.a, s.doc.way)
+            let hi = number_of(f.b, s.doc.way)
             if (lo.is_none() && !f.a.trim().is_empty()) || (hi.is_none() && !f.b.trim().is_empty()) { return .Err("The lowest and highest must be numbers, or empty.") }
             if lo is .Some(x) && hi is .Some(y) && x > y { return .Err("The lowest number is above the highest.") }
             .Ok(.Number { min: lo, max: hi, whole: f.whole })
@@ -111,13 +214,19 @@ priv fn accept_of(s: State) -> Result<calc.Accept, str> {
 
 fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
     match move m {
-        .When(i) => { s.form.when = i }
+        .When(i) => { s.form.when = i; if i == SCALE && s.form.tint > 6 { s.form.tint = 0 } }
         .Accept(i) => { if i != s.form.accept { s.form.a = ""; s.form.b = "" }; s.form.accept = i }
         .A(t) => s.form.a = t
         .B(t) => s.form.b = t
         .Message(t) => s.form.message = t
         .Whole => s.form.whole = !s.form.whole
         .Tint(i) => s.form.tint = i
+        .Ink(i) => s.form.ink = i
+        .Bold => s.form.bold = !s.form.bold
+        .Italic => s.form.italic = !s.form.italic
+        .Underline => s.form.underline = !s.form.underline
+        .Strike => s.form.strike = !s.form.strike
+        .Topic(t) => { for i in 0..WHENS.len() { if WHENS[i].1 == t { s.form.when = i; break } }; if s.form.tint > 6 { s.form.tint = 0 } }
         .AddComment => {
             let line = s.form.a.trim().clone()
             if line.is_empty() { return }
@@ -127,11 +236,89 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(grid_id())
         }
         .DropComment => { let _ = s.doc.set_comment(calc.Comment { at: s.cursor, text: "" }); open_form(mut s) }
-        .AddHighlight => match when_of(s.form) {
+        .SetLink => {
+            if s.form.a.trim().is_empty() { return }
+            let Some(to) = s.doc.link_from(s.form.a, s.tab) else { tell(mut s, "That doesn't look like a link.", ["Use a web address such as example.com, a mail address, or cells such as Sheet 2!A1."]); return }
+            let _ = s.doc.set_link(s.cursor, .Some(to))
+            open_form(mut s)
+            cmds.focus(grid_id())
+        }
+        .DropLink => { let _ = s.doc.set_link(s.cursor, .None); open_form(mut s) }
+        .Kind(k) => s.form.kind = k
+        .Money(k) => {
+            // A cell that shows money already changes its currency at once, and keeps the rest of its look.
+            let look = s.doc.style(s.cursor)
+            let old = s.doc.book.money_of(look)
+            s.form.money = k
+            if old is .Some(i) {
+                let (from, to) = (calc.codes_for(1, s.doc.book.places_of(look), calc.MONEY[i].1, calc.MONEY[i].2, .None), calc.codes_for(1, s.doc.book.places_of(look), calc.MONEY[k].1, calc.MONEY[k].2, .None))
+                for n in 0..from.len() { if from[n] == s.doc.book.code_for(look) { use_code(mut s, to[n]); break } }
+            }
+        }
+        .Code(code) => use_code(mut s, code)
+        .UseCode => use_code(mut s, s.form.a.trim())
+        .ChartLabels(t) => { s.form.a = t.clone(); let new = s.form.a.clone(); type_chart(mut s, { c => calc.Chart { label_name: new.clone(), ..c.clone() } }) }
+        .ChartNames(t) => { s.form.b = t.clone(); let new = s.form.b.clone(); type_chart(mut s, { c => calc.Chart { value_name: new.clone(), ..c.clone() } }) }
+        .ChartLow(t) => { s.form.low = t.clone(); let new = axis_end(s, s.form.low); type_chart(mut s, { c => calc.Chart { low: new, ..c.clone() } }) }
+        .ChartHigh(t) => { s.form.high = t.clone(); let new = axis_end(s, s.form.high); type_chart(mut s, { c => calc.Chart { high: new, ..c.clone() } }) }
+        .PageMargins(k) => page_margins(mut s, k)
+        .PageEdge(k, t) => page_edge(mut s, k, t)
+        .PageScale(t) => page_scale(mut s, t)
+        .PageStrip(k, t) => page_strip(mut s, k, t)
+        .PageFooter => { let footer: Option<calc.Strip> = if s.sheet().page.footer.is_some() { .None } else { .Some(calc.Strip {}) }; set_page(mut s, calc.PageSetup { footer, ..s.sheet().page.clone() }) }
+        .PageArea(on) => { let area: Option<calc.Area> = if on { .Some(s.area) } else { .None }; set_page(mut s, calc.PageSetup { area, ..s.sheet().page.clone() }) }
+        .PageDone => { s.typed_at = 0; fill_page_form(mut s); cmds.focus(grid_id()) }
+        .ChartDone => { s.typed_at = 0; cmds.focus(grid_id()) }
+        .ChartStack(k) => change_chart(mut s, { c => calc.Chart { stacked: k > 0, shares: k == 2, ..c.clone() } })
+        .ChartGrid => change_chart(mut s, { c => calc.Chart { grid: !c.grid, ..c.clone() } })
+        .ChartNumbers => change_chart(mut s, { c => calc.Chart { numbers: !c.numbers, ..c.clone() } })
+        .ChartLegend(k) => change_chart(mut s, { c => calc.Chart { legend: k, ..c.clone() } })
+        .ChartSlot(i) => {
+            s.form.slot = if s.form.slot == .Some(i) { .None } else { .Some(i) }
+            s.form.message = ""
+        }
+        .Color(x) => use_color(mut s, x)
+        .UseHex => if read_color(if s.panel is .Chart { s.form.message } else { s.form.a }) is .Some(rgb) { use_color(mut s, .Some(rgb)) } else { s.note = "Write a color as six digits and letters, such as #3b82f6, or as three numbers, such as 59, 130, 246." }
+        .Line(kind) => s.pen = calc.Border { kind, ..s.pen }
+        .Column(c) => s.form.col = c
+        .AddRule => {
+            let f = s.sheet().filter.clone() ?? calc.Filter { area: s.form.table }
+            if f.area.rows() < 2 { s.note = "Select a table with a header row to filter."; return }
+            match when_of(s.doc, s.form, f.body(s.form.col).first()) {
+                .Err(why) => s.note = why
+                .Ok(when) => {
+                    f.rules.push(calc.FilterRule { col: s.form.col, when })
+                    let _ = s.doc.set_filter(s.tab, .Some(f))
+                }
+            }
+        }
+        .DropRule(i) => if s.sheet().filter.clone() is .Some(f) && i < f.rules.len() {
+            let _ = f.rules.remove(i) catch { std.NotFound { .. } => return }
+            let _ = s.doc.set_filter(s.tab, .Some(f))
+        }
+        .MatchAny(on) => if s.sheet().filter.clone() is .Some(f) { let _ = s.doc.set_filter(s.tab, .Some(calc.Filter { any: on, ..f })) }
+        .DropFilter => { let _ = s.doc.set_filter(s.tab, .None) }
+        .SortBy(c) => s.form.keys.push((c, false))
+        .SortFlip(i) => if i < s.form.keys.len() { s.form.keys[i].1 = !s.form.keys[i].1 }
+        .SortDrop(i) => { let _ = s.form.keys.remove(i) catch { std.NotFound { .. } => return } }
+        .SortHead => s.form.head = !s.form.head
+        .SortGo => {
+            if s.form.keys.is_empty() { s.note = "Choose a column to sort by."; return }
+            let a = s.form.table
+            sort_rows(mut s, if s.form.head { calc.Area { r0: std.num.min(a.r0 + 1, a.r1), ..a } } else { a }, s.form.keys.clone())
+        }
+        .AddHighlight => match when_of(s.doc, s.form, s.areas()[0].first()) {
             .Err(why) => s.note = why
             .Ok(when) => {
                 let sheet = s.doc.layout(s.tab)
-                for area in s.areas() { sheet.highlights.push(calc.Highlight { area, when: when.clone(), fill: .Some(TINTS[s.form.tint].1) }) }
+                let f = s.form.clone()
+                let (fill, ink): (Option<u32>, Option<u32>) = (if f.tint < 7 { .Some(TINTS[f.tint].1) } else { .None }, if f.ink < 7 { .Some(INKS[f.ink]) } else { .None })
+                if fill.is_none() && ink.is_none() && !f.bold && !f.italic && !f.underline && !f.strike { s.note = "Choose a color or a text style."; return }
+                let first = s.areas()[0].first()
+                for area in s.areas() {
+                    let own: calc.When = if when is .Formula(src) { .Formula(calc.copied(src, first, area.first())) } else { when.clone() }
+                    sheet.highlights.push(calc.Highlight { area, when: own, fill, ink, bold: f.bold, italic: f.italic, underline: f.underline, strike: f.strike })
+                }
                 let _ = s.doc.set_sheet(s.tab, sheet, s.area)
             }
         }
@@ -179,6 +366,66 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
     s.sync_field()
 }
 
+/// `#3b82f6`.
+priv fn color_text(rgb: u32) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte('#')
+    b.push_hex(rgb.to_u64(), 6, .Lower)
+    b.into_str_lossy()
+}
+
+/// A color as people write it: `#3b82f6`, `3b82f6`, `#38f` or `59, 130, 246`.
+fn read_color(text: str) -> Option<u32> {
+    let t = std.text.ascii_lower_str(text.trim()).replace("rgb(", "").replace(")", "").replace("#", "").clone()
+    if t.contains(",") {
+        let out: u32 = 0
+        let n: u64 = 0
+        for part in t.split(",") {
+            let x = std.num.parse_i64(part.trim()) ?? return .None
+            if x < 0 || x > 255 { return .None }
+            out = out * 256 + x.to_u32()
+            n += 1
+        }
+        return if n == 3 { .Some(out) } else { .None }
+    }
+    if t.len() != 6 && t.len() != 3 { return .None }
+    let out: u32 = 0
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        let d: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return .None }
+        out = out * 16 + d.to_u32()
+        if t.len() == 3 { out = out * 16 + d.to_u32() }
+    }
+    .Some(out)
+}
+
+priv fn use_color(mut s: State, x: Option<u32>) {
+    if s.panel is .Chart {
+        let Some(slot) = s.form.slot else { return }
+        s.form.message = if x is .Some(rgb) { color_text(rgb) } else { "" }
+        change_chart(mut s, { c =>
+            let new = c.clone()
+            new.inks.retain { k => k.0 != slot }
+            if x is .Some(rgb) { new.inks.push((slot, rgb)); new.inks.sort_by_key({ k => k.0 }) }
+            new
+        })
+        return
+    }
+    s.form.a = if x is .Some(rgb) { color_text(rgb) } else { "" }
+    if s.panel is .Border { if x is .Some(rgb) { s.pen = calc.Border { rgb, ..s.pen } }; return }
+    let before = s.doc.edits()
+    for a in s.areas() { let _ = s.doc.style_area(a, if s.panel is .Fill { calc.Patch { fill: .Some(x) } } else { calc.Patch { ink: .Some(x) } }) }
+    s.doc.join(s.doc.edits() - before)
+}
+
+/// Gives the selected cells the number format of a code.
+priv fn use_code(mut s: State, code: str) {
+    let before = s.doc.edits()
+    for a in s.areas() { if s.doc.format_area(a, code) { widen_cols(mut s, a, true) } }
+    s.doc.join(s.doc.edits() - before)
+    s.form.a = code.clone()
+}
+
 /// Keeps the choice, and applies it at once if the open tab holds the pivot table.
 priv fn set_pivot(mut s: State, p: calc.Pivot) {
     s.form.pivot = p.clone()
@@ -188,12 +435,49 @@ priv fn set_pivot(mut s: State, p: calc.Pivot) {
 
 priv fn plain(d: calc.Doc, x: f64) -> str { d.book.show(.Num(x), calc.Style {}) }
 
-/// `Greater than 100`, for the list of highlights.
-priv fn when_text(d: calc.Doc, w: calc.When) -> str {
+/// `Greater than 100`, for a list of conditions on cells that look like `at`.
+fn when_text(d: calc.Doc, w: calc.When, at: calc.Pos) -> str {
+    let style = calc.Style { format: .General }
+    if d.book.is_dated(d.style(at)) { style = d.style(at) }
     match w {
-        .Greater(x) => "Greater than ${plain(d, x)}", .AtLeast(x) => "At least ${plain(d, x)}", .Less(x) => "Less than ${plain(d, x)}", .AtMost(x) => "At most ${plain(d, x)}"
-        .Between(x, y) => "${plain(d, x)} to ${plain(d, y)}", .Contains(t) => "Contains \"$t\"", .Equal(t) => "Is \"$t\"", .NotEqual(t) => "Is not \"$t\""
-        .Blank => "Blank", .NotBlank => "Not blank", .Duplicate => "Repeated", .Scale { .. } => "Colour scale"
+        .Greater(x) => "Greater than ${d.book.show(.Num(x), style)}", .AtLeast(x) => "At least ${d.book.show(.Num(x), style)}", .Less(x) => "Less than ${d.book.show(.Num(x), style)}", .AtMost(x) => "At most ${d.book.show(.Num(x), style)}"
+        .Between(x, y) => "${d.book.show(.Num(x), style)} to ${d.book.show(.Num(y), style)}", .Equal(t) => "Is \"$t\"", .NotEqual(t) => "Is not \"$t\""
+        .Contains(t) => "Contains \"$t\"", .Lacks(t) => "Doesn't contain \"$t\"", .StartsWith(t) => "Starts with \"$t\"", .EndsWith(t) => "Ends with \"$t\""
+        .Top { count, percent, low } => "${if low { "Lowest" } else { "Highest" }} $count${if percent { "%" } else { "" }}"
+        .Average { above } => if above { "Above average" } else { "Below average" }
+        .During(p) => { for i in 0..calc.PERIODS.len() { if calc.PERIODS[i].1 == p { return WHENS[FIRST_DAY + i].0 } }; "" }
+        .Blank => "Blank", .NotBlank => "Not blank", .Duplicate => "Repeated", .Unique => "Only once", .Formula(src) => src.clone(), .Scale { .. } => "Color scale"
+    }
+}
+
+/// The part of a panel that asks for a condition. A filter has no use for a color scale.
+fn draw_when(s: State, mut v: ui.View<Msg>, c: Colors, enter: FormMsg, scale: bool, at: calc.Pos) {
+    let topics: Vec<Pick> = []
+    let topic = WHENS[s.form.when].1
+    for i in 0..TOPICS.len() { topics.push(Pick { label: TOPICS[i], on: topic == i, msg: .Form(.Topic(i)) }) }
+    choices(mut v, c, "topic", 4, topics)
+    let list: Vec<Pick> = []
+    for i in 0..WHENS.len() { if WHENS[i].1 == topic && (scale || i != SCALE) { list.push(Pick { label: WHENS[i].0, on: s.form.when == i, msg: .Form(.When(i)) }) } }
+    choices(mut v, c, "when", 2, list)
+    let need = WHENS[s.form.when].2
+    let hint = if s.form.when == 33 { "=${at.name()}>10" } else if s.form.when == 5 || s.form.when == 6 { "10 or 10%" } else if topic == 0 { if need == 2 { "From" } else { "Number, date or cell" } } else { "Text" }
+    if need > 0 { input_line(mut v, c, "a", hint, s.form.a, enter.clone(), { move t => .Form(.A(t)) }) }
+    if need > 1 { input_line(mut v, c, "b", "To", s.form.b, enter.clone(), { move t => .Form(.B(t)) }) }
+}
+
+/// A row of colors to pick one from, with none as the last.
+priv fn color_row(mut v: ui.View<Msg>, c: Colors, key: str, colors: [u32; 7], picked: u64, none: bool, pick: (u64) -> FormMsg) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(26.0), gap: 4.0 }) { mut v =>
+        for i in 0..if none { 8u64 } else { 7 } {
+            let on = picked == i
+            let name = if i < 7 { TINTS[i].0 } else { "None" }
+            let st = v.style(ui.Style { bg: .Some(if i < 7 { ui.Color.from_rgb(colors[i], 1.0) } else { c.page }), radius: 6.0, border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { c.accent } else { c.edge }) })
+            v.stack(name, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: st }) { mut v =>
+                v.on_click(.Form(pick(i)))
+                named(mut v, name)
+                if i == 7 { v.row("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("mark", "\u{2715}", v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.0, 0) })) } }
+            }
+        }
     }
 }
 
@@ -224,7 +508,7 @@ priv fn rule_line(s: State, mut v: ui.View<Msg>, c: Colors, key: str, i: u64, wh
     }
 }
 
-priv fn input_line(mut v: ui.View<Msg>, c: Colors, key: str, hint: str, text: str, move enter: FormMsg, f: |move str| -> Msg) {
+fn input_line(mut v: ui.View<Msg>, c: Colors, key: str, hint: str, text: str, move enter: FormMsg, f: |move str| -> Msg) {
     v.field(key, hint, text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, text) }, { move t => f(move t) })
     v.on_key(.Enter, ui.Mods {}, .Form(enter))
 }
@@ -240,27 +524,223 @@ priv fn target(s: State, mut v: ui.View<Msg>, c: Colors) {
 fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     target(s, mut v, c)
     section(mut v, c, "Highlight when")
-    let list: Vec<Pick> = []
-    for i in 0..WHENS.len() { list.push(Pick { label: WHENS[i], on: s.form.when == i, msg: .Form(.When(i)) }) }
-    choices(mut v, c, "when", 2, list)
-    if s.form.when < 8 { input_line(mut v, c, "a", if s.form.when == 4 { "From" } else { "Value" }, s.form.a, .AddHighlight, { move t => .Form(.A(t)) }) }
-    if s.form.when == 4 { input_line(mut v, c, "b", "To", s.form.b, .AddHighlight, { move t => .Form(.B(t)) }) }
-    section(mut v, c, "Colour")
-    let scale = s.form.when == 11
-    v.row("tints", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0 }) { mut v =>
-        for i in 0..TINTS.len() {
-            let on = s.form.tint == i
-            let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(if scale { DEEP[i] } else { TINTS[i].1 }, 1.0)), radius: 6.0, border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { c.accent } else { c.edge }) })
-            v.stack(TINTS[i].0, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: st }) { mut v => v.on_click(.Form(.Tint(i))); named(mut v, TINTS[i].0) }
-        }
+    draw_when(s, mut v, c, .AddHighlight, true, s.areas()[0].first())
+    let scale = s.form.when == SCALE
+    let light: [u32; 7] = [0; 7]
+    for i in 0..7u64 { light[i] = TINTS[i].1 }
+    section(mut v, c, if scale { "Color" } else { "Fill" })
+    color_row(mut v, c, "tints", if scale { DEEP } else { light }, s.form.tint, !scale, { i => .Tint(i) })
+    if !scale {
+        section(mut v, c, "Text")
+        color_row(mut v, c, "inks", INKS, s.form.ink, true, { i => .Ink(i) })
+        choices(mut v, c, "looks", 2, [
+            Pick { label: "Bold", on: s.form.bold, msg: .Form(.Bold) }, Pick { label: "Italic", on: s.form.italic, msg: .Form(.Italic) }
+            Pick { label: "Underline", on: s.form.underline, msg: .Form(.Underline) }, Pick { label: "Strike", on: s.form.strike, msg: .Form(.Strike) }
+        ])
     }
     main_button(mut v, c, "add", "Add highlight", .Fill, .Form(.AddHighlight))
     if s.sheet().highlights.is_empty() { return }
     section(mut v, c, "On this sheet")
     for i in 0..s.sheet().highlights.len() {
         let h = s.sheet().highlights[i].clone()
-        rule_line(s, mut v, c, "rule", i, when_text(s.doc, h.when), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
+        rule_line(s, mut v, c, "rule", i, calc.cut(when_text(s.doc, h.when, h.area.first()), 12.5, PANEL_W - 110.0), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
     }
+}
+
+/// Shades from light to dark, for gray and nine hues. The order across is that of `PALETTE`.
+const SHADES: [[u32; 8]; 6] = [
+    [0xffffff, 0xfbd5d5, 0xfde3c5, 0xfdf3c0, 0xd3efd8, 0xcdeee9, 0xd5e5fd, 0xe9d8f5]
+    [0xe6e3e4, 0xf5a9a9, 0xfac58a, 0xfae57a, 0xa1dcab, 0x92d9d0, 0xa9c8fb, 0xd0ade9]
+    [0xb9b3b5, 0xed7a7c, 0xf6a957, 0xf5d547, 0x73c581, 0x55c2b5, 0x73a6f8, 0xb07ed8]
+    [0x8d8589, 0xe5484d, 0xf28c28, 0xd9b31c, 0x46a758, 0x12a594, 0x3b82f6, 0x8e4ec6]
+    [0x5a5456, 0xb42318, 0xb54708, 0x8a6100, 0x1a7f37, 0x0b7a70, 0x1f5fcc, 0x6f36a3]
+    [0x1d1a1b, 0x7a1610, 0x7a3006, 0x5c4100, 0x11552a, 0x07524b, 0x153f8a, 0x4a236e]
+]
+const HUES: [str; 8] = ["Gray", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple"]
+
+priv fn swatch(mut v: ui.View<Msg>, c: Colors, key: str, name: str, rgb: u32, on: bool) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: 5.0, border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { c.accent } else { c.edge }) })
+    v.stack(key, ui.Box { w: .Fixed(25.0), h: .Fixed(25.0), style: st }) { mut v =>
+        v.on_click(.Form(.Color(.Some(rgb))))
+        named(mut v, name)
+    }
+}
+
+/// Colors to pick from, those in use on this sheet, and a field for any other.
+priv fn draw_colors(s: State, mut v: ui.View<Msg>, c: Colors, now: Option<u32>) {
+    section(mut v, c, "Color")
+    for r in 0..SHADES.len() {
+        v.row_at("shades", r, ui.Box { w: .Fill, h: .Fixed(25.0), gap: 5.8 }) { mut v =>
+            for i in 0..8u64 { swatch(mut v, c, "c$i", "${HUES[i]} ${r + 1}", SHADES[r][i], now == .Some(SHADES[r][i])) }
+        }
+    }
+    let used = s.doc.book.colors()
+    used.retain { x => !SHADES.any({ row => row.any({ y => y == x }) }) }
+    if !used.is_empty() {
+        section(mut v, c, "Also in this document")
+        v.row("used", ui.Box { w: .Fill, h: .Fixed(25.0), gap: 5.8 }) { mut v => for i in 0..std.num.min(used.len(), 8) { swatch(mut v, c, "u$i", color_text(used[i]), used[i], now == .Some(used[i])) } }
+    }
+    section(mut v, c, "Any other")
+    // A chart's panel has other uses for the first field.
+    let chart = s.panel is .Chart
+    let text = if chart { s.form.message.clone() } else { s.form.a.clone() }
+    v.row("any", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 6.0, align: .Center }) { mut v =>
+        swatch(mut v, c, "seen", "This color", read_color(text) ?? 0xffffff, false)
+        input_line(mut v, c, "hex", "#3b82f6", text, .UseHex, { move t => .Form(if chart { .Message(t) } else { .A(t) }) })
+        tool(mut v, c, mut 0.0, "use", "Use", 48.0, false, 0, .Form(.UseHex))
+    }
+}
+
+fn draw_color_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    target(s, mut v, c)
+    let look = s.doc.style(s.cursor)
+    let fill = s.panel is .Fill
+    let now = if fill { look.fill } else { look.ink }
+    choices(mut v, c, "none", 1, [Pick { label: if fill { "No fill" } else { "Automatic" }, on: now.is_none(), msg: .Form(.Color(.None)) }])
+    draw_colors(s, mut v, c, now)
+}
+
+fn draw_border_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    target(s, mut v, c)
+    section(mut v, c, "Line")
+    let i: u64 = 0
+    while i < calc.LINE_KINDS.len() {
+        v.row_at("line", i, ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0 }) { mut v =>
+            for k in i..i + 2 {
+                let (kind, _, name) = calc.LINE_KINDS[k]
+                let on = s.pen.kind == kind
+                let w = (PANEL_W - 34.0) / 2.0
+                let st = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.edge }), bg: .Some(if on { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover) })
+                v.stack("l$k", ui.Box { w: .Fixed(w), h: .Fixed(28.0), style: st }) { mut v =>
+                    v.on_click(.Form(.Line(kind)))
+                    named(mut v, name)
+                    v.stack("line", ui.Box { w: .Fill, h: .Fill }) { mut v => edge_mark(mut v, 12.0, 13.0, w - 24.0, false, calc.Border { kind, ..s.pen }, s.dark) }
+                }
+            }
+        }
+        i += 2
+    }
+    section(mut v, c, "Draw it")
+    let list: Vec<Pick> = []
+    for e in [("All", calc.Edges.All), ("Outside", .Outside), ("Top", .Top), ("Bottom", .Bottom), ("Left", .Left), ("Right", .Right)] { list.push(Pick { label: e.0, on: false, msg: .Do(.Border(e.1)) }) }
+    choices(mut v, c, "edge", 3, list)
+    ui.kit.button(mut v, "clear", "No borders", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Do(.Border(.None)))
+    draw_colors(s, mut v, c, .Some(s.pen.rgb))
+}
+
+/// A number that shows what a format does: the cell's own, if it suits.
+priv fn sample(s: State, kind: u64) -> f64 {
+    let own = if s.doc.book.value(s.cursor) is .Num(x) { x } else { 0.0 }
+    match kind {
+        // Below zero, because that is where these differ.
+        0 | 1 => if own == 0.0 { -1234.5 } else { -own.abs() }
+        2 => if own == 0.0 { -0.256 } else { -own.abs() }
+        3 => if own == 0.0 || own == own.trunc() { 3.75 } else { own }
+        5 => if own >= 1.0 && s.doc.book.is_dated(s.doc.style(s.cursor)) { own } else { s.doc.book.now }
+        6 => if own != 0.0 && s.doc.book.is_dated(s.doc.style(s.cursor)) { own } else { s.doc.book.now.fract() }
+        _ => if own == 0.0 { 1234.5 } else { own }
+    }
+}
+
+fn draw_number_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let look = s.doc.style(s.cursor)
+    let k = s.form.kind
+    let kinds: Vec<Pick> = []
+    for i in 0..calc.KINDS.len() { kinds.push(Pick { label: calc.KINDS[i], on: i == k, msg: .Form(.Kind(i)) }) }
+    choices(mut v, c, "kind", 2, kinds)
+    if k == 1 {
+        section(mut v, c, "Currency")
+        let list: Vec<Pick> = []
+        for i in 0..calc.MONEY.len() { list.push(Pick { label: calc.MONEY[i].0, on: i == s.form.money, msg: .Form(.Money(i)) }) }
+        choices(mut v, c, "money", 5, list)
+    }
+    if k == 7 {
+        section(mut v, c, "Format code")
+        input_line(mut v, c, "code", "#,##0.00", s.form.a, .UseCode, { move t => .Form(.A(t)) })
+        let x = if s.doc.book.value(s.cursor) is .Num(n) { n } else { 1234.5 }
+        section(mut v, c, "Looks like")
+        v.text_box("looks", calc.cut(calc.show_code(.Num(x), s.form.a.trim()), 14.0, PANEL_W - 40.0), .Fill, .Fixed(22.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }))
+        main_button(mut v, c, "use", "Use this format", .Fill, .Form(.UseCode))
+        section(mut v, c, "What the letters mean")
+        for line in [("0", "a digit, even if it is zero"), ("#", "a digit, if there is one"), (",", "between thousands"), ("%", "times 100, with the sign"), ("d m y", "day, month, year"), ("h m s", "hours, minutes, seconds"), ("\"kg\"", "text as it is"), (";", "before what negatives use"), ("[Red]", "a color")] {
+            v.row(line.0, ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
+                v.text_box("a", line.0, .Fixed(52.0), .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM) }))
+                v.text_box("b", line.1, .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.5, 0) }))
+            }
+        }
+        return
+    }
+    let now = s.doc.book.code_for(look)
+    let x = sample(s, k)
+    let list: Vec<Pick> = []
+    let money = calc.MONEY[std.num.min(s.form.money, calc.MONEY.len() - 1)]
+    for code in calc.codes_for(k, s.doc.book.places_of(look), money.1, money.2, .Some(s.doc.way)) {
+        // Thousands and millions need something to shorten.
+        let x = if (k == 0 && code.contains("\"K\"") || code.contains("\"M\"")) && x.abs() < 1e5 { -2_345_678.0 } else { x }
+        let shown = calc.show_code(.Num(x), code).trim().clone()
+        list.push(Pick { ink: calc.code_ink(code, .Num(x)), label: calc.cut(shown, 12.5, if k == 5 { PANEL_W - 50.0 } else { (PANEL_W - 28.0) / 2.0 - 16.0 }), on: now == code, msg: .Form(.Code(code.clone())) })
+    }
+    section(mut v, c, "Show it as")
+    choices(mut v, c, "code", if k == 5 { 1 } else { 2 }, list)
+    if k != 3 && k < 5 {
+        section(mut v, c, "Decimals")
+        choices(mut v, c, "places", 2, [Pick { label: "Fewer", on: false, msg: .Do(.FewerDecimals) }, Pick { label: "More", on: false, msg: .Do(.MoreDecimals) }])
+    }
+    if !(look.format is .General) { ui.kit.button(mut v, "plain", "Back to automatic", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.Code(""))) }
+}
+
+/// A column's name for a list: its header, or its letters.
+priv fn column_name(d: calc.Doc, row: Option<u32>, col: u32) -> str {
+    let name = if row is .Some(r) { d.shown(calc.Pos.new(r, col)) } else { "" }
+    if name.trim().is_empty() { "Column ${col_letters(calc.Pos.new(0, col))}" } else { name }
+}
+
+fn draw_filter_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let f = s.sheet().filter.clone() ?? calc.Filter { area: s.form.table }
+    section(mut v, c, "Table")
+    v.text_box("cells", s.doc.area_text(f.area, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+    if !f.rules.is_empty() {
+        section(mut v, c, "Show rows that match")
+        if f.rules.len() > 1 { choices(mut v, c, "any", 2, [Pick { label: "All of these", on: !f.any, msg: .Form(.MatchAny(false)) }, Pick { label: "Any of these", on: f.any, msg: .Form(.MatchAny(true)) }]) }
+        for i in 0..f.rules.len() {
+            let r = f.rules[i].clone()
+            let what = "${column_name(s.doc, .Some(f.area.r0), r.col)}: ${when_text(s.doc, r.when, f.body(r.col).first())}"
+            rule_line(s, mut v, c, "rule", i, calc.cut(what, 12.5, PANEL_W - 90.0), f.body(r.col), .None, .Form(.DropRule(i)))
+        }
+    }
+    section(mut v, c, "Add a rule for")
+    let list: Vec<Pick> = []
+    for k in f.area.c0..std.num.min(f.area.c1, f.area.c0 + 99) + 1 { list.push(Pick { label: calc.cut(column_name(s.doc, .Some(f.area.r0), k), 13.0, 84.0), on: s.form.col == k, msg: .Form(.Column(k)) }) }
+    choices(mut v, c, "column", 2, list)
+    section(mut v, c, "Show it when")
+    draw_when(s, mut v, c, .AddRule, false, f.body(s.form.col).first())
+    main_button(mut v, c, "add", "Add rule", .Fill, .Form(.AddRule))
+    if s.sheet().filter.is_some() { ui.kit.button(mut v, "drop", "Remove the filter", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.DropFilter)) }
+}
+
+fn draw_sort_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let a = s.form.table
+    let names: Option<u32> = if s.form.head { .Some(a.r0) } else { .None }
+    section(mut v, c, "Table")
+    v.text_box("cells", s.doc.area_text(a, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+    tick(mut v, c, "head", "The first row has names", s.form.head, .Form(.SortHead))
+    if !s.form.keys.is_empty() { section(mut v, c, "Sort by") }
+    for i in 0..s.form.keys.len() {
+        let (col, down) = s.form.keys[i]
+        v.row_at("key", i, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+            v.text_box("name", calc.cut("${if i > 0 { "then " } else { "" }}${column_name(s.doc, names, col)}", 13.0, PANEL_W - 150.0), .Fill, .Fixed(18.0), ui.StyleId.none())
+            let st = v.style(ui.Style { pad: ui.Insets.xy(0.0, 0.0), radius: 6.0, border_w: 1.0, border: .Some(c.edge), bg: .Some(c.page), hover_bg: .Some(c.hover), font: ui.Font.aligned(12.0, 0, .Center) })
+            v.button_box("way", if down { "Z to A" } else { "A to Z" }, .Fixed(64.0), .Fixed(24.0), st, .Form(.SortFlip(i)))
+            tool(mut v, c, mut 0.0, "drop", "\u{2715}", 24.0, false, 0, .Form(.SortDrop(i)))
+        }
+    }
+    let list: Vec<Pick> = []
+    for k in a.c0..std.num.min(a.c1, a.c0 + 99) + 1 { if !s.form.keys.any({ x => x.0 == k }) { list.push(Pick { label: calc.cut(column_name(s.doc, names, k), 13.0, 84.0), on: false, msg: .Form(.SortBy(k)) }) } }
+    if !list.is_empty() {
+        section(mut v, c, if s.form.keys.is_empty() { "Sort by" } else { "Then by" })
+        choices(mut v, c, "column", 2, list)
+    }
+    main_button(mut v, c, "sort", "Sort", .Fill, .Form(.SortGo))
 }
 
 fn draw_input_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
@@ -289,6 +769,25 @@ fn draw_input_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     for i in 0..s.sheet().inputs.len() {
         let r = s.sheet().inputs[i].clone()
         rule_line(s, mut v, c, "rule", i, accept_text(s.doc, r.accept, s.tab), r.area, .None, .Form(.DropInput(i)))
+    }
+}
+
+fn draw_link_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    section(mut v, c, "Cell ${s.doc.area_text(calc.Area.of(s.cursor, s.cursor), s.tab)}")
+    input_line(mut v, c, "a", "example.com or Sheet 2!A1", s.form.a, .SetLink, { move t => .Form(.A(t)) })
+    main_button(mut v, c, "set", if s.doc.own_link(s.cursor).is_some() { "Save" } else { "Add link" }, .Fill, .Form(.SetLink))
+    if s.doc.link_at(s.cursor).is_some() { ui.kit.button(mut v, "open", "Open link", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Do(.OpenLink)) }
+    if s.doc.own_link(s.cursor).is_some() { ui.kit.button(mut v, "drop", "Remove link", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.DropLink)) }
+    if s.sheet().links.is_empty() { return }
+    section(mut v, c, "On this sheet")
+    for i in 0..std.num.min(s.sheet().links.len(), 200) {
+        let k = s.sheet().links[i].clone()
+        let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, hover_bg: .Some(c.hover) })
+        v.col_at("link", i, ui.Box { w: .Fill, h: .Fixed(40.0), justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Form(.Show(calc.Area.of(k.at, k.at))))
+            v.text_box("text", calc.cut(calc.short_link(k.to), 12.5, PANEL_W - 60.0), .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, 0) }))
+            v.text_box("where", k.at.name(), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
+        }
     }
 }
 

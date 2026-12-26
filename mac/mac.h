@@ -45,6 +45,10 @@ int32_t redcell_is_dark(void);
 // The printer's paper in tenths of a point: the width in the upper 16 bits and the height in the lower, or 0.
 uint32_t redcell_paper(void);
 
+// How the person writes short dates: 'd', 'm' or 'y' for what comes first in the upper 8 of 16 bits,
+// and what stands between the numbers in the lower 8. 0 when that isn't known.
+uint32_t redcell_dates(void);
+
 // Shows the print window for a PDF, and prints it if the person says so. Answers 0, or -1 if the PDF
 // can't be read or there is nothing to print with.
 int32_t redcell_print_pdf(const uint8_t *pdf, uint64_t len, const uint8_t *title, uint64_t title_len);

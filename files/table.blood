@@ -11,6 +11,7 @@ pub fn read_table(data: [u8], delimiter: u8) -> calc.Doc fails { Error } {
     let long = false
     let opts = csv.Options { delimiter: mark, ..csv.Options.rfc4180() }
     let looks: Map<calc.Style, u32> = Map.new()
+    let later: Vec<(calc.Pos, str)> = []
     csv.for_each_record(body, opts, { _at, rec =>
         if row >= calc.MAX_ROWS || rec.len() > calc.MAX_COLS { long = true; return }
         for i in 0..rec.len() {
@@ -19,11 +20,13 @@ pub fn read_table(data: [u8], delimiter: u8) -> calc.Doc fails { Error } {
             let p = calc.Pos.new(row.to_u32(), i.to_u32())
             let text = std.text.from_utf8_lossy(field)
             let t = calc.parse_input(text)
-            // A time or date written another way than Redcell shows it stays as it is, so the file reads back the same.
+            // Which number is the month shows further down, or never.
+            if t.content is .Text(_) && (read_as(text, 'd').content is .Num(_) || read_as(text, 'm').content is .Num(_)) { later.push((p, text.clone())) }
+            // A time or date that would read back in another way stays as it is.
             if t.format is .Some(.Date | .Time | .DateTime) && t.shown() != text { t = calc.Typed { content: .Text(text.clone()) } }
             d.book.put(p, t.content)
             if t.format.is_some() {
-                let style = t.restyle(calc.Style {})
+                let style = d.book.restyle(t, calc.Style {})
                 let known = looks.get(style) ?? 0
                 if known == 0 { known = d.book.look_of(style); looks.insert(style, known) }
                 d.book.set_look(p, known)
@@ -32,9 +35,33 @@ pub fn read_table(data: [u8], delimiter: u8) -> calc.Doc fails { Error } {
         row += 1
     }) catch { e => fail Error.Broken("a quoted value in it never ends, near byte ${csv_at(e)}") }
     if long { d.losses.push("This file has more rows or columns than a sheet can hold. The rest is left out.") }
+    read_dates(mut d, later)
+    d.from_table = true
     let _ = d.book.recalc_all()
     d.load_sheet(0, d.fit_rows(0, .None))
     d
+}
+
+priv fn read_as(text: str, first: u8) -> calc.Typed { calc.parse_input_as(text, calc.DateWay { first, mark: '.' }) }
+
+/// Dates such as `5/6/2026` are read if their column shows which number is the month: some number is
+/// over 12, always in the same place. Otherwise they stay text.
+priv fn read_dates(mut d: calc.Doc, cells: Vec<(calc.Pos, str)>) {
+    // Whether each column has a date that only fits the day first, and one that only fits the month first.
+    let seen: Map<u32, (bool, bool)> = Map.new()
+    for c in cells {
+        let (day, month) = seen.get(c.0.col) ?? (false, false)
+        if !(read_as(c.1, 'm').content is .Num(_)) { day = true } else if !(read_as(c.1, 'd').content is .Num(_)) { month = true }
+        seen.insert(c.0.col, (day, month))
+    }
+    for c in cells {
+        let (day, month) = seen.get(c.0.col) ?? (false, false)
+        if day == month { continue }
+        let t = read_as(c.1, if day { 'd' } else { 'm' })
+        if t.shown() != c.1 { continue }
+        d.book.put(c.0, t.content)
+        d.book.set_look(c.0, d.book.look_of(d.book.restyle(t, calc.Style {})))
+    }
 }
 
 priv fn csv_at(e: csv.Error) -> u64 {
@@ -99,6 +126,7 @@ fn plain(d: calc.Doc, p: calc.Pos) -> str {
     match d.book.value(p) {
         .Num(x) => {
             let style = d.style(p)
+            if d.from_table && style.format is .Code && d.book.is_dated(style) { return d.shown(p) }
             if d.book.is_dated(style) && x >= 0.0 && x <= calc.LAST_DATE {
                 let f: calc.Format = if x == x.trunc() { .Date } else if x < 1.0 { .Time } else { .DateTime }
                 return calc.Value.Num(x).show_as(calc.Style { format: f })

@@ -1,0 +1,176 @@
+/// Conditions on cells, which highlights and filters share.
+namespace calc
+
+/// Which cells a condition picks out.
+@derive(Eq, Show)
+pub enum When {
+    Greater(f64)
+    AtLeast(f64)
+    Less(f64)
+    AtMost(f64)
+    Between(f64, f64)
+    Equal(str)
+    NotEqual(str)
+    Contains(str)
+    Lacks(str)
+    StartsWith(str)
+    EndsWith(str)
+    Blank
+    NotBlank
+    Duplicate
+    /// Only once in the area.
+    Unique
+    /// The highest numbers of the area, or the lowest: this many, or this many percent of them.
+    Top { count: u32, percent: bool, low: bool }
+    /// Above the average of the area, or below it.
+    Average { above: bool }
+    During(Period)
+    /// A formula that is true for the cell. It is written for the area's first cell, and its
+    /// references move along to the others.
+    Formula(str)
+    /// Every number, colored from the lowest to the highest.
+    Scale { low: u32, high: u32 }
+}
+
+/// Days counted from today. Weeks start on Sunday, as in Excel's own rules.
+@derive(Copy, Eq, Show)
+pub enum Period { Today, Yesterday, Tomorrow, Last7Days, ThisWeek, LastWeek, NextWeek, ThisMonth, LastMonth, NextMonth, ThisYear, LastYear, NextYear }
+
+pub const PERIODS: [(str, Period); 13] = [
+    ("today", .Today), ("yesterday", .Yesterday), ("tomorrow", .Tomorrow), ("last7Days", .Last7Days), ("thisWeek", .ThisWeek), ("lastWeek", .LastWeek), ("nextWeek", .NextWeek)
+    ("thisMonth", .ThisMonth), ("lastMonth", .LastMonth), ("nextMonth", .NextMonth), ("thisYear", .ThisYear), ("lastYear", .LastYear), ("nextYear", .NextYear)
+]
+
+/// The first and last day of a period, as serial numbers.
+pub fn Period.days(p: Period, now: f64) -> (f64, f64) {
+    let today = now.floor().to_i64()
+    let week = today - (today + 6) % 7
+    let (y, m, _d) = serial_date(today)
+    let (a, b): (i64, i64) = match p {
+        .Today => (today, today), .Yesterday => (today - 1, today - 1), .Tomorrow => (today + 1, today + 1), .Last7Days => (today - 6, today)
+        .ThisWeek => (week, week + 6), .LastWeek => (week - 7, week - 1), .NextWeek => (week + 7, week + 13)
+        .ThisMonth => (date_serial(y, m, 1), date_serial(y, m + 1, 1) - 1), .LastMonth => (date_serial(y, m - 1, 1), date_serial(y, m, 1) - 1)
+        .NextMonth => (date_serial(y, m + 1, 1), date_serial(y, m + 2, 1) - 1)
+        .ThisYear => (date_serial(y, 1, 1), date_serial(y, 12, 31)), .LastYear => (date_serial(y - 1, 1, 1), date_serial(y - 1, 12, 31)), .NextYear => (date_serial(y + 1, 1, 1), date_serial(y + 1, 12, 31))
+    }
+    (a.to_f64(), b.to_f64())
+}
+
+/// What an area holds, worked out once so checking a cell is quick.
+pub struct Facts {
+    low: f64 = 0.0
+    high: f64 = 0.0
+    counts: Map<str, u64> = Map.new()
+}
+
+pub fn Doc.facts(d: Doc, when: When, area: Area) -> Facts {
+    let f = Facts {}
+    if when is .During(p) { let (a, b) = p.days(d.book.now); f.low = a; f.high = b; return f }
+    if !(when is .Duplicate | .Unique | .Scale { .. } | .Top { .. } | .Average { .. }) { return f }
+    let words = when is .Duplicate | .Unique
+    let numbers: Vec<f64> = []
+    let sum: f64 = 0.0
+    d.book.each_used(area) { p =>
+        if words {
+            let t = std.text.lower(d.book.shown(p))
+            if !t.is_empty() { let n = f.counts.get(t) ?? 0; f.counts.insert(t.clone(), n + 1) }
+        } else if d.book.value(p) is .Num(x) { numbers.push(x); sum += x }
+    }
+    if numbers.is_empty() { return f }
+    if when is .Average { .. } { f.low = sum / numbers.len().to_f64(); return f }
+    f.low = numbers[0]
+    f.high = numbers[0]
+    if when is .Top { count, percent, low } {
+        numbers.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+        let n = numbers.len()
+        let take = std.num.clamp(if percent { n * count.to_u64() / 100 } else { count.to_u64() }, 1, n)
+        f.low = if low { numbers[take - 1] } else { numbers[n - take] }
+        return f
+    }
+    for x in numbers { if x < f.low { f.low = x }; if x > f.high { f.high = x } }
+    f
+}
+
+priv fn blend(low: u32, high: u32, t: f64) -> u32 {
+    let out: u32 = 0
+    for shift in [0u32, 8, 16] {
+        let a = ((low >> shift) & 255).to_f64()
+        let b = ((high >> shift) & 255).to_f64()
+        out |= (a + (b - a) * t).round().to_u32() << shift
+    }
+    out
+}
+
+/// Whether a condition on an area holds for one of its cells.
+pub fn Doc.holds(d: Doc, when: When, area: Area, p: Pos, f: Facts) -> bool {
+    match when {
+        .Formula(src) => return d.book.is_true(copied(src, area.first(), p), p)
+        .Top { low, .. } => return d.book.value(p) is .Num(n) && (if low { n <= f.low } else { n >= f.low })
+        .Average { above } => return d.book.value(p) is .Num(n) && (if above { n > f.low } else { n < f.low })
+        .During(_) => return d.book.value(p) is .Num(n) && n >= f.low && n < f.high + 1.0
+        .Scale { .. } => return d.book.value(p) is .Num(_)
+        _ => {}
+    }
+    let v = d.book.value(p)
+    if when is .Greater(x) { return v is .Num(n) && n > x }
+    if when is .AtLeast(x) { return v is .Num(n) && n >= x }
+    if when is .Less(x) { return v is .Num(n) && n < x }
+    if when is .AtMost(x) { return v is .Num(n) && n <= x }
+    if when is .Between(a, b) { return v is .Num(n) && n >= a && n <= b }
+    let shown = d.shown(p)
+    match when {
+        .Equal(t) => matches(v, shown, t)
+        .NotEqual(t) => !(v is .Empty) && !matches(v, shown, t)
+        .Contains(t) => std.text.lower(shown).contains(std.text.lower(t))
+        .Lacks(t) => !std.text.lower(shown).contains(std.text.lower(t))
+        .StartsWith(t) => std.text.lower(shown).starts_with(std.text.lower(t))
+        .EndsWith(t) => std.text.lower(shown).ends_with(std.text.lower(t))
+        .Blank => shown.is_empty()
+        .NotBlank => !shown.is_empty()
+        .Duplicate => !shown.is_empty() && (f.counts.get(std.text.lower(shown)) ?? 0) > 1
+        .Unique => !shown.is_empty() && (f.counts.get(std.text.lower(shown)) ?? 0) == 1
+        _ => false
+    }
+}
+
+priv fn matches(v: Value, shown: str, want: str) -> bool {
+    if v is .Num(n) && parse_input(want).content is .Num(x) { return n == x }
+    std.text.lower(shown) == std.text.lower(want)
+}
+
+/// A cell's style with the highlights that match it. `facts` holds one for each highlight.
+pub fn Doc.style_shown(d: Doc, p: Pos, rules: Vec<Highlight>, facts: Vec<Facts>) -> Style {
+    let out = d.style(p)
+    for i in 0..std.num.min(rules.len(), facts.len()) {
+        if !rules[i].area.contains(p) { continue }
+        let Some(f) = facts.get_view(i) else { continue }
+        if !d.holds(rules[i].when, rules[i].area, p, f) { continue }
+        if rules[i].when is .Scale { low, high } {
+            if d.book.value(p) is .Num(n) { out.fill = .Some(blend(low, high, if f.high > f.low { std.num.clamp((n - f.low) / (f.high - f.low), 0.0, 1.0) } else { 0.5 })) }
+            continue
+        }
+        if rules[i].fill.is_some() { out.fill = rules[i].fill }
+        if rules[i].ink.is_some() { out.ink = rules[i].ink }
+        if rules[i].bold { out.bold = true }
+        if rules[i].italic { out.italic = true }
+        if rules[i].underline { out.underline = true }
+        if rules[i].strike { out.strike = true }
+    }
+    if out.ink.is_none() && d.link_at(p).is_some() { out.ink = .Some(LINK_INK); out.underline = true }
+    out
+}
+
+/// A formula in a condition after the sheets around it changed. `at` is the cell it is written for.
+fn When.after(w: When, m: Move, target: u32, at: Pos, tabs: Vec<str>) -> When {
+    if w is .Formula(src) { .Formula(rewrite(src, m, Scope { tabs: tabs.clone(), home: at.tab(), target })) } else { w.clone() }
+}
+
+/// The condition on an area whose first row or column is about to go, written for the first that stays.
+fn When.on_first_left(w: When, area: Area, m: Move) -> When {
+    let When.Formula(src) = w else { return w.clone() }
+    let from = area.first()
+    let to = from
+    if m is .DeleteRows { at, count } && from.row >= at && from.row < at + count { to = Pos.new(at + count, from.col) }
+    if m is .DeleteCols { at, count } && from.local_col() >= at && from.local_col() < at + count { to = Pos.on(from.tab(), from.row, at + count) }
+    .Formula(copied(src, from, to))
+}

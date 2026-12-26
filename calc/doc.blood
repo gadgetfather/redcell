@@ -28,6 +28,8 @@ pub struct Sheet {
     pub charts: Vec<Chart> = []
     /// At most one for each cell.
     pub comments: Vec<Comment> = []
+    /// At most one for each cell, by row and then column.
+    pub links: Vec<Link> = []
     /// Set on a tab that a pivot table fills.
     pub pivot: Option<Pivot> = .None
 }
@@ -63,6 +65,10 @@ pub struct Doc {
     priv saved_id: u64 = 0
     /// What an opened file had that this document cannot hold, in words for a person.
     pub losses: Vec<str> = []
+    /// How the person at the keyboard writes dates.
+    pub way: DateWay = DateWay {}
+    /// It came from a plain table, which gets its dates back the way they were written.
+    pub from_table: bool = false
 }
 
 pub fn Doc.new() -> Doc { Doc { book: Book.new() } }
@@ -209,12 +215,13 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
         } else { looks.push(item) }
     }
     s.col_looks = looks
+    if s.page.area is .Some(a) { s.page.area = a.after(m) }
     if s.filter is .Some(f) {
         s.filter = if f.area.after(m) is .Some(area) { .Some(f.moved_to(area, m)) } else { .None }
         if s.filter.is_none() { s.rows.filter([]) }
     }
     let highlights: Vec<Highlight> = []
-    for h in s.highlights { if h.area.after(m) is .Some(area) { highlights.push(Highlight { area, ..h.clone() }) } }
+    for h in s.highlights { if h.area.after(m) is .Some(area) { highlights.push(Highlight { area, when: h.when.on_first_left(h.area, m), ..h.clone() }) } }
     s.highlights = highlights
     let inputs: Vec<InputRule> = []
     for r in s.inputs {
@@ -226,11 +233,22 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
     let comments: Vec<Comment> = []
     for c in s.comments { if Area.of(c.at, c.at).after(m) is .Some(a) { comments.push(Comment { at: a.first(), ..c.clone() }) } }
     s.comments = comments
+    let links: Vec<Link> = []
+    for l in s.links { if Area.of(l.at, l.at).after(m) is .Some(a) { links.push(Link { at: a.first(), to: l.to.clone() }) } }
+    s.links = links
 }
 
 /// Moves what a layout reads from `tab`, which can be another tab. Answers whether any of it moved.
-fn follow_sheet(mut s: Sheet, m: Move, tab: u32) -> bool {
+fn follow_sheet(mut s: Sheet, m: Move, tab: u32, tabs: Vec<str>) -> bool {
     let changed = false
+    for i in 0..s.highlights.len() {
+        let now = s.highlights[i].when.after(m, tab, s.highlights[i].area.first(), tabs)
+        if now != s.highlights[i].when { changed = true; s.highlights[i].when = now }
+    }
+    if s.filter.clone() is .Some(f) {
+        for i in 0..f.rules.len() { f.rules[i].when = f.rules[i].when.after(m, tab, f.body(f.rules[i].col).first(), tabs) }
+        if s.filter != .Some(f.clone()) { changed = true; s.filter = .Some(f) }
+    }
     let charts: Vec<Chart> = []
     for c in s.charts {
         let now = c.after(m, tab)
@@ -289,7 +307,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
                 reshape_sheet(mut d.sheets[tab.to_u64()], move_by)
                 for t in d.book.tabs() {
                     let s = d.sheets[t.to_u64()].clone()
-                    if !follow_sheet(mut s, move_by, tab) { continue }
+                    if !follow_sheet(mut s, move_by, tab, d.tab_names()) { continue }
                     let was = std.mem.replace(mut d.sheets[t.to_u64()], s)
                     if t != tab { old.push((t, was)) }
                 }
@@ -323,6 +341,15 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
         .RenameTab { tab, name } => {
             let old = d.book.tab_name(tab)
             d.book.rename_tab(tab, name)
+            for t in d.book.tabs() {
+                for i in 0..d.sheets[t.to_u64()].highlights.len() {
+                    if d.sheets[t.to_u64()].highlights[i].when is .Formula(src) { d.sheets[t.to_u64()].highlights[i].when = .Formula(rename_tab(src, old, name)) }
+                }
+                if d.sheets[t.to_u64()].filter.clone() is .Some(f) {
+                    for i in 0..f.rules.len() { if f.rules[i].when is .Formula(src) { f.rules[i].when = .Formula(rename_tab(src, old, name)) } }
+                    d.sheets[t.to_u64()].filter = .Some(f)
+                }
+            }
             .Some(.RenameTab { tab, name: old })
         }
         .MoveTab { tab, at } => {
@@ -452,6 +479,7 @@ pub fn Doc.area_text(d: Doc, a: Area, home: u32) -> str {
         push_col(mut out, last.local_col())
         return out
     }
+    if a.is_rows() { return "$out${a.r0 + 1}:${a.r1 + 1}" }
     out.push(a.first().name())
     if a.first() != last { out.push_byte(':'); out.push(last.name()) }
     out

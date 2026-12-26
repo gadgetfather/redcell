@@ -302,3 +302,78 @@ test "arrow keys point at cells while a formula waits for one" {
     h.key(.Down)
     assert h.shown("C2") == "9" && h.s.cursor == at("C3")
 }
+
+test "a column's filter menu sorts the table under its header" {
+    let h = Hand.new([("A1", "Name"), ("B1", "Cost"), ("A2", "a"), ("B2", "1"), ("A3", "b"), ("B3", "3"), ("A4", "c"), ("B4", "2")])
+    h.click("B3")
+    h.s.sync_field()
+    let c = ui.Cmds.new<Msg>()
+    run(mut h.s, .Filter, mut c)
+    open_filter(mut h.s, at("B1"), 200.0, 150.0)
+    h.show()
+    for want in [("Sort Z to A", "bca"), ("Sort A to Z", "acb")] {
+        open_filter(mut h.s, at("B1"), 200.0, 150.0)
+        for item in menu_items(h.s, .Filter) { if item.label == want.0 { update(mut h.s, item.msg.clone(), mut c) } }
+        assert h.shown("B1") == "Cost" && "${h.shown("A2")}${h.shown("A3")}${h.shown("A4")}" == want.1
+        assert h.s.menu.is_none()
+    }
+}
+
+test "a click on a header puts the whole line in a formula" {
+    let h = Hand.new([("A1", "1"), ("B1", "2"), ("B2", "5")])
+    let (x, y) = h.place("B2")
+    let (hx, hy) = (h.place("A2").0 - h.s.col_w(0) / 2.0 - 10.0, h.place("A1").1 - h.s.row_h(0) / 2.0 - 8.0)
+    h.click("D5")
+    h.text("=SUM(")
+    h.send(.Down { x, y: hy }); h.send(.Up { x, y: hy })
+    assert h.s.field.value == "=SUM(B:B"
+    h.send(.Down { x: hx, y }); h.send(.Up { x: hx, y })
+    assert h.s.field.value == "=SUM(2:2"
+    h.key(.Enter)
+    assert h.shown("D5") == "5"
+}
+
+test "a panel or a tab's name takes the typing as soon as it opens" {
+    let h = Hand.new([("A1", "Paper"), ("B4", "Rent")])
+    h.cmd('f')
+    h.text("rent")
+    h.key(.Enter)
+    assert h.s.find.text == "rent" && h.s.cursor == at("B4")
+    h.cmd('k')
+    h.text("Home")
+    assert h.s.form.a.ends_with("Home")
+    h.send(.Focus { id: grid_id() })
+    let tab = h.w.rect_of(ui.key("root").child("page").child("tabs").child("tab").index(0)) ?? ui.Rect.zero()
+    for _ in 0..2 { h.send(.Down { x: tab.x + 5.0, y: tab.y + 5.0 }); h.send(.Up { x: tab.x + 5.0, y: tab.y + 5.0 }) }
+    h.text("Costs ")
+    h.key(.Enter)
+    assert h.s.doc.book.tab_name(0).contains("Costs")
+}
+
+test "the sum at the bottom leaves out dates" {
+    let h = Hand.new([("A1", "2026-01-05"), ("B1", "$$120.50"), ("A2", "2026-02-05"), ("B2", "$$79.50")])
+    h.drag(h.place("A1"), h.place("B2"))
+    assert h.s.stats == "Sum $$200.00    Average $$100.00    Count 4"
+    h.drag(h.place("A2"), h.place("A1"))
+    assert h.s.stats == "Count 2"
+}
+
+test "VoiceOver can press a sheet's tab" {
+    let h = Hand.new([])
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.NewTab), mut cmds)
+    h.show()
+    assert h.s.tab == 1
+    h.send(.Activate { id: ui.key("root").child("page").child("tabs").child("tab").index(0) })
+    assert h.s.tab == 0
+}
+
+test "a field that the menu bar opens is reached once" {
+    let h = Hand.new([])
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Find), mut cmds)
+    assert h.s.opened == .Some(panel_field("find"))
+    h.s.reach = h.s.opened
+    update(mut h.s, .Reach, mut cmds)
+    assert h.s.reach.is_none()
+}

@@ -42,14 +42,29 @@ test "highlights: add, refuse, remove, undo" {
     h.form(.Tint(3))
     h.form(.AddHighlight)
     assert h.s.sheet().highlights == [calc.Highlight { area: calc.Area.of(at("A1"), at("A3")), when: .Greater(10.0), fill: .Some(0xd3efd8) }]
-    for i in 4u64..12 { h.form(.When(i)); h.form(.A("20")); h.form(.B("$$3")); h.form(.AddHighlight) }
-    assert h.s.sheet().highlights.len() == 9
+    for i in 4u64..WHENS.len() { h.form(.When(i)); h.form(.A("20")); h.form(.B("$$3")); h.form(.AddHighlight); h.show() }
+    assert h.s.sheet().highlights.len() == 31
     // The smaller number comes first, however they were typed.
     assert h.s.sheet().highlights[1].when == .Between(3.0, 20.0)
     h.form(.DropHighlight(0))
-    assert h.s.sheet().highlights.len() == 8
+    assert h.s.sheet().highlights.len() == 30
     h.cmd('z')
-    assert h.s.sheet().highlights.len() == 9
+    assert h.s.sheet().highlights.len() == 31
+}
+
+test "highlights that compare with a cell, and with text styles" {
+    let h = Hand.new([("A1", "5"), ("A2", "50"), ("C1", "10")])
+    h.drag(h.place("A1"), h.place("A2"))
+    h.panel(.Highlight)
+    h.form(.A("C1")); h.form(.Tint(7)); h.form(.AddHighlight)
+    assert h.s.sheet().highlights.is_empty() && h.s.note.contains("text style")
+    h.form(.Bold); h.form(.Ink(0)); h.form(.AddHighlight)
+    let one = h.s.sheet().highlights[0].clone()
+    assert one.when == .Formula("=A1>$$C$$1") && one.fill.is_none() && one.bold && one.ink.is_some()
+    let look = h.s.doc.style_shown(at("A2"), [one.clone()], [h.s.doc.facts(one.when, one.area)])
+    assert look.bold && !h.s.doc.style_shown(at("A1"), [one.clone()], [h.s.doc.facts(one.when, one.area)]).bold
+    h.form(.Topic(3)); h.form(.When(33)); h.form(.A("=NOPE(1)")); h.form(.AddHighlight)
+    assert h.s.sheet().highlights.len() == 1 && h.s.note.contains("NOPE")
 }
 
 test "input rules: every kind, and what the cell then takes" {
@@ -106,4 +121,105 @@ test "pivot tables: made from the table around the cell, then changed" {
     h.cmd('z')
     h.cmd('z')
     assert h.s.doc.book.tabs().len() == 1 && h.s.panel is .None
+}
+
+test "sorting by several columns, and filtering by rules" {
+    let h = Hand.new([("A1", "Name"), ("B1", "Region"), ("C1", "Cost"), ("A2", "d"), ("B2", "North"), ("C2", "1"), ("A3", "a"), ("B3", "South"), ("C3", "5"), ("A4", "b"), ("B4", "North"), ("C4", "9"), ("A5", "c"), ("B5", "South"), ("C5", "7")])
+    h.click("B2")
+    h.panel(.Sort)
+    assert h.s.form.head && h.s.form.keys == [(1, false)]
+    h.form(.SortBy(2)); h.form(.SortFlip(1)); h.form(.SortGo)
+    assert "${h.shown("A2")}${h.shown("A3")}${h.shown("A4")}${h.shown("A5")}" == "bdca" && h.shown("A1") == "Name"
+    h.panel(.Filter)
+    assert h.s.form.col == 1
+    h.form(.Column(2)); h.form(.A("6")); h.form(.AddRule)
+    assert h.s.sheet().rows.line(2).filtered && !h.s.sheet().rows.line(1).filtered && !h.s.sheet().rows.line(3).filtered
+    h.form(.Column(0)); h.form(.Topic(1)); h.form(.When(14)); h.form(.A("d")); h.form(.AddRule)
+    assert h.s.sheet().rows.line(1).filtered && h.s.sheet().rows.line(2).filtered
+    h.form(.MatchAny(true))
+    assert !h.s.sheet().rows.line(1).filtered && !h.s.sheet().rows.line(2).filtered && h.s.sheet().rows.line(4).filtered
+    h.form(.DropRule(0))
+    assert h.s.sheet().rows.line(1).filtered && !h.s.sheet().rows.line(2).filtered
+    h.form(.DropFilter)
+    assert h.s.sheet().filter.is_none() && !h.s.sheet().rows.line(1).filtered
+}
+
+test "number formats from the panel" {
+    let h = Hand.new([("A1", "-1234.5"), ("A2", "3.75"), ("A3", "2026-12-26")])
+    h.click("A1")
+    h.panel(.Number)
+    assert h.s.form.kind == 0
+    h.form(.Kind(1)); h.form(.Money(1)); h.form(.Code(calc.codes_for(1, 2, "\u{20AC}", "", .None)[2].clone()))
+    assert h.shown("A1") == "(\u{20AC}1,234.50)"
+    h.form(.Money(17))
+    assert h.shown("A1") == "(AED 1,234.50)"
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.FewerDecimals), mut cmds)
+    assert h.shown("A1") == "(AED 1,234.5)"
+    h.click("A2")
+    h.form(.Code("# ?/?"))
+    assert h.shown("A2") == "3 3/4"
+    h.form(.A(" 0.0\" kg\" ")); h.form(.UseCode)
+    assert h.shown("A2") == "3.8 kg"
+    h.form(.Code(""))
+    assert h.shown("A2") == "3.75"
+    h.click("A3")
+    let _ = h.s.doc.type_in(at("A3"), "2026-12-26")
+    h.panel(.None)
+    h.panel(.Number)
+    assert h.s.form.kind == 5
+    h.form(.Code("dddd, d mmmm yyyy"))
+    assert h.shown("A3") == "Saturday, 26 December 2026" && h.s.sheet().cols.size(0) > 150.0
+    // One undo takes back the format and the width.
+    let _ = h.s.doc.undo()
+    assert h.shown("A3") == "2026-12-26" && h.s.sheet().cols.size(0) < 150.0
+}
+
+test "any color, and borders with their own line" {
+    for c in [("#3b82f6", 0x3b82f6u32), ("3B82F6", 0x3b82f6), ("#38f", 0x3388ff), ("59, 130, 246", 0x3b82f6), ("rgb(0,0,255)", 0xff)] { assert read_color(c.0) == .Some(c.1) }
+    for t in ["", "red", "#12", "1,2", "1,2,3,4", "256,0,0"] { assert read_color(t).is_none() }
+    let h = Hand.new([("A1", "1"), ("B1", "2")])
+    h.click("B1")
+    h.panel(.Fill)
+    h.form(.A("#123456")); h.form(.UseHex)
+    assert h.s.doc.style(at("B1")).fill == .Some(0x123456)
+    h.panel(.Border)
+    h.form(.Line(.Double)); h.form(.Color(.Some(0xff0000)))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Border(.Outside)), mut cmds)
+    let line = calc.Border { rgb: 0xff0000, kind: .Double }
+    assert h.s.doc.style(at("B1")).left == .Some(line) && h.s.doc.style(at("B1")).fill == .Some(0x123456)
+    // Taking the borders of A1 away takes the one it shares with B1, and one undo brings it back.
+    h.click("A1")
+    update(mut h.s, .Do(.Border(.None)), mut cmds)
+    assert h.s.doc.style(at("B1")).left.is_none() && h.s.doc.style(at("B1")).top == .Some(line)
+    let _ = h.s.doc.undo()
+    assert h.s.doc.style(at("B1")).left == .Some(line)
+}
+
+test "a chart's panel" {
+    let h = Hand.new([("A1", "Month"), ("B1", "Rent"), ("C1", "Food"), ("A2", "Jan"), ("B2", "100"), ("C2", "40"), ("A3", "Feb"), ("B3", "120"), ("C3", "30")])
+    h.click("A1")
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Chart(.Column)), mut cmds)
+    let before = h.s.sheet().charts[0].clone()
+    for t in ["M", "Mo", "Money"] { h.form(.ChartNames(t.clone())) }
+    h.form(.ChartDone)
+    h.form(.ChartHigh("200"))
+    assert h.s.sheet().charts[0].value_name == "Money" && h.s.sheet().charts[0].high == .Some(200.0)
+    // Typing a name is one edit, and the end of the axis is another.
+    let _ = h.s.doc.undo()
+    assert h.s.sheet().charts[0].value_name == "Money" && h.s.sheet().charts[0].high.is_none()
+    // Typing after an undo doesn't become part of what came before it.
+    h.form(.ChartHigh("300"))
+    let _ = h.s.doc.undo()
+    assert h.s.sheet().charts[0].value_name == "Money" && h.s.sheet().charts[0].high.is_none()
+    let _ = h.s.doc.undo()
+    assert h.s.sheet().charts[0] == before
+    h.form(.ChartStack(2)); h.form(.ChartNumbers); h.form(.ChartGrid); h.form(.ChartLegend(.Right))
+    h.form(.ChartSlot(1)); h.form(.Message("#102030")); h.form(.UseHex)
+    let c = h.s.sheet().charts[0].clone()
+    assert c.stacked && c.shares && c.numbers && !c.grid && c.legend == .Right && c.ink_at(1) == .Some(0x102030)
+    h.form(.Color(.None))
+    assert h.s.sheet().charts[0].inks.is_empty()
 }

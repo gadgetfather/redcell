@@ -29,7 +29,8 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 `bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font` (a family such as `Georgia`), `align` (`left` `center` `right`), `valign`
 (`top` `middle` `bottom`), `format` (`number` `currency` `percent` `date` `time` `datetime`, or a code with
 `"custom": true`), `decimals` (2 unless given), `currency` (`$` unless given), `fill`, `color`, `borderTop`, `borderRight`,
-`borderBottom` and `borderLeft`.
+`borderBottom` and `borderLeft`. A border is a color, or `{"color": "#000000", "line": "thick"}` with one of `thin` `medium` `thick`
+`double` `dashed` `mediumDashed` `dotted` `dashDot`.
 
 ## Sheets
 
@@ -39,24 +40,28 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `rows`: `{"row": 3, "height": 40, "hidden": true, "style": 1}`
 - `columns`: `{"column": "B", "width": 120}`, with the same extras
 - `hidden`: `true` when the sheet has no tab
-- `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page
+- `links`: each with `cell` and `to`, a web or mail address, or `#` and cells such as `#Sheet 2!A1`
+- `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page. Also `scale` (percent, 10 to 400), `margins` (`top`, `right`, `bottom`, `left` in points, 72 to an inch), `header` and `footer` (`left`, `middle`, `right`, or one text for the middle, where `{page}`, `{pages}`, `{sheet}`, `{file}`, `{date}` and `{time}` are filled in), and `area`, the only cells to print. Without `footer`, pages show the sheet name and page number
 - `zoom`: how large the window shows the sheet, in percent. 100 if left out
 - `comments`: `{"cell": "B2", "author": "Ann", "text": "Is this right?\nBob: yes"}`, with replies on lines of their own
 - `merged`: a list of ranges
-- `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column
-- `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`
+- `filter`: `{"area": "A1:C9", "hidden": {"B": ["Paper"]}}`, the texts a filter hides in each column. `"rules": [{"column": "C", "when": "greater", "value": 3}]` keeps the rows that match every rule, or any of them with `"match": "any"`. The conditions are the ones highlights have
+- `charts`: `kind`, `title`, `x`, `y`, `width`, `height`, `stacked`, `labels` (a range), and `series`, each with `values` and `nameFrom` (ranges) or `name`. Also `shares` (true for 100%), `labelAxis` and `valueAxis` (names), `min`, `max`, `gridlines` (true unless said), `values` (true writes each number), `legend` (`none`, `top`, `right` or `bottom`), and `colors` (one `#rrggbb` for each series, or each slice of a pie; `null` keeps the usual one)
 - `pivot`: `source` (a range with a header row), `rows` and `columns` (letters), `value` (letters), `summary`
 
 ### Highlights
 
-`highlights` color cells by what they hold: `area`, `when`, and `fill`, `color`, `bold`.
+`highlights` color cells by what they hold: `area`, `when`, and the look: `fill`, `color`, `bold`, `italic`, `underline`, `strike`.
 
 | `when` | With |
 |---|---|
 | `greater` `less` `atLeast` `atMost` | `value` |
 | `between` | `value`, `to` |
-| `equal` `notEqual` `contains` | `text` |
-| `blank` `notBlank` `duplicate` | |
+| `equal` `notEqual` `contains` `notContains` `startsWith` `endsWith` | `text` |
+| `blank` `notBlank` `duplicate` `unique` `aboveAverage` `belowAverage` | |
+| `top` `bottom` | `count`, and `percent` if that is a share of the numbers |
+| `during` | `period`: `today`, `yesterday`, `tomorrow`, `last7Days`, or `this`, `last` or `next` with `Week`, `Month` or `Year`, such as `lastMonth`. Weeks start on Sunday |
+| `formula` | `formula`: true for the cells to color. It is written for the first cell of `area`, and its references move along |
 | `scale` | `low`, `high`: the colors of the lowest and highest number |
 
 ### Input rules

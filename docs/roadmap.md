@@ -15,6 +15,17 @@
 - [x] A [published benchmark](benchmarks.md) against Apple Numbers, with its method
 - [x] Formulas that fill several cells, such as `FILTER`, `SORT` and `UNIQUE`, and `LET`
 
+## Before the first release
+
+Found by checking Redcell against what people dislike about other spreadsheets.
+
+- [x] Quick sorting, filters and pivot tables in long tables that have something beside them
+- [x] Arrow keys that pick cells while typing a formula
+- [x] Saying so when an Excel file has something Redcell drops: page breaks, tab colors, hidden gridlines, tables, raised text, double underlines and shrunk text
+- [x] `.xlsm` files that Excel still opens after a save
+- [x] Errors that explain themselves, and every reference in a formula shown in its own color
+- [x] Sorting from the filter menu, and charts, pivot tables and highlights within reach of the toolbar
+
 ## Up next
 
 Everyday things that people coming from Apple Numbers would miss first, in build order.
@@ -26,24 +37,25 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Zoom
 - [x] Selecting separate cells, rows and columns with ⌘-click
 - [x] Moving cells, rows and columns by dragging
-- [ ] Suggestions from the same column while typing
-- [ ] A list of functions with help, and one key to pin a reference
-- [ ] Sorting by several columns in the window
-- [ ] Filters with rules, matching all or any
-- [ ] Date and time styles, and dates typed the way each country writes them
-- [ ] Fractions, scientific and accounting formats, more currencies, and custom formats in the window
-- [ ] Any color, and border colors, thickness and line styles
-- [ ] Highlights by date, by another cell's value, and with text styles
-- [ ] Chart axis names, gridlines, value labels, colors and legend
-- [ ] More print settings: margins, scale, headers and footers
-- [ ] Links that open
-- [ ] Find in the whole document
+- [x] Suggestions from the same column while typing
+- [x] A list of functions with help, and one key to pin a reference
+- [x] Sorting by several columns in the window
+- [x] Filters with rules, matching all or any
+- [x] Date and time styles, and dates typed the way each country writes them
+- [x] Fractions, scientific and accounting formats, more currencies, and custom formats in the window
+- [x] Any color, and border colors, thickness and line styles
+- [x] Highlights by date, by another cell's value, and with text styles
+- [x] Chart axis names, gridlines, value labels, colors and legend
+- [x] More print settings: margins, scale, headers and footers
+- [x] Links that open
+- [x] Find in the whole document
 
 ## After that
 
-- **Formulas:** header names such as `SUM(Revenue)`, errors that explain themselves, `LAMBDA` and its helpers, durations, `REGEX` and other text functions, bond functions
-- **Pivot tables:** several values, dates grouped by month or year, sorted groups, optional totals, the rows behind a number
+- **Formulas:** header names such as `SUM(Revenue)`, named ranges and Excel table names, `LAMBDA` and its helpers, durations, `REGEX` and other text functions, bond functions, `LINEST`, `TREND` and forecasts with seasons
+- **Pivot tables:** several values, dates grouped by month or year, sorted groups, optional totals, shares of a total, filters, the rows behind a number
 - **Grouped rows** with subtotals
+- **Excel looks:** three-color scales, data bars, icon sets, highlights by formula, indents and rotated text
 - **Charts:** donut, radar, bubble and mixed charts, a second axis, trendlines, error bars, reference lines, cells that aren't side by side
 - **Pictures, text boxes, shapes and lines**
 - **Cells:** several looks in one cell's text, star ratings, sliders and steppers
@@ -68,6 +80,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 
 ## Not planned
 
+- Windows and Linux, for now
 - Saving `.numbers` files. Apple doesn't document the format, and a mistake could damage a file.
 - Live stock prices and exchange rates. Redcell works without the internet.
 - Built-in writing and image tools. [Any agent can work with Redcell](agents.md) instead.

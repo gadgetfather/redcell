@@ -2,7 +2,7 @@
 namespace files
 
 /// One element of a small part, with its text joined.
-struct Node { name: str = "", attrs: Vec<(str, str)> = [], kids: Vec<Node> = [], text: str = "" }
+struct Node { name: str = "", attrs: Vec<(str, str)> = [], kids: Vec<Node> = [], text: str = "", at: u64 = 0 }
 
 fn Node.attr(n: Node, name: str) -> str {
     for a in n.attrs { if a.0 == name { return a.1.clone() } }
@@ -89,7 +89,7 @@ fn Reader.node(mut r: Reader, tag: xml.Token, depth: u32) -> Node fails { Error 
     let text = std.bytes.Bytes.new()
     while r.next()? is .Some(t) {
         match t.kind {
-            .StartTag | .EmptyTag => n.kids.push(r.node(t, depth + 1)?)
+            .StartTag | .EmptyTag => { let k = r.node(t, depth + 1)?; k.at = text.len(); n.kids.push(k) }
             .EndTag => break
             .Text => xml.decode_into(t.content(r.scan.buffer()), mut text)
             .Cdata => text.push_bytes(t.content(r.scan.buffer()))

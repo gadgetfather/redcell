@@ -21,7 +21,7 @@ pub enum Mark {
 pub struct Page { pub w: f32, pub h: f32, pub marks: Vec<Mark> }
 
 @derive(Copy, Eq, Show)
-pub struct Paper { pub w: f32 = 595.28, pub h: f32 = 841.89, pub margin: f32 = 40.0 }
+pub struct Paper { pub w: f32 = 595.28, pub h: f32 = 841.89 }
 
 @derive(Copy, Eq, Show)
 pub enum PaperKind { Auto, A3, A4, A5, Letter, Legal, Tabloid }
@@ -29,14 +29,37 @@ pub enum PaperKind { Auto, A3, A4, A5, Letter, Legal, Tabloid }
 @derive(Copy, Eq, Show)
 pub enum Turn { Auto, Upright, Sideways }
 
-/// How a tab goes on paper. Left alone, it uses the printer's paper, and turns it when the tab is wide.
+/// The empty edges of a page, in points. What is written above and below the cells goes in them.
 @derive(Copy, Eq, Show)
+pub struct Margins { pub top: f32 = 40.0, pub right: f32 = 40.0, pub bottom: f32 = 58.0, pub left: f32 = 40.0 }
+
+/// What is written above or below the cells on every page. These words stand for what they name:
+/// `{page}`, `{pages}`, `{sheet}`, `{file}`, `{date}` and `{time}`.
+@derive(Eq, Show)
+pub struct Strip { pub left: str = "", pub middle: str = "", pub right: str = "" }
+
+pub fn Strip.is_empty(s: Strip) -> bool { s.left.is_empty() && s.middle.is_empty() && s.right.is_empty() }
+
+/// How a tab goes on paper. Left alone, it uses the printer's paper, and turns it when the tab is wide.
+@derive(Eq, Show)
 pub struct PageSetup {
     pub paper: PaperKind = .Auto
     pub turn: Turn = .Auto
     /// Makes the tab as small as it takes for every column to share a page.
     pub fit: bool = false
+    /// The size of everything, in percent. Left out, wide tabs get a little smaller.
+    pub scale: Option<u32> = .None
+    pub margins: Option<Margins> = .None
+    pub header: Strip = Strip {}
+    /// Left out, the name of the tab and the number of the page.
+    pub footer: Option<Strip> = .None
+    /// The only cells to print.
+    pub area: Option<Area> = .None
 }
+
+/// Percent that a page can be printed at.
+pub const LEAST_SCALE: u32 = 10
+pub const MOST_SCALE: u32 = 400
 
 /// A size of paper, in points, and its number in Excel's files.
 pub struct PaperSize { pub kind: PaperKind, pub name: str, pub w: f32, pub h: f32, pub excel: u32 }
@@ -62,7 +85,8 @@ pub const MAX_PAGES: u64 = 5_000
 priv const FULL: f32 = 0.8
 /// Smaller than this is hard to read, so wide sheets go on to more pages instead.
 priv const LEAST: f32 = 0.5
-priv const FOOT: f32 = 18.0
+/// A screen pixel on paper when a tab chooses to print at 100%.
+priv const WHOLE: f64 = 0.75
 
 /// The normal text size, and the height of a line of text for each unit of its size.
 pub const TEXT_SIZE: f32 = 13.0
@@ -107,7 +131,11 @@ pub fn print_width(t: str, size: f32, bold: bool) -> f32 {
 
 /// How wide the letters of the document's own fonts are, by font and look, in thousandths of the text
 /// size from character 32 on. A font it doesn't know measures like Helvetica.
-pub struct Meter { widths: Map<u32, Vec<f32>> = Map.new() }
+pub struct Meter {
+    widths: Map<u32, Vec<f32>> = Map.new()
+    /// The name of the file, for headers that show it.
+    pub file: str = ""
+}
 
 /// The number that stands for one look of a font.
 pub fn face_key(font: u32, bold: bool, italic: bool) -> u32 { font * 4 + (if bold { 1u32 } else { 0 }) + (if italic { 2u32 } else { 0 }) }
@@ -197,14 +225,14 @@ pub fn Doc.fit_rows(d: Doc, tab: u32, only: Option<Area>) -> Sheet {
 priv struct Span { from: u32, to: u32, lead: u32 }
 
 /// Splits lines into runs that fit in `room`. `keep` lists stretches that should stay whole.
-priv fn spans(a: Axis, count: u32, frozen: u32, room: f64, keep: Vec<(f64, f64)>) -> Vec<Span> {
+priv fn spans(a: Axis, start: u32, count: u32, frozen: u32, room: f64, keep: Vec<(f64, f64)>) -> Vec<Span> {
     let out: Vec<Span> = []
     let head = a.start(frozen)
     // Repeating lines that fill the page would leave no room for the rest.
     let lead = if head > room * 0.5 { 0u32 } else { frozen }
-    let from: u32 = 0
+    let from = start
     while from < count && out.len() <= MAX_PAGES {
-        let extra = if from > 0 && lead > 0 { a.start(lead) } else { 0.0 }
+        let extra = if from > start && lead > 0 { a.start(lead) } else { 0.0 }
         let top = a.start(from)
         let to = std.num.max(a.at(top + room - extra), from + 1)
         while to > from + 1 && a.start(to) - top > room - extra + 0.01 { to -= 1 }
@@ -216,7 +244,7 @@ priv fn spans(a: Axis, count: u32, frozen: u32, room: f64, keep: Vec<(f64, f64)>
                 if k.0 < a.start(to) - 0.01 && k.1 > a.start(to) + 0.01 && first > from && k.1 - k.0 <= room - extra { to = std.num.min(to, first) }
             }
         }
-        out.push(Span { from, to, lead: if from > 0 { lead } else { 0 } })
+        out.push(Span { from, to, lead: if from > start { lead } else { 0 } })
         from = to
     }
     out
@@ -236,57 +264,103 @@ pub fn Doc.pages_in(d: Doc, paper: Paper, only: Option<u32>, meter: Meter) -> Ve
 priv fn tab_pages(d: Doc, paper: Paper, tab: u32, meter: Meter, mut out: Vec<Page>) {
     let s = d.layout(tab)
     let used = d.used(Area.all(tab))
-    if used.is_none() && s.charts.is_empty() { return }
+    if used.is_none() && s.charts.is_empty() && s.page.area.is_none() { return }
     let (rows, cols) = (0u32, 0u32)
-    if used is .Some(u) { rows = u.r1 + 1; cols = Pos.new(0, u.c1).local_col() + 1 }
-    for m in s.merges { if rows > m.r0 { rows = std.num.max(rows, m.r1 + 1) }; let c = Pos.new(0, m.c0).local_col(); if cols > c { cols = std.num.max(cols, c + m.cols().to_u32()) } }
-    // Text in the last columns may run on past them.
-    let right = s.cols.start(cols)
-    if used is .Some(u) && u.rows() <= 200_000 {
-        d.book.each_used(Area { c0: std.num.max(u.c0, u.c1.saturating_sub(3)), ..u }) { p =>
-            if d.book.value(p) is .Text(t) {
-                let look = d.style(p)
-                if !look.wrap && !(look.align is .Right | .Center) && d.merged(p).cols() == 1 {
-                    right = std.num.max(right, s.cols.start(p.local_col()) + (meter.width(t, look) + 8.0).to_f64())
+    let (row0, col0) = (0u32, 0u32)
+    let table = (0u32, 0u32)
+    let keep_rows: Vec<(f64, f64)> = []
+    let keep_cols: Vec<(f64, f64)> = []
+    for c in s.charts { keep_rows.push((c.y, c.y + c.h)); keep_cols.push((c.x, c.x + c.w)) }
+    if s.page.area is .Some(a) {
+        // Whole columns and rows end where the cells do.
+        let last = used ?? a
+        let (r1, c1) = (Pos.new(0, a.c1).local_col(), Pos.new(0, last.c1).local_col())
+        row0 = a.r0
+        col0 = Pos.new(0, a.c0).local_col()
+        rows = std.num.max(if a.rows() == MAX_ROWS { std.num.min(a.r1, last.r1) } else { a.r1 }, row0) + 1
+        cols = std.num.max(if a.cols() == MAX_COLS { std.num.min(r1, c1) } else { r1 }, col0) + 1
+        table = (cols, rows)
+    } else {
+        if used is .Some(u) { rows = u.r1 + 1; cols = Pos.new(0, u.c1).local_col() + 1 }
+        for m in s.merges { if rows > m.r0 { rows = std.num.max(rows, m.r1 + 1) }; let c = Pos.new(0, m.c0).local_col(); if cols > c { cols = std.num.max(cols, c + m.cols().to_u32()) } }
+        // Text in the last columns may run on past them.
+        let right = s.cols.start(cols)
+        if used is .Some(u) && u.rows() <= 200_000 {
+            d.book.each_used(Area { c0: std.num.max(u.c0, u.c1.saturating_sub(3)), ..u }) { p =>
+                if d.book.value(p) is .Text(t) {
+                    let look = d.style(p)
+                    if !look.wrap && !(look.align is .Right | .Center) && d.merged(p).cols() == 1 {
+                        right = std.num.max(right, s.cols.start(p.local_col()) + (meter.width(t, look) + 8.0).to_f64())
+                    }
                 }
             }
         }
+        let low = s.rows.start(rows)
+        table = (cols, rows)
+        for c in s.charts { right = std.num.max(right, c.x + c.w + 2.0); low = std.num.max(low, c.y + c.h + 2.0) }
+        while s.cols.start(cols) < right && cols.to_u64() < MAX_COLS { cols += 1 }
+        while s.rows.start(rows) < low && rows.to_u64() < MAX_ROWS { rows += 1 }
     }
-    let low = s.rows.start(rows)
-    let table = (cols, rows)
-    let keep_rows: Vec<(f64, f64)> = []
-    let keep_cols: Vec<(f64, f64)> = []
-    for c in s.charts { right = std.num.max(right, c.x + c.w + 2.0); low = std.num.max(low, c.y + c.h + 2.0); keep_rows.push((c.y, c.y + c.h)); keep_cols.push((c.x, c.x + c.w)) }
-    while s.cols.start(cols) < right && cols.to_u64() < MAX_COLS { cols += 1 }
-    while s.rows.start(rows) < low && rows.to_u64() < MAX_ROWS { rows += 1 }
-    let (wide, tall) = (s.cols.start(cols), s.rows.start(rows))
+    let (wide, tall) = (s.cols.start(cols) - s.cols.start(col0), s.rows.start(rows) - s.rows.start(row0))
     if wide <= 0.0 || tall <= 0.0 { return }
+    let edge = s.page.margins ?? Margins {}
     // Turn the paper when the sheet is too wide for it standing up.
     let (pw, ph) = (std.num.min(paper.w, paper.h), std.num.max(paper.w, paper.h))
     for p in PAPERS { if p.kind == s.page.paper { pw = p.w; ph = p.h } }
-    if s.page.turn is .Sideways || (s.page.turn is .Auto && wide * 0.65 > (pw - 2.0 * paper.margin).to_f64()) { std.mem.swap(mut pw, mut ph) }
-    let room_w = (pw - 2.0 * paper.margin).to_f64()
-    let room_h = (ph - 2.0 * paper.margin - FOOT).to_f64()
-    let scale = std.num.clamp(room_w / wide, if s.page.fit { 0.1 } else { LEAST.to_f64() }, FULL.to_f64())
-    let across = spans(s.cols, cols, s.frozen_cols, room_w / scale, keep_cols)
-    let down = spans(s.rows, rows, s.frozen_rows, room_h / scale, keep_rows)
+    let whole = WHOLE * (s.page.scale ?? 100).to_f64() / 100.0
+    if s.page.turn is .Sideways || (s.page.turn is .Auto && wide * (if s.page.scale.is_some() { whole } else { 0.65 }) > (pw - edge.left - edge.right).to_f64()) { std.mem.swap(mut pw, mut ph) }
+    // Margins that leave no paper would leave no pages.
+    let room_w = std.num.max(pw - edge.left - edge.right, 36.0).to_f64()
+    let room_h = std.num.max(ph - edge.top - edge.bottom, 36.0).to_f64()
+    let scale = if s.page.fit { std.num.clamp(room_w / wide, 0.05, if s.page.scale.is_some() { whole } else { FULL.to_f64() }) }
+        else if s.page.scale.is_some() { whole }
+        else { std.num.clamp(room_w / wide, LEAST.to_f64(), FULL.to_f64()) }
+    // Rows and columns that stay in place repeat, unless the printed part starts after them.
+    let across = spans(s.cols, col0, cols, if col0 == 0 { s.frozen_cols } else { 0 }, room_w / scale, keep_cols)
+    let down = spans(s.rows, row0, rows, if row0 == 0 { s.frozen_rows } else { 0 }, room_h / scale, keep_rows)
     let total = across.len() * down.len()
     let facts: Vec<Facts> = []
-    for h in s.highlights { facts.push(d.facts(h)) }
+    for h in s.highlights { facts.push(d.facts(h.when, h.area)) }
+    let foot = s.page.footer.clone() ?? Strip { left: "{sheet}", right: if total > 1 { "{page} of {pages}" } else { "" } }
+    let strips: Vec<Strip> = [s.page.header.clone(), foot]
     let n: u64 = 0
     for a in across {
         for b in down {
             n += 1
             if out.len() > MAX_PAGES { return }
             let page = Page { w: pw, h: ph, marks: [] }
-            let k = Sketch { x: paper.margin, y: paper.margin, scale: scale.to_f32(), tab }
+            let k = Sketch { x: edge.left, y: edge.top, scale: scale.to_f32(), tab }
             draw_part(d, s, facts, meter, k, a, b, table, mut page.marks)
-            let y = ph - paper.margin - 8.0
-            page.marks.push(.Text { x: paper.margin, y, w: room_w.to_f32() * 0.7, side: .Left, size: 8.0, bold: false, italic: false, font: 0, ink: 0x6d6769, text: d.book.tab_name(tab) })
-            if total > 1 { page.marks.push(.Text { x: pw - paper.margin - 120.0, y, w: 120.0, side: .Right, size: 8.0, bold: false, italic: false, font: 0, ink: 0x6d6769, text: "$n of $total" }) }
+            for side in 0..strips.len() {
+                let top = side == 0
+                let strip = strips[side]
+                let parts = (if strip.left.is_empty() { 0.0f32 } else { 1.0 }) + (if strip.middle.is_empty() { 0.0 } else { 1.0 }) + (if strip.right.is_empty() { 0.0 } else { 1.0 })
+                let most = room_w.to_f32() / std.num.max(parts, 1.0) - 4.0
+                for part in [(strip.left.clone(), Side.Left), (strip.middle.clone(), .Center), (strip.right.clone(), .Right)] {
+                    if part.0.is_empty() { continue }
+                    let lines: Vec<str> = []
+                    for l in strip_text(d, meter, tab, part.0, n, total).split("\n") { lines.push(l.clone()) }
+                    let high = lines.len().to_f32() * STRIP_LINE
+                    // In the middle of its margin, and never closer to the edge than printers can print.
+                    let y = if top { std.num.max((edge.top - high) / 2.0, 10.0) } else { ph - std.num.max((edge.bottom + high) / 2.0, high + 10.0) }
+                    for l in lines {
+                        page.marks.push(.Text { x: edge.left, y, w: room_w.to_f32(), side: part.1, size: 8.0, bold: false, italic: false, font: 0, ink: 0x6d6769, text: cut(l, 8.0, most) })
+                        y += STRIP_LINE
+                    }
+                }
+            }
             out.push(page)
         }
     }
+}
+
+priv const STRIP_LINE: f32 = 10.0
+
+/// The text of a header, with its words in braces replaced.
+priv fn strip_text(d: Doc, meter: Meter, tab: u32, t: str, page: u64, pages: u64) -> str {
+    if !t.contains("{") { return t.clone() }
+    t.replace("{pages}", "$pages").replace("{page}", "$page").replace("{date}", d.book.show(.Num(d.book.now.floor()), Style { format: .Date }))
+        .replace("{time}", d.book.show(.Num(d.book.now - d.book.now.floor()), Style { format: .Time })).replace("{file}", meter.file).replace("{sheet}", d.book.tab_name(tab))
 }
 
 /// Where a tab's top left corner is on the page, and how much smaller it is there.
@@ -344,10 +418,10 @@ priv fn draw_part(d: Doc, s: Sheet, facts: Vec<Facts>, meter: Meter, k: Sketch, 
             if blank && d.look(p) == 0 && facts.is_empty() && s.inputs.is_empty() { continue }
             let (x0, y0, x1, y1) = (k.x + x.1 * z, k.y + y.1 * z, k.x + (x.1 + x.2) * z, k.y + (y.1 + y.2) * z)
             let raw = d.style(p)
-            if raw.top is .Some(i) { edges.push(.Stroke { a: (x0, y0), b: (x1, y0), width: 0.8, ink: i }) }
-            if raw.bottom is .Some(i) { edges.push(.Stroke { a: (x0, y1), b: (x1, y1), width: 0.8, ink: i }) }
-            if raw.left is .Some(i) { edges.push(.Stroke { a: (x0, y0), b: (x0, y1), width: 0.8, ink: i }) }
-            if raw.right is .Some(i) { edges.push(.Stroke { a: (x1, y0), b: (x1, y1), width: 0.8, ink: i }) }
+            if raw.top is .Some(e) { rule(e, (x0, y0), (x1, y0), z, mut edges) }
+            if raw.bottom is .Some(e) { rule(e, (x0, y1), (x1, y1), z, mut edges) }
+            if raw.left is .Some(e) { rule(e, (x0, y0), (x0, y1), z, mut edges) }
+            if raw.right is .Some(e) { rule(e, (x1, y0), (x1, y1), z, mut edges) }
             if merges.any({ m => m.0.contains(p) }) { continue }
             let look = d.style_shown(p, s.highlights, facts)
             if look.fill is .Some(i) { out.push(.Fill { x: x0, y: y0, w: x1 - x0, h: y1 - y0, radius: 0.0, ink: i }) }
@@ -389,6 +463,20 @@ priv fn draw_part(d: Doc, s: Sheet, facts: Vec<Facts>, meter: Meter, k: Sketch, 
 }
 
 /// The text of a cell, or the box of a checkbox, as the window shows it.
+/// A border on paper, from left to right or from top to bottom.
+priv fn rule(e: Border, a: (f32, f32), b: (f32, f32), z: f32, mut out: Vec<Mark>) {
+    let down = a.0 == b.0
+    let long = if down { b.1 - a.1 } else { b.0 - a.0 }
+    let z = std.num.max(z, 0.2)
+    for r in e.kind.rails() {
+        let off = (r.0 + (r.1 - 1.0) / 2.0) * z
+        for p in e.kind.parts(long / z) {
+            let (from, to) = (p.0 * z, p.1 * z)
+            out.push(.Stroke { a: if down { (a.0 + off, a.1 + from) } else { (a.0 + from, a.1 + off) }, b: if down { (a.0 + off, a.1 + to) } else { (a.0 + to, a.1 + off) }, width: 0.8 * r.1, ink: e.rgb })
+        }
+    }
+}
+
 priv fn draw_text(d: Doc, s: Sheet, meter: Meter, k: Sketch, p: Pos, look: Style, r: (f32, f32, f32, f32), mut out: Vec<Mark>) {
     let z = k.scale
     let value = d.book.value(p)
@@ -419,7 +507,9 @@ priv fn draw_text(d: Doc, s: Sheet, meter: Meter, k: Sketch, p: Pos, look: Style
     let put = Mark.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, font: look.font, ink, text: text.clone() }
     let fits = wide <= w + 0.5 && !text.contains("\n")
     if fits {
-        out.push(put)
+        if d.book.sides(value, look) is .Some((a, b)) {
+            for t in [(a, Side.Left), (b, Side.Right)] { out.push(.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side: t.1, size: size * z, bold: look.bold, italic: look.italic, font: look.font, ink, text: t.0.clone() }) }
+        } else { out.push(put) }
         underline(look, k, x, y, w, wide, side, size, ink, mut out)
         return
     }
@@ -500,4 +590,4 @@ priv fn place_chart(d: Doc, c: Chart, x: f32, y: f32, z: f32, mut out: Vec<Mark>
     out.push(.Unclip)
 }
 
-priv fn paper_ink(p: Paint) -> u32 { match p { .Series(i) => series_ink(i.to_u64(), false), .Text => 0x1d1a1b, .Muted => 0x6d6769, .Grid => 0xe3e1e2, .Page => 0xffffff } }
+priv fn paper_ink(p: Paint) -> u32 { match p { .Series(i) => series_ink(i.to_u64(), false), .Text => 0x1d1a1b, .Muted => 0x6d6769, .Grid => 0xe3e1e2, .Page => 0xffffff, .Ink(rgb) => rgb } }

@@ -348,6 +348,7 @@ priv fn Runs.areas(k: Runs) -> Vec<(u32, calc.Area)> {
 
 /// A table's lists, and the looks worked out so far.
 priv struct Kinds {
+    links: Vec<calc.Link> = []
     strings: Map<u64, Part>
     styles: Map<u64, Part>
     formulas: Map<u64, Part>
@@ -418,6 +419,7 @@ priv fn Apple.read_table(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
         }
     }
     a.read_lines(mut d, mut p, t)
+    if !k.links.is_empty() { let s = d.layout(t.tab); for l in k.links { s.put_link(l) }; d.load_sheet(t.tab, s) }
     a.read_controls(mut d, mut p, t, k)
     a.read_rules(mut d, mut p, t, mut k)
 }
@@ -500,6 +502,7 @@ priv fn Apple.read_cell(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table, mut k:
     let pos = calc.Pos.on(t.tab, row.to_u32(), col.to_u32())
     if b.rules != 0 { k.ruled.mark(b.rules, pos.row, pos.col) }
     if b.comment != 0 && k.comments.lookup(b.comment.to_u64()) is .Some(e) { a.read_comment(mut d, a.f.follow(e, 10), pos, 0) }
+    let link: str = ""
     let value: calc.Value = match b.kind {
         2 | 10 => .Num(b.number)
         3 => .Text(if k.strings.lookup(b.string.to_u64()) is .Some(e) { a.lines_of(a.f.sub(e, 3)) } else { "" })
@@ -507,10 +510,11 @@ priv fn Apple.read_cell(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table, mut k:
         6 => .Bool(b.number > 0.0)
         7 => .Num(b.number / 86400.0)
         8 => .Err(.Value)
-        9 => .Text(if k.rich.lookup(b.rich.to_u64()) is .Some(e) { a.rich_text(mut p, a.f.follow(e, 9)) } else { "" })
+        9 => .Text(if k.rich.lookup(b.rich.to_u64()) is .Some(e) { a.rich_text(mut p, a.f.follow(e, 9), mut link) } else { "" })
         _ => .Empty
     }
     if !b.number.is_finite() { value = .Err(.Num) }
+    if !link.is_empty() { k.links.push(calc.Link { at: pos, to: link }) }
     let shape = if k.formats.lookup(b.format.to_u64()) is .Some(e) { a.f.sub(e, 6) } else { Part {} }
     let key = LookKey { place: t.place(row, col), cell: b.cell_style, text: b.text_style, format: b.format, digits: a.open_digits(shape, b.number) }
     if shape.to == shape.from { key.digits = match b.kind { 5 => 100, 7 => 101, _ => 0 } }
@@ -538,12 +542,15 @@ priv fn Apple.read_comment(a: Apple, mut d: calc.Doc, c: Part, at: calc.Pos, dep
     for r in a.f.all(c, 4) { a.read_comment(mut d, a.f.object(a.f.num(r, 1)).1, at, 1) }
 }
 
-priv fn Apple.rich_text(a: Apple, mut p: Pack, payload: Part) -> str {
+priv fn Apple.rich_text(a: Apple, mut p: Pack, payload: Part, mut link: str) -> str {
     let body = a.f.follow(payload, 1)
     let out: str = ""
     for t in a.f.all(body, 3) { out.push(a.lines_of(t)) }
     if a.f.all(a.f.sub(body, 8), 1).len() > 1 { p.lose("Mixed formatting inside a cell's text") }
-    for e in a.f.all(a.f.sub(body, 11), 1) { if a.f.object(a.f.num(a.f.sub(e, 2), 1)).0 == 2032 { p.lose("Links in a cell's text") } }
+    for e in a.f.all(a.f.sub(body, 11), 1) { if a.f.object(a.f.num(a.f.sub(e, 2), 1)).0 == 2032 {
+        let to = a.f.text(a.f.object(a.f.num(a.f.sub(e, 2), 1)).1, 2)
+        if to.is_empty() { p.lose("Links in a cell's text") } else if link.is_empty() || link == to { link = to } else { p.lose("Second links in a cell") }
+    } }
     out
 }
 
@@ -707,8 +714,8 @@ priv fn Apple.merges(a: Apple, t: Table) -> Vec<calc.Area> {
 /// Borders. Each layer is one row or column, with runs of lines along it. Later lines cover earlier ones.
 priv fn Apple.read_lines(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
     let side = a.f.follow(t.model, 49)
-    // Order, side, row or column, first cell, last cell and color.
-    let lines: Vec<(u64, u64, u64, u64, u64, Option<u32>)> = []
+    // Order, side, row or column, first cell, last cell and line.
+    let lines: Vec<(u64, u64, u64, u64, u64, Option<calc.Border>)> = []
     for no in 4u64..8 {
         for l in a.f.all(side, no) {
             let layer = a.f.object(a.f.num(l, 1)).1
@@ -726,8 +733,8 @@ priv fn Apple.read_lines(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
                 let kind = a.f.num(a.f.sub(s, 6), 1)
                 let width = a.f.f32(s, 2)
                 let seen = width > 0.0 && kind != 2
-                if seen && (width > 1.4 || kind == 0) { p.lose("Thick, double or dashed borders, which show as thin lines") }
-                lines.push((a.f.num(r, 4), no, a.f.num(layer, 1), origin, std.num.min(origin + count, most) - 1, if seen { .Some(a.f.color(a.f.sub(s, 1)) ?? 0) } else { .None }))
+                let look: calc.LineKind = if kind == 0 { if width > 1.4 { .LongDashed } else { .Dashed } } else if width > 2.4 { .Thick } else if width > 1.4 { .Medium } else { .Thin }
+                lines.push((a.f.num(r, 4), no, a.f.num(layer, 1), origin, std.num.min(origin + count, most) - 1, if seen { .Some(calc.Border { rgb: a.f.color(a.f.sub(s, 1)) ?? 0, kind: look }) } else { .None }))
             }
         }
     }
@@ -748,7 +755,7 @@ priv fn Apple.read_lines(a: Apple, mut d: calc.Doc, mut p: Pack, t: Table) {
     }
 }
 
-priv fn line(mut b: calc.Book, at: calc.Pos, side: u64, color: Option<u32>) {
+priv fn line(mut b: calc.Book, at: calc.Pos, side: u64, color: Option<calc.Border>) {
     let s = b.style(at)
     let old = s
     match side { 4 => { s.left = color }, 5 => { s.right = color }, 6 => { s.top = color }, _ => { s.bottom = color } }
@@ -860,8 +867,8 @@ priv fn Apple.look(a: Apple, mut book: calc.Book, mut p: Pack, mut k: Kinds, key
     if s.fill == .Some(0xFFFFFF) && k.base.fill.is_none() { s.fill = .None }
     match key.digits {
         100 => { s.format = .Date }
-        101 => apply_code(mut book, mut s, "[h]:mm:ss")
-        _ => if k.formats.lookup(key.format.to_u64()) is .Some(e) { apply_code(mut book, mut s, a.code(mut p, a.f.sub(e, 6), key.digits)) }
+        101 => book.format_by(mut s, "[h]:mm:ss")
+        _ => if k.formats.lookup(key.format.to_u64()) is .Some(e) { book.format_by(mut s, a.code(mut p, a.f.sub(e, 6), key.digits)) }
     }
     let slot = book.look_of(s)
     k.looks.insert(key, slot)
@@ -1267,6 +1274,8 @@ priv fn Apple.read_chart(a: Apple, mut d: calc.Doc, mut p: Pack, drawn: Part) {
         for other in s.charts { if other.x + other.w > shown.x { shown.y = shown.y.max(other.y + other.h + 24.0) } }
     }
     shown.id = s.charts.len().to_u32() + 1
+    // Redcell draws it with its own colors, and names no axes.
+    p.lose("The colors, legends and axis names of charts")
     s.charts.push(shown)
     d.load_sheet(tab, s)
 }

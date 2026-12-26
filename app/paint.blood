@@ -57,7 +57,7 @@ fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
     let r0 = s.sheet().rows.at(top)
     let r1 = s.sheet().rows.at(top + ((h - y0) / s.zoom()).to_f64())
     let facts: Vec<calc.Facts> = []
-    for i in 0..s.sheet().highlights.len() { facts.push(s.doc.facts(s.sheet().highlights[i])) }
+    for i in 0..s.sheet().highlights.len() { facts.push(s.doc.facts(s.sheet().highlights[i].when, s.sheet().highlights[i].area)) }
     let page = v.style(ui.Style { bg: .Some(c.page), clip_children: true })
     v.stack("grid", ui.Box { w: .Fixed(w), h: .Fixed(h), style: page }) { mut v =>
         let main = Pane { x: x0, y: y0, w: w - x0, h: h - y0, c0, c1, r0, r1 }
@@ -68,7 +68,10 @@ fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
         draw_charts(s, mut v, c, ui.Rect.new(main.x, main.y, main.w, main.h))
         draw_heads(s, mut v, c, main)
         if !s.is_editing() && !(s.panel is .Comment) && s.menu.is_none() && s.doc.comment_at(s.cursor) is .Some(k) { draw_comment(s, mut v, c, k, w, h) }
+        else if !s.is_editing() && s.menu.is_none() && s.doc.explain(s.cursor) is .Some(why) && s.doc.book.value(s.cursor) is .Err(e) { draw_comment(s, mut v, c, calc.Comment { at: s.cursor, text: why, author: e.text() }, w, h) }
+        if !s.is_editing() && s.menu.is_none() && !(s.panel is .Link) && s.area == s.doc.merged(s.cursor) && s.doc.link_at(s.cursor) is .Some(to) { draw_link(s, mut v, c, to, w, h) }
         if s.editing is .Quick | .Full { bar: false } { if s.cursor.tab() == s.tab { draw_editor(s, mut v, c, w) } }
+        if s.is_editing() { draw_assist(s, mut v, c, w, h) }
     }
     v.on_input({ move e =>
         match e.kind {
@@ -135,10 +138,10 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
             let pos = calc.Pos.on(s.tab, y.0, x.0)
             if s.doc.look(pos) == 0 { continue }
             let t = s.doc.style(pos)
-            if t.top is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, x.2 + 1.0, 1.0, border_ink(k, s.dark)) }
-            if t.bottom is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 + y.2 - 1.0, x.2 + 1.0, 1.0, border_ink(k, s.dark)) }
-            if t.left is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, 1.0, y.2 + 1.0, border_ink(k, s.dark)) }
-            if t.right is .Some(k) { rect_mark(mut v, x.1 + x.2 - 1.0, y.1 - 1.0, 1.0, y.2 + 1.0, border_ink(k, s.dark)) }
+            if t.top is .Some(e) { edge_mark(mut v, x.1 - 1.0, y.1 - 1.0, x.2 + 1.0, false, e, s.dark) }
+            if t.bottom is .Some(e) { edge_mark(mut v, x.1 - 1.0, y.1 + y.2 - 1.0, x.2 + 1.0, false, e, s.dark) }
+            if t.left is .Some(e) { edge_mark(mut v, x.1 - 1.0, y.1 - 1.0, y.2 + 1.0, true, e, s.dark) }
+            if t.right is .Some(e) { edge_mark(mut v, x.1 + x.2 - 1.0, y.1 - 1.0, y.2 + 1.0, true, e, s.dark) }
         }
     }
     for y in ys {
@@ -191,6 +194,16 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
     }
     v.end(move inner)
     v.end(move outer)
+}
+
+/// A border from a point to the right, or down.
+fn edge_mark(mut v: ui.View<Msg>, x: f32, y: f32, long: f32, down: bool, e: calc.Border, dark: bool) {
+    let ink = border_ink(e.rgb, dark)
+    for r in e.kind.rails() {
+        for p in e.kind.parts(long) {
+            if down { rect_mark(mut v, x + r.0, y + p.0, r.1, p.1 - p.0, ink) } else { rect_mark(mut v, x + p.0, y + r.0, p.1 - p.0, r.1, ink) }
+        }
+    }
 }
 
 priv fn border_ink(rgb: u32, dark: bool) -> ui.Color {
@@ -257,7 +270,10 @@ priv fn draw_cell(
         return
     }
     if fits {
-        if y + line > 0.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ink, font }) }
+        if y + line > 0.0 && s.doc.book.sides(value, look) is .Some((a, b)) {
+            let _ = v.paint_text(a, ui.PaintText { at, color: ink, font: cell_font(s, look, .Left) })
+            let _ = v.paint_text(b, ui.PaintText { at, color: ink, font: cell_font(s, look, .Right) })
+        } else if y + line > 0.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ink, font }) }
         return
     }
     if value is .Num(x) {
@@ -293,6 +309,12 @@ priv fn draw_cell(
         .Right => ui.Rect.new(at.right() - 20000.0, at.y, 20000.0, at.h)
         .Center => ui.Rect.new(at.x + at.w / 2.0 - 10000.0, at.y, 20000.0, at.h)
     }
+    // Lines under and through the text go on with it.
+    let whole = v.measure_text(text, font)
+    let from = match align { .Left => at.x, .Right => at.right() - whole, .Center => at.x + (at.w - whole) / 2.0 }
+    let (a, b) = (std.num.max(from, box.x), std.num.min(from + whole, box.right()))
+    if look.underline && b > a { rect_mark(mut v, a, y + size * 1.12, b - a, 1.0, ink) }
+    if look.strike && b > a { rect_mark(mut v, a, y + size * 0.68, b - a, 1.0, ink) }
     longs.push(Long { x: box.x, y: box.y, w: box.w, h: box.h, text, at: long_at, font, ink })
 }
 
@@ -302,15 +324,13 @@ priv fn open_cell(s: State, row: u32, col: u32) -> bool {
 }
 
 priv fn draw_selection(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
-    // References in the formula being typed show where they point.
+    // The cells that the formula being typed names, each in a color of its own.
     if s.is_editing() && s.field.value.starts_with("=") {
-        if s.refer is .Some(r) && r.0 < r.1 && r.1 <= s.field.value.len() {
-            let name: str = s.field.value[r.0..r.1].clone()
-            let bare = name.split("!")
-            let parts = bare[bare.len() - 1].split(":")
-            if calc.parse_pos(parts[0]) is .Some(a) && calc.parse_pos(parts[parts.len() - 1]) is .Some(b) {
-                frame(s, mut v, calc.Area.of(calc.Pos.on(s.tab, a.row, a.col), calc.Pos.on(s.tab, b.row, b.col)), p, ui.Color.from_rgb(0x2f6fde, 1.0), true)
-            }
+        let known: Vec<calc.Area> = []
+        for r in calc.named_areas(s.field.value, s.doc.tab_names(), s.cursor.tab()) {
+            if known.contains(r.2) || known.len() >= 40 { continue }
+            known.push(r.2)
+            if r.2.tab() == s.tab { frame(s, mut v, r.2, p, ui.Color.from_rgb(calc.series_ink(known.len() - 1, s.dark), 1.0), true) }
         }
     }
     if s.clip is .Some(k) && k.area.tab() == s.tab { frame(s, mut v, k.area, p, c.muted, false) }
@@ -439,6 +459,28 @@ priv fn draw_comment(s: State, mut v: ui.View<Msg>, c: Colors, k: calc.Comment, 
     }
 }
 
+/// A button beside a cell with a link, which says where the link leads before anyone goes there.
+priv fn draw_link(s: State, mut v: ui.View<Msg>, c: Colors, to: str, w: f32, h: f32) {
+    let r = s.rect_of(s.doc.merged(s.cursor))
+    if r.x > w || r.y > h || r.right() < HEAD_W || r.bottom() < HEAD_H { return }
+    let text = "\u{2197} ${calc.cut(calc.short_link(to), 13.0, 260.0)}"
+    let wide = calc.rough_width(text, 13.0) + 26.0
+    // Past the text, which may run on over the next cells. Without room there, under the cell.
+    let look = s.doc.style(s.cursor)
+    let past = std.num.max(r.right(), r.x + calc.rough_width(s.doc.shown(s.cursor), look.px() * s.zoom()) + 10.0) + 6.0
+    let beside = past + wide + 6.0 < w
+    let x = if beside { past } else { std.num.clamp(r.x, HEAD_W + 4.0, std.num.max(w - wide - 6.0, HEAD_W + 4.0)) }
+    let y = if beside { std.num.max(r.y + r.h / 2.0 - 14.0, 0.0) } else if r.bottom() + 36.0 < h { r.bottom() + 5.0 } else { r.y - 33.0 }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let skin = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(c.page), hover_bg: .Some(c.hover), radius: 7.0, border_w: 1.0, border: .Some(c.edge), color: .Some(c.text)
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.xy(0.0, 0.0), shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.16
+    })
+    v.stack("link", ui.Box { w: .Fill, h: .Fill, style: over, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.button_box("open", text, .Fixed(wide), .Fixed(28.0), skin, .Do(.OpenLink))
+    }
+}
+
 priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
     let r = s.rect_of(s.doc.merged(s.cursor))
     let look = s.doc.style(s.cursor)
@@ -450,7 +492,7 @@ priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
         v.stack("edit", ui.Box { w: .Fixed(w), h: .Fixed(r.h + 1.0) }) { mut v =>
             let st = v.style(box)
             v.text_field("cell", "Cell ${s.cursor.name()}", s.field, ui.FieldSpec { w: .Fill, h: .Fill, style: st }, { move ch => .Field(ch, false) })
-            editor_keys(mut v, s.editing is .Quick, s.can_refer())
+            editor_keys(s, mut v, s.editing is .Quick, s.can_refer())
         }
     }
 }
@@ -458,13 +500,22 @@ priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
 /// What finishes an edit, on the cell's field and the formula bar alike.
 ///
 /// With `arrows`, the arrow keys finish too. Where a formula can take a reference they point at a cell instead.
-fn editor_keys(mut v: ui.View<Msg>, arrows: bool, points: bool) {
-    v.on_key(.Enter, ui.Mods {}, .Commit(.Down))
+fn editor_keys(s: State, mut v: ui.View<Msg>, arrows: bool, points: bool) {
+    // Return only takes a line of the list that the arrow keys went to. Tab also completes a function's name.
+    v.on_key(.Enter, ui.Mods {}, if s.offer_row is .Some(i) { .Take(i, .Down) } else { .Commit(.Down) })
     v.on_key(.Enter, ui.Mods { shift: true }, .Commit(.Up))
-    v.on_key(.Tab, ui.Mods {}, .Commit(.Right))
+    v.on_key(.Tab, ui.Mods {}, if s.offer_row is .Some(i) { .Take(i, .Right) } else if s.offers_functions() { .Take(0, .Stay) } else { .Commit(.Right) })
     v.on_key(.Tab, ui.Mods { shift: true }, .Commit(.Left))
-    v.on_key(.Escape, ui.Mods {}, .CancelEdit)
-    if arrows && points {
+    v.on_key(.Escape, ui.Mods {}, if s.offers_functions() { .CloseOffers } else { .CancelEdit })
+    v.on_key(.F { n: 4 }, ui.Mods {}, .Do(.Pin))
+    if !s.offers.is_empty() {
+        v.on_key(.Down, ui.Mods {}, .OfferStep(true))
+        v.on_key(.Up, ui.Mods {}, .OfferStep(false))
+        if arrows {
+            v.on_key(.Left, ui.Mods {}, .Commit(.Left))
+            v.on_key(.Right, ui.Mods {}, .Commit(.Right))
+        }
+    } else if arrows && points {
         for k in [(ui.KeyIn.Down, Way.Down), (ui.KeyIn.Up, Way.Up), (ui.KeyIn.Left, Way.Left), (ui.KeyIn.Right, Way.Right)] {
             for shift in [false, true] { for cmd in [false, true] { v.on_key(k.0, ui.Mods { shift, cmd }, .Point { way: k.1, shift, cmd }) } }
         }

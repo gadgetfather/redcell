@@ -12,10 +12,10 @@ pub enum Cmd {
     Fill(Option<u32>), Ink(Option<u32>), Border(calc.Edges)
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
-    SortUp, SortDown, Filter
+    SortUp, SortDown, SortTable { col: u32, down: bool }, Filter, RuleFor(u32)
     NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight
     Zoom(u32), ZoomIn, ZoomOut, Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
-    Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
+    Panel(Panel), OpenLink, Pin, Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
 
 /// Light, dark, or whichever the Mac is.
@@ -23,7 +23,7 @@ pub enum Cmd {
 pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment }
+pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number, Fill, Ink, Border, Page, Link }
 
 @derive(Copy, Eq)
 pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, Choice, Filter }
@@ -92,6 +92,12 @@ pub enum Msg {
     Field(ui.FieldChange, bool)
     Commit(Way)
     CancelEdit
+    /// Moves along the list under the text, puts a line of it in, or closes it.
+    OfferStep(bool)
+    Take(u64, Way)
+    CloseOffers
+    /// Puts a function from the panel in the formula, by its place in `calc.HELP`.
+    PutFunction(u64)
     Jump(str)
     JumpGo
     Do(Cmd)
@@ -110,7 +116,7 @@ pub enum Msg {
     FindNext
     ReplaceOne
     ReplaceAll
-    FindCase
+    FindCase, FindWhole, FindFormulas, FindHere(bool), FindBack
     HideNote
     ChartTitle(str)
     ChartTitled
@@ -121,6 +127,8 @@ pub enum Msg {
     FilterGo
     Start
     Wake
+    /// Puts the typing in a field that the menu bar opened.
+    Reach
     CloseWindow
     /// Closes the dialog and does nothing else.
     Answer
@@ -156,6 +164,9 @@ pub struct State {
     pub refer: Option<(u64, u64, calc.Pos)> = .None
     /// The other end of that reference.
     pub refer_to: calc.Pos = calc.Pos.new(0, 0)
+    /// What the text being typed could become, and the line the arrow keys are on.
+    pub offers: Vec<Offer> = []
+    pub offer_row: Option<u64> = .None
     pub drag: Drag = .None
     /// While filling: the area it would fill.
     pub fill_to: Option<calc.Area> = .None
@@ -167,6 +178,10 @@ pub struct State {
     /// The line of the menu that the arrow keys are on.
     pub menu_row: Option<u64> = .None
     pub panel: Panel = .None
+    /// How many edits there were when someone last typed in a chart's panel.
+    pub typed_at: u64 = 0
+    /// The line that borders are drawn with.
+    pub pen: calc.Border = calc.Border { rgb: 0x444444 }
     pub filter: Option<FilterMenu> = .None
     pub renaming: Option<(u32, str)> = .None
     pub jump: Option<str> = .None
@@ -176,6 +191,11 @@ pub struct State {
     /// What the open panel holds so far.
     pub form: Form = Form {}
     pub find: calc.Query = calc.Query { text: "" }
+    /// Look on the open sheet only.
+    pub find_here: bool = false
+    /// The cells that match, and what they were found for.
+    pub hits: Vec<calc.Pos> = []
+    pub hits_for: Option<(calc.Query, bool, u32, u64)> = .None
     pub with: str = ""
     pub note: str = ""
     pub path: Option<str> = .None
@@ -196,6 +216,10 @@ pub struct State {
     pub recent: Vec<str> = []
     /// The file to open once unsaved changes are settled.
     pub coming: str = ""
+    /// The field that the last command opened, and the one that a command from the menu bar still has to reach:
+    /// the window must draw a new field before typing can go there.
+    pub opened: Option<ui.Id> = .None
+    pub reach: Option<ui.Id> = .None
     /// Nothing changes: the window is only being drawn to a picture.
     pub still: bool = false
     /// Sum, average and count of the selection, for the status line.
@@ -209,7 +233,10 @@ fn State.is_editing(s: State) -> bool { !(s.editing is .No) }
 
 fn grid_id() -> ui.Id { ui.key("root").child("page").child("body").child("grid") }
 fn cell_field_id() -> ui.Id { grid_id().child("over").child("edit").child("cell") }
-fn find_field_id() -> ui.Id { ui.key("root").child("page").child("body").child("panel").child("find") }
+/// A field in the side panel.
+fn panel_field(name: str) -> ui.Id { ui.key("root").child("page").child("body").child("panel").child("body").child(name) }
+/// Sends the typing to a field that this command opens.
+fn State.open_field(mut s: State, id: ui.Id, mut cmds: ui.Cmds<Msg>) { s.opened = .Some(id); cmds.focus(id) }
 fn bar_field_id() -> ui.Id { ui.key("root").child("page").child("bar").child("formula") }
 
 /// Selects cells and makes `p` the active one.
@@ -242,7 +269,8 @@ fn State.select_area(mut s: State, a: calc.Area) {
 /// Shows the active cell's content in the formula bar.
 fn State.sync_field(mut s: State) {
     if s.is_editing() { return }
-    if s.panel is .Comment && s.form.at != .Some(s.cursor) { open_form(mut s) }
+    if s.panel is .Comment | .Link && s.form.at != .Some(s.cursor) { open_form(mut s) }
+    if s.panel is .Page && (s.form.seen != s.doc.rev || s.form.at != .Some(calc.Pos.on(s.tab, 0, 0))) { fill_page_form(mut s) }
     let text = s.doc.edit_text(s.cursor)
     if s.field.value != text { s.field.set(text) }
 }
@@ -322,6 +350,8 @@ fn State.edit(mut s: State, text: Option<str>, mode: Editing) {
     if text is .Some(t) { s.field.set(t) } else { s.field.set(s.doc.edit_text(s.cursor)) }
     s.editing = mode
     s.refer = .None
+    s.offers = []
+    if mode is .Quick { s.refresh_offers() }
     s.reveal(s.cursor)
 }
 
@@ -329,12 +359,16 @@ fn State.edit(mut s: State, text: Option<str>, mode: Editing) {
 fn State.finish(mut s: State) -> bool {
     if !s.is_editing() { return true }
     let text = balance(s.field.value)
+    let before = s.doc.edits()
     if s.doc.type_in(s.cursor, text) is .Some(why) {
         s.note = why
         return false
     }
+    if s.doc.edits() > before && s.cursor.tab() == s.tab { widen_cols(mut s, calc.Area.of(s.cursor, s.cursor), false) }
     s.editing = .No
     s.refer = .None
+    s.offers = []
+    s.offer_row = .None
     s.sync_field()
     true
 }
@@ -369,16 +403,14 @@ fn State.can_refer(s: State) -> bool {
 /// Writes a reference to the cells from `from` to `to` at the caret, or over the one just written.
 fn State.put_reference(mut s: State, from: calc.Pos, to: calc.Pos) {
     let a = calc.Area.of(from, to)
-    let name: str = ""
-    if a.tab() != s.cursor.tab() { name.push(calc.quote_tab(s.doc.book.tab_name(a.tab()))); name.push("!") }
-    name.push(a.first().name())
-    if a.rows() > 1 || a.cols() > 1 { name.push(":"); name.push(calc.Pos.new(a.r1, a.c1).name()) }
+    let name = s.doc.area_text(a, s.cursor.tab())
     let (lo, hi) = (s.field.selection.start(), s.field.selection.end())
     if s.refer is .Some(r) { lo = r.0; hi = r.1 }
     s.field.select(lo, hi)
     let _ = s.field.paste(name)
     s.refer = .Some((lo, lo + name.len(), from))
     s.refer_to = to
+    s.offers = []
 }
 
 fn State.update_stats(mut s: State) {
@@ -397,14 +429,15 @@ fn State.update_stats(mut s: State) {
         for k in 0..i { if all[k].contains(p) { return } }
         match s.doc.book.value(p) {
             .Empty => {}
-            .Num(x) => { if count == 0 { first = p }; sum += x; count += 1; filled += 1 }
+            // Adding up dates says nothing, so they only count.
+            .Num(x) => { filled += 1; if !s.doc.book.is_dated(s.doc.style(p)) { if count == 0 { first = p }; sum += x; count += 1 } }
             _ => filled += 1
         }
     } }
     if filled == 0 { return }
     if count > 0 {
-        let style = s.doc.style(if s.doc.book.value(s.cursor) is .Num(_) { s.cursor } else { first })
-        if s.doc.book.is_dated(style) { style.format = .General }
+        let own = s.doc.style(s.cursor)
+        let style = if s.doc.book.value(s.cursor) is .Num(_) && !s.doc.book.is_dated(own) { own } else { s.doc.style(first) }
         s.stats = "Sum ${s.doc.book.show(.Num(sum), style)}    Average ${s.doc.book.show(.Num(sum / count.to_f64()), style)}    Count $filled"
     } else {
         s.stats = "Count $filled"
@@ -430,6 +463,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         return
     }
     apply(mut s, move msg, mut cmds)
+    // The list of matches is always for the words and the document as they are now.
+    if s.panel is .Find { refresh_hits(mut s) }
 }
 
 priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -443,7 +478,19 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if bar { s.editing = .Full { bar: true } }
             s.refer = .None
             let _ = s.field.apply_change(change)
+            s.refresh_offers()
         }
+        .OfferStep(down) => if !s.offers.is_empty() {
+            let n = s.offers.len()
+            s.offer_row = .Some(if s.offer_row is .Some(i) { (i + if down { 1 } else { n - 1 }) % n } else if down { 0 } else { n - 1 })
+        }
+        .Take(i, way) => {
+            let stay = s.offers_functions()
+            s.take_offer(i)
+            if stay { cmds.focus(s.editor_id()) } else { apply(mut s, .Commit(way), mut cmds) }
+        }
+        .CloseOffers => { s.offers = []; s.offer_row = .None }
+        .PutFunction(i) => if i < calc.HELP.len() { s.put_function(calc.Help { ..calc.HELP[i] }); cmds.focus(s.editor_id()) }
         .Point { way, shift, cmd } => {
             let at = if s.refer.is_some() { s.refer_to } else { s.cursor }
             let to = if cmd { s.leap(at, way) } else { s.step(at, way) }
@@ -461,6 +508,8 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .CancelEdit => {
             s.editing = .No
+            s.offers = []
+            s.offer_row = .None
             s.refer = .None
             s.sync_field()
             cmds.focus(grid_id())
@@ -504,22 +553,29 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindText(t) => s.find.text = t
         .WithText(t) => s.with = t
         .FindCase => s.find.match_case = !s.find.match_case
-        .FindNext => find_next(mut s)
+        .FindWhole => s.find.whole_cell = !s.find.whole_cell
+        .FindFormulas => s.find.formulas = !s.find.formulas
+        .FindHere(on) => s.find_here = on
+        .FindNext => find_next(mut s, false)
+        .FindBack => find_next(mut s, true)
         .ReplaceOne => {
             let hit = s.doc.find(calc.Area.of(s.cursor, s.cursor), s.find)
             if !hit.is_empty() { let _ = s.doc.replace(hit, s.find, s.with) }
-            find_next(mut s)
+            find_next(mut s, false)
         }
         .ReplaceAll => {
-            let n = s.doc.replace(s.doc.find(calc.Area.all(s.tab), s.find), s.find, s.with)
+            refresh_hits(mut s)
+            let hits = s.hits.clone()
+            let n = s.doc.replace(hits, s.find, s.with)
             s.note = "Replaced in $n ${if n == 1 { "cell" } else { "cells" }}."
             s.sync_field()
         }
         .HideNote => s.note = ""
-        .ChartTitle(t) => s.title = t
-        .ChartTitled => { let t = s.title.clone(); change_chart(mut s, { c => calc.Chart { title: t.clone(), ..c.clone() } }); cmds.focus(grid_id()) }
+        .ChartTitle(t) => { s.title = t; let new = s.title.clone(); type_chart(mut s, { c => calc.Chart { title: new.clone(), ..c.clone() } }) }
+        .ChartTitled => { s.typed_at = 0; cmds.focus(grid_id()) }
         .Form(m) => on_form(mut s, move m, mut cmds)
         .Wake => {}
+        .Reach => { if s.reach is .Some(id) { cmds.focus(id) }; s.reach = .None }
         .CloseWindow => leave(mut s, .Quit)
         .Answer => { s.dialog = .None; cmds.focus(grid_id()) }
         .SaveThen(n) => { s.dialog = .None; s.asks.push(.SaveThen { then: .Some(n), elsewhere: false }) }
@@ -549,7 +605,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let hidden: Vec<(u32, Vec<str>)> = []
                 for item in old.hidden { if item.0 != f.col { hidden.push((item.0, item.1.clone())) } }
                 if !gone.is_empty() { hidden.push((f.col, gone)) }
-                let _ = s.doc.set_filter(s.tab, .Some(calc.Filter { area: old.area, hidden }))
+                let _ = s.doc.set_filter(s.tab, .Some(calc.Filter { hidden, ..old }))
             }
             s.filter = .None
             s.menu = .None
@@ -593,17 +649,32 @@ priv fn parse_area(s: State, text: str) -> Option<calc.Area> {
     .Some(calc.Area.of(calc.Pos.on(s.tab, a.row, a.col), calc.Pos.on(s.tab, b.row, b.col)))
 }
 
-fn find_next(mut s: State) {
-    let hits = s.doc.find(calc.Area.all(s.tab), s.find)
-    if hits.is_empty() { s.note = "Nothing matches \"${s.find.text}\"."; return }
-    let to = hits[0]
-    for p in hits {
-        if p.row > s.cursor.row || (p.row == s.cursor.row && p.col > s.cursor.col) { to = p; break }
-    }
+/// Finds what the panel asks for again, if the words or the document changed since.
+fn refresh_hits(mut s: State) {
+    let key = (s.find.clone(), s.find_here, if s.find_here { s.tab } else { 0 }, s.doc.rev)
+    if s.hits_for == .Some(key.clone()) { return }
+    s.hits = if s.find_here { s.doc.find(calc.Area.all(s.tab), s.find) } else { s.doc.find_everywhere(s.find) }
+    s.hits_for = .Some(key)
+}
+
+/// Goes to the next match after the active cell, or to the one before it, and around at the end.
+fn find_next(mut s: State, back: bool) {
+    refresh_hits(mut s)
+    let n = s.hits.len()
+    if n == 0 { s.note = "Nothing matches \"${s.find.text}\"."; return }
+    // Matches come in the order of the tabs, so what is before the active cell comes first.
+    let tabs = s.doc.visible_tabs()
+    let here = place_rank(tabs, s.cursor)
+    let before = s.hits.count({ p => place_rank(tabs, p) < here })
+    let on = before < n && s.hits[before] == s.cursor
+    let to = s.hits[if back { (before + n - 1) % n } else { (if on { before + 1 } else { before }) % n }]
     s.note = ""
+    if to.tab() != s.tab { go_to_tab(mut s, to.tab()) }
     s.select(to, to)
     s.reveal(to)
 }
+
+priv fn place_rank(tabs: Vec<u32>, p: calc.Pos) -> (u64, u32, u32) { (tabs.index_of(p.tab()) ?? 0, p.row, p.local_col()) }
 
 fn paste(mut s: State, text: str, what: calc.Paste) {
     // Our own copy still matches the clipboard, so paste it with formulas and styles.

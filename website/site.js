@@ -154,9 +154,10 @@
   grid.addEventListener('click', e => {
     const td = e.target.closest('td');
     if (!td || e.target === editor || e.pointerType === 'mouse') return;
-    const p = parseRef(td.dataset.ref), again = td.dataset.ref === here() && document.activeElement === td;
-    select(p.col, p.row);
-    if (again) edit();
+    // One tap edits, because a phone shows its keyboard only for a text field.
+    const p = parseRef(td.dataset.ref);
+    select(p.col, p.row, false, false);
+    edit();
   });
   grid.addEventListener('dblclick', e => { if (e.target.closest('td')) edit(); });
 
@@ -196,5 +197,6 @@
   };
   $('reset').onclick = () => { remember(); sheet.load(cells); select(2, 2, false, false); $('hint').textContent = 'Back to the start.'; };
 
+  if (matchMedia('(pointer: coarse)').matches) $('hint').textContent = 'Tap any cell to change it.';
   build(); draw();
 }

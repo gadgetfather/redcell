@@ -57,7 +57,7 @@ priv fn from_the_end(all: Vec<calc.Area>, rows: bool) -> Vec<calc.Area> {
 
 priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     // Undo in the cell editor belongs to the editor, and everything else applies to the finished cell.
-    if s.is_editing() && !(c is .Copy | .Cut | .Paste) && !s.finish() { return }
+    if s.is_editing() && !(c is .Copy | .Cut | .Paste | .Pin | .Panel(.Functions)) && !s.finish() { return }
     let a = s.area
     let tab = s.tab
     let col = a.first().local_col()
@@ -93,9 +93,9 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .PasteValues => s.asks.push(.PasteClipboard { styles: .Values })
         .PasteStyles => s.asks.push(.PasteClipboard { styles: .Styles })
         .Clear => { let _ = s.doc.clear(a) }
-        .ClearAll => { let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, 0) }
+        .ClearAll => { let n = s.doc.edits(); let _ = s.doc.drop_links(a); let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, s.pen); if s.doc.edits() > n + 1 { s.doc.join(s.doc.edits() - n) } }
         .SelectAll => s.select_area(calc.Area.all(tab))
-        .Find => if s.panel is .Find { s.panel = .None } else { s.panel = .Find; cmds.focus(find_field_id()); return }
+        .Find => if s.panel is .Find { s.panel = .None } else { s.panel = .Find; s.open_field(panel_field("find"), mut cmds); return }
         .Bold => { let on = !s.doc.style(s.cursor).bold; let _ = s.doc.style_area(a, calc.Patch { bold: .Some(on) }) }
         .Italic => { let on = !s.doc.style(s.cursor).italic; let _ = s.doc.style_area(a, calc.Patch { italic: .Some(on) }) }
         .Underline => { let on = !s.doc.style(s.cursor).underline; let _ = s.doc.style_area(a, calc.Patch { underline: .Some(on) }) }
@@ -107,13 +107,17 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         }
         .Align(x) => { let _ = s.doc.style_area(a, calc.Patch { align: .Some(x) }) }
         .Stand(x) => { let on = s.doc.style(s.cursor).valign == x; let _ = s.doc.style_area(a, calc.Patch { valign: .Some(if on { .Auto } else { x }) }) }
-        .Format(f) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) }
-        .Currency(x) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) }
+        .Format(f) => if s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) { widen_cols(mut s, a, true) }
+        .Currency(x) => if s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) { widen_cols(mut s, a, true) }
         .MoreDecimals | .FewerDecimals => {
             let now = s.doc.style(s.cursor)
+            if now.format is .Code {
+                if s.doc.format_area(a, calc.code_places(s.doc.book.code_at(now.code), c is .MoreDecimals)) { widen_cols(mut s, a, true) }
+                return
+            }
             let d = if now.format is .General { 0 } else { now.decimals }
             let next = if c is .MoreDecimals { std.num.min(d + 1, 9) } else { d.saturating_sub(1) }
-            let _ = s.doc.style_area(a, calc.Patch { decimals: .Some(next), format: if now.format is .General { .Some(.Number) } else { .None } })
+            if s.doc.style_area(a, calc.Patch { decimals: .Some(next), format: if now.format is .General { .Some(.Number) } else { .None } }) { widen_cols(mut s, a, true) }
         }
         .Size(n) => {
             // 10 is the normal size.
@@ -127,7 +131,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         }
         .Fill(x) => { let _ = s.doc.style_area(a, calc.Patch { fill: .Some(x) }) }
         .Ink(x) => { let _ = s.doc.style_area(a, calc.Patch { ink: .Some(x) }) }
-        .Border(e) => { let _ = s.doc.border(a, e, 0x444444) }
+        .Border(e) => { let _ = s.doc.border(a, e, s.pen) }
         .Merge => { if !s.doc.merge(a, true) { s.note = "Select more than one cell to merge." } else { s.select_area(a) } }
         .Unmerge => { let _ = s.doc.merge(a, false) }
         .RowAbove => shape(mut s, .InsertRows { at: a.r0, count: rows })
@@ -168,7 +172,8 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             sheet.frozen_cols = 0
             let _ = s.doc.set_sheet(tab, sheet, a)
         }
-        .SortUp | .SortDown => sort(mut s, c is .SortDown)
+        .SortUp | .SortDown => sort(mut s, table_at(s), s.cursor.col, c is .SortDown)
+        .SortTable { col, down } => { if s.sheet().filter is .Some(f) { sort_rows(mut s, calc.Area { r0: f.area.r0 + 1, ..f.area }, [(col, down)]) } }
         .Filter => {
             if s.sheet().filter.is_some() { let _ = s.doc.set_filter(tab, .None) }
             else {
@@ -177,6 +182,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
                 let _ = s.doc.set_filter(tab, .Some(calc.Filter { area }))
             }
         }
+        .RuleFor(col) => { s.panel = .Filter; open_form(mut s); s.form.col = col }
         .NewTab => { if s.doc.add_tab("Sheet ${s.doc.book.tabs().len() + 1}") is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .CopyTab => { if s.doc.copy_tab(tab) is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
         .DeleteTab => {
@@ -188,7 +194,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             if s.doc.hide_tab(tab, true) { go_to_tab(mut s, next); s.note = "The sheet is hidden. View > Hidden sheets shows it again." } else { s.note = "A document needs at least one sheet that shows." }
         }
         .ShowTab(t) => { if s.doc.hide_tab(t, false) { go_to_tab(mut s, t) } }
-        .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); cmds.focus(ui.key("root").child("page").child("tabs").child("rename")); return }
+        .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); s.open_field(ui.key("root").child("page").child("tabs").child("rename"), mut cmds); return }
         .TabLeft | .TabRight => {
             // It moves past the next tab that shows, and any hidden ones on the way.
             let shown = s.doc.visible_tabs()
@@ -201,15 +207,28 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .ZoomIn => { for p in ZOOMS { if p > s.sheet().zoom { s.zoom_to(p, HEAD_W, HEAD_H); break } } }
         .ZoomOut => { let to: u32 = 25; for p in ZOOMS { if p < s.sheet().zoom { to = p } }; s.zoom_to(to, HEAD_W, HEAD_H) }
         .Look(l) => { s.look = l; s.dark = l is .Dark }
-        .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page })
-        .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page })
-        .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, ..s.sheet().page })
-        .Panel(.Comment) => {
-            s.panel = .Comment
+        .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page.clone() })
+        .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page.clone() })
+        .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, scale: .None, ..s.sheet().page.clone() })
+        .Panel(.Comment | .Link) => {
+            s.panel = if c is .Panel(.Link) { .Link } else { .Comment }
             open_form(mut s)
-            cmds.focus(ui.key("root").child("page").child("body").child("panel").child("body").child("a"))
+            s.open_field(panel_field("a"), mut cmds)
             return
         }
+        .OpenLink => {
+            let Some(to) = s.doc.link_at(s.cursor) else { return }
+            if calc.opens(to) { s.asks.push(.Command(c)); return }
+            let Some(place) = s.doc.link_place(to, tab) else {
+                tell(mut s, if to.starts_with("#") { "The cells this link leads to aren't here." } else { "Redcell opens links to web pages, mail addresses and cells." }, [to])
+                return
+            }
+            if s.doc.sheet(place.tab()).hidden { let _ = s.doc.hide_tab(place.tab(), false) }
+            go_to_tab(mut s, place.tab())
+            s.select_area(place)
+            s.reveal(s.cursor)
+        }
+        .Pin => { s.pin(); return }
         .Panel(p) => { s.panel = if s.panel == p { .None } else { p }; open_form(mut s) }
         .Chart(k) => insert_chart(mut s, k)
         .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })
@@ -228,9 +247,9 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     if !s.is_editing() { cmds.focus(grid_id()) }
 }
 
-priv fn set_page(mut s: State, page: calc.PageSetup) {
+fn set_page(mut s: State, page: calc.PageSetup) {
     let sheet = s.doc.layout(s.tab)
-    sheet.page = page
+    sheet.page = page.clone()
     let _ = s.doc.set_sheet(s.tab, sheet, s.area)
 }
 
@@ -281,19 +300,44 @@ priv fn grow_rows(mut s: State, a: calc.Area, joined: bool) {
     if sheet != s.doc.layout(s.tab) { if s.doc.set_sheet(s.tab, sheet, a) && joined { s.doc.join(2) } }
 }
 
+/// Makes columns wide enough for formatted numbers, which would show as `####`. With `all` false, only
+/// columns that still have the normal width. Joins the change with the one before it.
+fn widen_cols(mut s: State, a: calc.Area, all: bool) {
+    let sheet = s.doc.layout(s.tab)
+    let most: Map<u32, f32> = Map.new()
+    let seen: u64 = 0
+    s.doc.book.each_used(a) { p =>
+        seen += 1
+        if seen > 100_000 || !(s.doc.book.value(p) is .Num(_)) || s.doc.merged(p).cols() > 1 { return }
+        let look = s.doc.style(p)
+        if look.format is .General { return }
+        let w = calc.rough_width(s.doc.shown(p), look.px())
+        if w > (most.get(p.local_col()) ?? 0.0) { most.insert(p.local_col(), w) }
+    }
+    let wider = false
+    for c in calc.Pos.new(0, a.c0).local_col()..=calc.Pos.new(0, a.c1).local_col() {
+        if most.len() == 0 { return }
+        let now = sheet.cols.size(c)
+        let need = (most.get(c) ?? 0.0) + 14.0
+        if need > now && now > 0.0 && (all || now == calc.COL_WIDTH) { sheet.cols.resize(c, c, std.num.min(need, 600.0)); wider = true }
+    }
+    if wider && s.doc.set_sheet(s.tab, sheet, a) { s.doc.join(2) }
+}
+
 /// The filled region around the active cell, or the selection if it has more than one cell.
 fn table_at(s: State) -> calc.Area {
     if s.area.rows() * s.area.cols() > 1 && s.area != s.doc.merged(s.cursor) { return s.doc.used(s.area) ?? s.area }
     s.doc.region(s.cursor)
 }
 
-priv fn sort(mut s: State, down: bool) {
-    let a = table_at(s)
-    let key = s.cursor.col
+priv fn sort(mut s: State, a: calc.Area, key: u32, down: bool) {
     // A first row of plain text over a column of anything else is a header.
     let head = a.rows() > 1 && s.doc.has_header(a)
-    let body = if head { calc.Area { r0: a.r0 + 1, ..a } } else { a }
-    if !s.doc.sort(body, [(key, down)]) { s.note = "Split the merged cells before sorting."; return }
+    sort_rows(mut s, if head { calc.Area { r0: a.r0 + 1, ..a } } else { a }, [(key, down)])
+}
+
+fn sort_rows(mut s: State, body: calc.Area, keys: Vec<(u32, bool)>) {
+    if !s.doc.sort(body, keys) { s.note = "Split the merged cells before sorting."; return }
     let filter = s.doc.layout(s.tab).filter
     if filter is .Some(f) { let _ = s.doc.set_filter(s.tab, .Some(f)) }
 }

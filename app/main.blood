@@ -16,6 +16,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
         if file_argument(args) is .Some(path) { open_path(mut s, path) }
         if after(args, "--show") is .Some(name) { pose(mut s, name) }
         let started = false
+        let written = if s.still { 0 } else { mac.System.dates() }
+        let way = calc.DateWay { first: (written >> 8).to_u8(), mark: if written == 0 { '/' } else { (written & 127).to_u8() } }
         let ticked = clock_now()
         // The menu bar tells this file when someone chose a line, and holds a tick or grey for each.
         let bar_fd: i32 = -1
@@ -36,6 +38,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             shell.every("clock", std.time.seconds(20), .Wake)
             // A look at the open file, for what other programs write to it.
             if s.path.is_some() && !s.still { shell.every("file", std.time.seconds(1), .Wake) }
+            if s.reach.is_some() { shell.every("reach", std.time.millis(5), .Wake) }
             if s.wants_copy() { shell.every("copy", std.time.seconds(5), .Wake) }
         }, { _w, s, mut v => draw(s, mut v) }, update) {
             if !started {
@@ -44,12 +47,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
                 if !s.still { if !s.own.is_empty() { let own = s.own.clone(); start_keeping(mut s, "$own/Recovery") } }
                 if !s.still { bar = bar_menus(s); bar_fd = mac.Bar.install(std.bytes.of_str(bar.spec)) }
             }
+            if s.reach.is_some() { let _ = r.send(mut s, ui.app.MAIN, .Reach, update); r.invalidate_all() }
             if bar_fd >= 0 {
+                s.opened = .None
                 loop {
                     let line = mac.Bar.next()
                     if line < 0 { break }
                     if line.to_u64() < bar.msgs.len() { let _ = r.send(mut s, ui.app.MAIN, bar.msgs[line.to_u64()].clone(), update); r.invalidate_all() }
                 }
+                s.reach = s.opened
                 let now = bar_menus(s)
                 if now.spec != bar.spec { let _ = mac.Bar.install(std.bytes.of_str(now.spec)) }
                 if now.marks != bar.marks { mac.Bar.marks(now.marks) }
@@ -58,6 +64,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
                 if s.dialog.is_none() && s.asks.is_empty() && mac.next_file() is .Some(path) { s.coming = path; leave(mut s, .Coming); r.invalidate_all() }
             }
             if follow_mac(mut s) { r.invalidate_all() }
+            s.doc.way = way
             let now = clock_now()
             // Once a minute is as often as a spreadsheet shows the time change.
             if (now * 1440.0).floor() != (ticked * 1440.0).floor() { ticked = now; s.doc.tick(now); r.invalidate_all() }
@@ -157,14 +164,19 @@ fn pose(mut s: State, name: str) {
         s.more = [calc.Area.of(calc.Pos.on(s.tab, 1, 0), calc.Pos.on(s.tab, 2, 1)), calc.Area.of(calc.Pos.on(s.tab, 8, 0), calc.Pos.on(s.tab, 8, (calc.MAX_COLS - 1).to_u32()))]
         return
     }
+    if name.starts_with("Find ") { s.panel = .Find; s.find.text = name[5..name.len()].clone(); refresh_hits(mut s); return }
+    if name == "Linked" { let p = calc.Pos.on(s.tab, 3, 1); s.select(p, p); return }
     if name.starts_with("Zoom") { s.doc.set_zoom(s.tab, (std.num.parse_u64(name[4..name.len()].clone()) ?? 100).to_u32()); return }
-    let menus: [(str, MenuKind); 9] = [
+    let menus: [(str, MenuKind); 11] = [
         ("Format", .Format)
-        ("Size", .Size), ("Font", .Font), ("Ink", .Ink), ("Fill", .Fill), ("Border", .Border), ("Align", .Align), ("Cell", .Cell), ("Tab", .Tab)
+        ("Size", .Size), ("Font", .Font), ("Ink", .Ink), ("Fill", .Fill), ("Border", .Border), ("Align", .Align), ("Cell", .Cell), ("Tab", .Tab), ("Insert", .Insert), ("Data", .Data)
     ]
     for m in menus { if m.0 == name { s.menu = .Some(MenuAt { kind: m.1, x: 120.0, y: 100.0 }) } }
-    let panels: [(str, Panel); 5] = [("Comment", .Comment), ("Find", .Find), ("Highlight", .Highlight), ("Input", .Input), ("Pivot", .Pivot)]
+    let panels: [(str, Panel); 14] = [("Link", .Link), ("Page", .Page), ("Fill color", .Fill), ("Text color", .Ink), ("Borders", .Border), ("Number", .Number), ("Filter by", .Filter), ("Sort", .Sort), ("Functions", .Functions), ("Comment", .Comment), ("Find", .Find), ("Highlight", .Highlight), ("Input", .Input), ("Pivot", .Pivot)]
     for p in panels { if p.0 == name { s.panel = p.1; open_form(mut s) } }
     if name == "Chart" && !s.sheet().charts.is_empty() { let id = s.sheet().charts[0].id; pick_chart(mut s, .Some(id)); s.panel = .Chart }
+    if name.starts_with("Typing") { s.edit(.Some(name[6..name.len()].clone()), .Quick); return }
+    if name == "Looks" { s.panel = .Highlight; open_form(mut s); s.form.when = 5; s.form.a = "2"; s.form.bold = true; let c = ui.Cmds.new<Msg>(); s.select(calc.Pos.on(s.tab, 1, 2), calc.Pos.on(s.tab, 3, 2)); on_form(mut s, .AddHighlight, mut c) }
+    if name == "Filter" { let c = ui.Cmds.new<Msg>(); run(mut s, .Filter, mut c); open_filter(mut s, s.cursor, 120.0, 150.0) }
     if name == "Unsaved" { let _ = s.doc.type_in(s.cursor, "Changed"); leave(mut s, .Quit) }
 }
