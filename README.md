@@ -17,7 +17,7 @@ A fast, native, open source spreadsheet for macOS, written in [Blood](https://bl
 - **Row and column inserts and deletes**, with every formula following along.
 - **An app window** with a grid, formula bar, tabs, formatting, sorting, filters, undo, and Open and Save.
 - **Files**: opens and saves Excel `.xlsx`, CSV, JSON and its own [plain-text format](docs/format.md), opens Apple Numbers, older Excel `.xls` and LibreOffice `.ods`, and writes PDF and Markdown. It tells you what a format can't hold.
-- **Fast**: opens an Excel file of 100,000 rows in half a second. Apple Numbers takes nine on the same Mac, though it turns the file into its own format. [How we measured](docs/benchmarks.md).
+- **Fast**: opens 100,000 rows in half a second. On the same Mac, Apple Numbers takes one second for its own file and nine for an Excel file, which it converts first. [How we measured](docs/benchmarks.md).
 - **Made for agents too**: a [command line tool and MCP server](docs/agents.md) that read and edit spreadsheets as JSON.
 
 ## Build it
