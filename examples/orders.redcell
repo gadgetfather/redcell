@@ -22,7 +22,7 @@
         {"area": "G2:G6", "accept": "checkbox"}
       ],
       "charts": [
-        {"kind": "column", "title": "Quantity by item", "x": 40, "y": 210, "width": 420, "height": 260, "series": [{"nameFrom": "A1", "values": "A2:A6"}]}
+        {"kind": "column", "title": "Quantity by item", "x": 40, "y": 210, "width": 420, "height": 260, "labels": "A2:A6", "series": [{"nameFrom": "D1", "values": "D2:D6"}]}
       ],
       "cells": {
         "A1": {"value": "Item", "style": 1},

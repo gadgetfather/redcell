@@ -70,7 +70,7 @@ is meant. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026
 | `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
 | `freeze` | | `rows` `columns` |
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
-| `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `title` `stacked` `x` `y` `width` `height` |
+| `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `x` `y` `width` `height` |
 | `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |
 | `highlight` | `range`, `when` | as in [the format](format.md#highlights) |
 | `inputRule` | `range`, `accept` | as in [the format](format.md#input-rules) |
