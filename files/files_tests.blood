@@ -8,7 +8,7 @@ test "Redcell's own format keeps everything" {
     let d = sample()
     let raw = save(d, .Redcell, 0)
     let back = open(raw, "x.redcell")?
-    assert difference(d, back) == .None
+    assert difference(d, back) == ""
     assert back.losses.is_empty()
     // The same document gives the same bytes, so files compare well in git.
     assert text_of(save(back, .Redcell, 0)) == text_of(raw)
@@ -48,4 +48,20 @@ test "Markdown" {
     let _ = d.type_in(calc.Pos.new(1, 0), "a|b")
     let _ = d.type_in(calc.Pos.new(1, 1), "$$5")
     assert text_of(save(d, .Markdown, 0)) == "## Sheet 1\n\n| Item | Cost |\n| --- | ---: |\n| a\\|b | $$5.00 |\n"
+}
+
+/// The sample without its pivot table, which Excel files get as values.
+fn plain_sample() -> calc.Doc {
+    let d = sample()
+    let tabs = d.book.tabs()
+    d.load_sheet(tabs[2], calc.Sheet {})
+    d
+}
+
+test "Excel files keep everything but pivot tables" {
+    let d = plain_sample()
+    let back = open(save(d, .Xlsx, 0), "x.xlsx")?
+    assert difference(d, back) == ""
+    assert back.losses.is_empty()
+    assert xlsx_losses(sample()).len() == 1
 }

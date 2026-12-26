@@ -275,12 +275,16 @@ fn as_content(v: Value) -> Content {
 
 /// Content as it reads after being copied from one place to another.
 fn shifted(d: Doc, c: Content, from: Pos, to: Pos) -> Content {
-    let .Formula(src) = c else { return c.clone() }
+    if c is .Formula(src) { .Formula(copied(src, from, to)) } else { c.clone() }
+}
+
+/// A formula as it reads after it is copied from one cell to another.
+pub fn copied(src: str, from: Pos, to: Pos) -> str {
     let m = Move.Copied {
         rows: to.row.to_i64() - from.row.to_i64()
         cols: to.local_col().to_i64() - from.local_col().to_i64()
     }
-    .Formula(rewrite(src, m, Scope { tabs: [], home: from.tab(), target: to.tab() }))
+    rewrite(src, m, Scope { tabs: [], home: from.tab(), target: to.tab() })
 }
 
 /// Reads tab-separated text into rows.

@@ -1,0 +1,158 @@
+/// Small helpers over the `xml` package: a reader for large parts and a tree for small ones.
+namespace files
+
+/// One element of a small part, with its text joined.
+struct Node { name: str = "", attrs: Vec<(str, str)> = [], kids: Vec<Node> = [], text: str = "" }
+
+fn Node.attr(n: Node, name: str) -> str {
+    for a in n.attrs { if a.0 == name { return a.1.clone() } }
+    ""
+}
+
+fn Node.has(n: Node, name: str) -> bool { n.attrs.any { a => a.0 == name } }
+
+fn Node.num(n: Node, name: str) -> Option<f64> { number_of(n.attr(name)) }
+
+/// An XML boolean: `1`, `true`, `on` or, for a flag that stands without a value, nothing.
+fn Node.flag(n: Node, name: str, missing: bool) -> bool {
+    if !n.has(name) { return missing }
+    let v = n.attr(name)
+    v == "1" || v == "true" || v == "on"
+}
+
+fn Node.kid(n: Node, name: str) -> Option<Node> {
+    for k in n.kids { if k.name == name { return .Some(k.clone()) } }
+    .None
+}
+
+/// The element at the end of a path of names, or an empty one.
+fn Node.at(n: Node, path: str) -> Node {
+    let here = n.clone()
+    for name in path.split("/") { here = here.kid(name) ?? return Node {} }
+    here
+}
+
+fn number_of(s: str) -> Option<f64> {
+    let x = std.num.parse_f64(s.trim()) catch { std.Malformed { .. } => return .None }
+    if x.is_finite() { .Some(x) } else { .None }
+}
+
+/// Reads a part one token at a time.
+struct Reader { scan: xml.Scanner, part: str }
+
+fn Reader.new(data: [u8], part: str) -> Reader {
+    // A cell holds at most 32,767 characters, but a pivot or drawing part can hold more in one token.
+    let scan = xml.Scanner.with_options(xml.Options { max_token_bytes: 1 << 28, reject_duplicate_attrs: false, ..xml.Options.standard() })
+    scan.push(if starts(data, "\u{FEFF}") { data[3..] } else { data })
+    scan.finish()
+    Reader { scan, part: part.clone() }
+}
+
+fn Reader.next(mut r: Reader) -> Option<xml.Token> fails { Error } {
+    let step = r.scan.next() catch { _ => fail Error.Broken("the part ${r.part} is not proper XML") }
+    match step { .Token { token } => .Some(token), _ => .None }
+}
+
+fn Reader.attr(r: Reader, t: xml.Token, name: str) -> Option<str> {
+    if t.attr(r.scan.buffer(), name) is .Some(a) { .Some(a.value(r.scan.buffer())) } else { .None }
+}
+
+/// The local name of a tag.
+fn Reader.name(r: Reader, t: xml.Token) -> str { std.text.from_utf8_lossy(t.local(r.scan.buffer())) }
+
+/// The text up to the end of the element whose start tag was just read, without its markup.
+fn Reader.text(mut r: Reader, tag: xml.Token) -> str fails { Error } {
+    if tag.kind is .EmptyTag { return "" }
+    let out = std.bytes.Bytes.new()
+    let depth: u64 = 1
+    while r.next()? is .Some(t) {
+        match t.kind {
+            .StartTag => depth += 1
+            .EndTag => { depth -= 1; if depth == 0 { break } }
+            .Text => xml.decode_into(t.content(r.scan.buffer()), mut out)
+            .Cdata => out.push_bytes(t.content(r.scan.buffer()))
+            _ => {}
+        }
+    }
+    out.into_str_lossy()
+}
+
+/// The whole element whose start tag was just read.
+fn Reader.node(mut r: Reader, tag: xml.Token, depth: u32) -> Node fails { Error } {
+    if depth > 200 { fail Error.Broken("the part ${r.part} is nested too deeply") }
+    let n = Node { name: r.name(tag) }
+    let it = tag.attrs(r.scan.buffer())
+    while it.next(r.scan.buffer()) is .Some(a) {
+        n.attrs.push((std.text.from_utf8_lossy(a.local(r.scan.buffer())), a.value(r.scan.buffer())))
+    }
+    if tag.kind is .EmptyTag { return n }
+    let text = std.bytes.Bytes.new()
+    while r.next()? is .Some(t) {
+        match t.kind {
+            .StartTag | .EmptyTag => n.kids.push(r.node(t, depth + 1)?)
+            .EndTag => break
+            .Text => xml.decode_into(t.content(r.scan.buffer()), mut text)
+            .Cdata => text.push_bytes(t.content(r.scan.buffer()))
+            _ => {}
+        }
+    }
+    n.text = text.into_str_lossy()
+    n
+}
+
+/// A small part as a tree.
+fn read_tree(data: [u8], part: str) -> Node fails { Error } {
+    let r = Reader.new(data, part)
+    while r.next()? is .Some(t) { if t.kind is .StartTag | .EmptyTag { return r.node(t, 0)? } }
+    fail Error.Broken("the part $part is empty")
+}
+
+/// Office writes characters XML cannot hold as `_x000D_`.
+fn unescape_x(s: str) -> str {
+    if !s.contains("_x") { return s.clone() }
+    let out: str = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if i + 7 <= s.len() && s.byte(i) == '_' && s.byte(i + 1) == 'x' && s.byte(i + 6) == '_' && s.is_char_boundary(i + 6) {
+            if hex_value(s[i + 2..i + 6].clone()) is .Some(c) && (c < 0xD800 || c > 0xDFFF) {
+                if c != 13 { out.push_scalar(c) }
+                i += 7
+                continue
+            }
+        }
+        let c = std.text.decode_char(s, i)
+        out.push(s[i..i + c.len])
+        i += c.len
+    }
+    out
+}
+
+/// Appends text, with what XML cannot hold written Office's way.
+fn put_text(mut out: std.bytes.Bytes, s: str) {
+    let odd = s.contains("_x")
+    if !odd { for i in 0..s.len() { let b = s.byte(i); if b < 32 && b != '\n' && b != '\t' { odd = true; break } } }
+    if !odd { xml.escape_text(mut out, s); return }
+    let clean: str = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32 && b != '\n' && b != '\t' {
+            clean.push(if b < 16 { "_x000" } else { "_x001" })
+            clean.push_byte("0123456789ABCDEF".byte((b % 16).to_u64()) & 127)
+            clean.push_byte('_')
+        } else if b == '_' && i + 1 < s.len() && s.byte(i + 1) == 'x' {
+            clean.push("_x005F_")
+        } else if s.is_char_boundary(i) {
+            let c = std.text.decode_char(s, i)
+            clean.push(s[i..i + c.len])
+        }
+    }
+    xml.escape_text(mut out, clean)
+}
+
+fn put_attr(mut out: std.bytes.Bytes, name: str, v: str) {
+    out.push_byte(' ')
+    out.push_str(name)
+    out.push_str("=\"")
+    xml.escape_attr(mut out, v)
+    out.push_byte('"')
+}

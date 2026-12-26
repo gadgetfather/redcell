@@ -1,2 +1,792 @@
+/// Opens Excel workbooks (Office Open XML).
 namespace files
-pub fn read_xlsx(data: [u8]) -> calc.Doc fails { Error } { fail Error.Unknown }
+
+priv const MAX_PART: u64 = 2_000_000_000
+
+priv fn zip_options(size: u64) -> zip.Options {
+    zip.Options { max_archive_bytes: std.num.max(size, 1), max_entry_bytes: MAX_PART, max_inflated_bytes: 2 * MAX_PART, max_inflate_bytes: MAX_PART, ..zip.Options.default() }
+}
+
+/// A workbook's archive, and what is known about it so far.
+priv struct Pack {
+    zip: zip.Archive
+    opts: zip.Options
+    strings: Vec<str> = []
+    /// Look slots by the file's cell format number.
+    looks: Vec<u32> = []
+    dated: Vec<bool> = []
+    /// Highlight styles by number.
+    marks: Vec<calc.Style> = []
+    theme: Vec<u32> = []
+    names: Map<str, str> = Map.new()
+    since_1904: bool = false
+    /// What the document cannot hold, with how many times it came up.
+    lost: Vec<(str, u64)> = []
+    /// Functions this engine lacks.
+    missing: Vec<str> = []
+}
+
+priv fn Pack.lose(mut p: Pack, what: str) {
+    for i in 0..p.lost.len() { if p.lost[i].0 == what { p.lost[i].1 += 1; return } }
+    p.lost.push((what.clone(), 1))
+}
+
+priv fn Pack.find(p: Pack, path: str) -> Option<u64> {
+    if p.zip.find(path) is .Some(i) { return .Some(i) }
+    // Some writers disagree with themselves about upper case.
+    let want = std.text.ascii_lower_str(path)
+    let list = p.zip.entries()
+    for i in 0..list.len { if std.text.ascii_lower_str(list[i].path) == want { return .Some(i) } }
+    .None
+}
+
+priv fn Pack.bytes(p: Pack, path: str) -> Vec<u8> fails { Error } {
+    let Some(i) = p.find(path) else { fail Error.Broken("the part $path is missing") }
+    p.zip.bytes_at(i, p.opts) catch { _ => fail Error.Broken("the part $path cannot be unpacked") }
+}
+
+priv fn Pack.tree(p: Pack, path: str) -> Node fails { Error } { read_tree(p.bytes(path)?, path)? }
+
+/// Something a part points at.
+priv struct Link { id: str, kind: str, path: str, outside: bool }
+
+/// The links of a part, with the last word of each kind, such as `worksheet`.
+priv fn Pack.links(p: Pack, part: str) -> Vec<Link> fails { Error } {
+    let cut: Option<u64> = if part.contains("/") { .Some(part.rfind("/") ?? 0) } else { .None }
+    let folder: str = if cut is .Some(i) { part[0..i].clone() } else { "" }
+    let name: str = if cut is .Some(i) { part[i + 1..].clone() } else { part.clone() }
+    let path = if folder.is_empty() { "_rels/$name.rels" } else { "$folder/_rels/$name.rels" }
+    let out: Vec<Link> = []
+    if p.find(path).is_none() { return out }
+    for n in p.tree(path)?.kids {
+        let kind = n.attr("Type")
+        let last = kind.split("/")
+        out.push(Link {
+            id: n.attr("Id"), kind: last[last.len() - 1].clone(), path: join_path(folder, n.attr("Target"))
+            outside: n.attr("TargetMode") == "External"
+        })
+    }
+    out
+}
+
+priv fn join_path(folder: str, target: str) -> str {
+    let parts: Vec<str> = []
+    if !target.starts_with("/") { for s in folder.split("/") { if !s.is_empty() { parts.push(s.clone()) } } }
+    for s in target.split("/") {
+        if s == ".." { let _ = parts.try_pop() } else if !s.is_empty() && s != "." { parts.push(s.clone()) }
+    }
+    joined(parts, "/")
+}
+
+fn joined(list: Vec<str>, by: str) -> str {
+    let out: str = ""
+    for i in 0..list.len() { if i > 0 { out.push(by) }; out.push(list[i]) }
+    out
+}
+
+priv fn link_to(links: Vec<Link>, kind: str) -> Option<str> {
+    for l in links { if l.kind == kind && !l.outside { return .Some(l.path.clone()) } }
+    .None
+}
+
+pub fn read_xlsx(data: [u8]) -> calc.Doc fails { Error } {
+    let opts = zip_options(data.len)
+    let archive = zip.Archive.from_bytes_with(data, opts) catch { _ => fail Error.Broken("its container cannot be read") }
+    let p = Pack { zip: archive, opts }
+    if p.find("mimetype").is_some() || p.find("Index/Document.iwa").is_some() || p.find("Index.zip").is_some() { fail Error.Unknown }
+    let main = link_to(p.links("")?, "officeDocument") ?? "xl/workbook.xml"
+    if p.find(main).is_none() { fail Error.Unknown }
+    if main.ends_with(".bin") { fail Error.Unknown }
+    let book = p.tree(main)?
+    let links = p.links(main)?
+    p.since_1904 = book.at("workbookPr").flag("date1904", false)
+    if link_to(links, "vbaProject").is_some() { p.lose("Macros") }
+    if link_to(links, "externalLink").is_some() { p.lose("Links to other workbooks, which keep their last values") }
+    if link_to(links, "theme") is .Some(path) && p.find(path).is_some() { p.theme = read_theme(p.tree(path)?) }
+    let d = calc.Doc.new()
+    if link_to(links, "styles") is .Some(path) && p.find(path).is_some() { read_styles(mut d, mut p, path)? }
+    if link_to(links, "sharedStrings") is .Some(path) && p.find(path).is_some() { read_strings(mut p, path)? }
+    // Tabs first: formulas may name any of them.
+    let parts: Vec<str> = []
+    for n in book.at("sheets").kids {
+        let path: str = ""
+        let sheet = false
+        for l in links { if l.id == n.attr("id") { path = l.path.clone(); sheet = l.kind == "worksheet" } }
+        if !sheet { p.lose(if path.is_empty() { "Sheets whose contents are missing" } else { "Chart, dialog or macro sheets" }); continue }
+        if n.attr("state") == "hidden" || n.attr("state") == "veryHidden" { p.lose("Hidden sheets, which show as ordinary tabs") }
+        if parts.is_empty() { d.book.rename_tab(0, n.attr("name")) } else if d.book.add_tab(n.attr("name")).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} sheets") }
+        parts.push(path)
+    }
+    if parts.is_empty() { fail Error.Broken("it has no sheets") }
+    read_names(mut p, book)
+    for tab in 0..parts.len() { d.load_sheet(tab.to_u32(), calc.Sheet {}) }
+    for tab in 0..parts.len() { read_sheet_part(mut d, mut p, parts[tab].clone(), tab.to_u32())? }
+    let _ = d.book.recalc_all()
+    for tab in 0..parts.len() { d.refilter(tab.to_u32()) }
+    if !p.missing.is_empty() {
+        let list = joined(p.missing, ", ")
+        d.losses.push("Some formulas use things Redcell can't calculate yet ($list). Those cells keep the values they came with.")
+    }
+    for item in p.lost { d.losses.push(if item.1 == 1 { "${item.0}." } else { "${item.0} (${item.1})." }) }
+    d
+}
+
+/// Names that stand for cells or a number are put into formulas directly. Others stay, and the
+/// formulas that use them keep their values.
+priv fn read_names(mut p: Pack, book: Node) {
+    for n in book.at("definedNames").kids {
+        let name = std.text.lower(n.attr("name"))
+        if name.starts_with("_xlnm.") || name.is_empty() || n.has("localSheetId") { continue }
+        let body = n.text.trim()
+        let plain = number_of(body).is_some()
+        if !plain {
+            let area = body.rfind("!") ?? body.len()
+            plain = area < body.len() && !body[0..area].contains(",") && !body.contains("(") && !body.contains("#") && !body.contains("[")
+        }
+        if plain { p.names.insert(name, body.clone()) }
+    }
+}
+
+priv fn read_strings(mut p: Pack, path: str) fails { Error } {
+    let r = Reader.new(p.bytes(path)?, path)
+    while r.next()? is .Some(t) {
+        if !(t.kind is .StartTag | .EmptyTag) || !t.named(r.scan.buffer(), "si") { continue }
+        let (text, mixed) = read_rich(mut r, t)?
+        if mixed { p.lose("Mixed formatting inside a cell's text") }
+        p.strings.push(text)
+    }
+}
+
+/// Text that may come in runs: all of it, and whether the runs look different.
+priv fn read_rich(mut r: Reader, tag: xml.Token) -> (str, bool) fails { Error } {
+    let out: str = ""
+    let runs: u64 = 0
+    let styled = false
+    if tag.kind is .EmptyTag { return (out, false) }
+    let depth: u64 = 1
+    while r.next()? is .Some(t) {
+        match t.kind {
+            .EndTag => { depth -= 1; if depth == 0 { break } }
+            .StartTag => {
+                if t.named(r.scan.buffer(), "t") { out.push(r.text(t)?); continue }
+                // How to pronounce it, not what it says.
+                if t.named(r.scan.buffer(), "rPh") { let _ = r.node(t, 0)?; continue }
+                if t.named(r.scan.buffer(), "rPr") { styled = true; let _ = r.node(t, 0)?; continue }
+                if t.named(r.scan.buffer(), "r") { runs += 1 }
+                depth += 1
+            }
+            _ => {}
+        }
+    }
+    (unescape_x(out), styled && runs > 1)
+}
+
+priv fn read_theme(n: Node) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for k in n.at("themeElements/clrScheme").kids {
+        let c = if k.kids.is_empty() { Node {} } else { k.kids[0].clone() }
+        out.push(hex_value(if c.name == "sysClr" { c.attr("lastClr") } else { c.attr("val") }) ?? 0)
+    }
+    // Files count light before dark; the theme lists dark first.
+    if out.len() >= 4 { out.swap(0, 1); out.swap(2, 3) }
+    out
+}
+
+priv const PALETTE: [u32; 56] = [
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x800000, 0x008000, 0x000080, 0x808000, 0x800080, 0x008080
+    0xC0C0C0, 0x808080, 0x9999FF, 0x993366, 0xFFFFCC, 0xCCFFFF, 0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF, 0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF
+    0x800080, 0x800000, 0x008080, 0x0000FF, 0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF, 0xFF99CC, 0xCC99FF, 0xFFCC99, 0x3366FF, 0x33CCCC
+    0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600, 0x666699, 0x969696, 0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399, 0x333333
+]
+
+/// The color in Excel's old numbered palette.
+fn palette_color(i: u64) -> Option<u32> { if i < 8 { .Some(PALETTE[i]) } else if i < 64 { .Some(PALETTE[i - 8]) } else { .None } }
+
+/// The color an element names, or nothing if it is left to the app.
+priv fn Pack.color(p: Pack, n: Node) -> Option<u32> {
+    if n.flag("auto", false) { return .None }
+    let base: Option<u32> = if n.has("rgb") {
+        let v = n.attr("rgb")
+        if hex_value(v) is .Some(c) { .Some(c & 0xFFFFFF) } else { .None }
+    } else if n.num("theme") is .Some(i) {
+        let k = i.max(0.0).to_u64()
+        if k < p.theme.len() { .Some(p.theme[k]) } else { .None }
+    } else if n.num("indexed") is .Some(i) { palette_color(i.max(0.0).to_u64()) } else { .None }
+    let rgb = base?
+    .Some(tinted(rgb, n.num("tint") ?? 0.0))
+}
+
+/// Lightens a color toward white, or darkens it toward black.
+priv fn tinted(rgb: u32, tint: f64) -> u32 {
+    if tint == 0.0 { return rgb }
+    // Moving only the lightness of a color is the same as mixing in white or black, near enough to
+    // land within a shade of what Excel shows.
+    let t = std.num.clamp(tint, -1.0, 1.0)
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let c = ((rgb >> shift) & 255).to_f64()
+        let x = if t < 0.0 { c * (1.0 + t) } else { c + (255.0 - c) * t }
+        out |= x.round().to_u32() << shift
+    }
+    out
+}
+
+priv fn builtin_code(id: u64) -> str {
+    match id {
+        1 => "0", 2 => "0.00", 3 => "#,##0", 4 => "#,##0.00", 9 => "0%", 10 => "0.00%", 11 => "0.00E+00", 12 => "# ?/?", 13 => "# ??/??"
+        14 => "m/d/yyyy", 15 => "d-mmm-yy", 16 => "d-mmm", 17 => "mmm-yy", 18 => "h:mm AM/PM", 19 => "h:mm:ss AM/PM", 20 => "h:mm"
+        21 => "h:mm:ss", 22 => "m/d/yyyy h:mm", 37 => "#,##0_);(#,##0)", 38 => "#,##0_);[Red](#,##0)", 39 => "#,##0.00_);(#,##0.00)"
+        40 => "#,##0.00_);[Red](#,##0.00)", 41 => "_(* #,##0_);_(* (#,##0);_(* \"-\"_);_(@_)"
+        42 => "_($$* #,##0_);_($$* (#,##0);_($$* \"-\"_);_(@_)", 43 => "_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)"
+        44 => "_($$* #,##0.00_);_($$* (#,##0.00);_($$* \"-\"??_);_(@_)", 45 => "mm:ss", 46 => "[h]:mm:ss", 47 => "mm:ss.0", 48 => "##0.0E+0", 49 => "@"
+        _ => "General"
+    }
+}
+
+/// Puts what a `font`, `fill` or `border` element says into a style.
+priv fn Pack.font(p: Pack, mut s: calc.Style, n: Node) {
+    if n.kid("b") is .Some(k) { s.bold = k.flag("val", true) }
+    if n.kid("i") is .Some(k) { s.italic = k.flag("val", true) }
+    if n.kid("strike") is .Some(k) { s.strike = k.flag("val", true) }
+    if n.kid("u") is .Some(k) { s.underline = k.attr("val") != "none" }
+    if n.kid("color") is .Some(k) {
+        // The theme's own text color follows light and dark.
+        if k.attr("theme") != "1" || k.has("tint") { s.ink = p.color(k) }
+        if s.ink == .Some(0) { s.ink = .None }
+    }
+}
+
+priv fn Pack.border(mut p: Pack, mut s: calc.Style, n: Node) {
+    for side in ["top", "right", "bottom", "left"] {
+        let Some(k) = n.kid(side) else { continue }
+        let kind = k.attr("style")
+        if kind.is_empty() || kind == "none" { continue }
+        if kind != "thin" && kind != "hair" { p.lose("Thick, double or dashed borders, which show as thin lines") }
+        let c = p.color(k.at("color")) ?? 0
+        match side { "top" => { s.top = .Some(c) }, "right" => { s.right = .Some(c) }, "bottom" => { s.bottom = .Some(c) }, _ => { s.left = .Some(c) } }
+    }
+    if n.flag("diagonalUp", false) || n.flag("diagonalDown", false) { p.lose("Diagonal borders") }
+}
+
+priv fn read_styles(mut d: calc.Doc, mut p: Pack, path: str) fails { Error } {
+    let root = p.tree(path)?
+    let codes: Map<u64, str> = Map.new()
+    for n in root.at("numFmts").kids { codes.insert((n.num("numFmtId") ?? 0.0).max(0.0).to_u64(), n.attr("formatCode")) }
+    let fonts = root.at("fonts").kids.clone()
+    let fills = root.at("fills").kids.clone()
+    let borders = root.at("borders").kids.clone()
+    let normal_size: f64 = 11.0
+    let normal_font: str = ""
+    if !fonts.is_empty() { normal_size = fonts[0].at("sz").num("val") ?? 11.0; normal_font = fonts[0].at("name").attr("val") }
+    for x in root.at("cellXfs").kids {
+        let s = calc.Style {}
+        let font = (x.num("fontId") ?? 0.0).max(0.0).to_u64()
+        if font < fonts.len() {
+            p.font(mut s, fonts[font])
+            let size = fonts[font].at("sz").num("val") ?? normal_size
+            if size != normal_size { s.size = std.num.clamp(size.round(), 1.0, 400.0).to_u32() }
+            let name = fonts[font].at("name").attr("val")
+            if name != normal_font && !name.is_empty() { s.font = d.book.font_of(name) }
+        }
+        let fill = (x.num("fillId") ?? 0.0).max(0.0).to_u64()
+        if fill < fills.len() {
+            let f = fills[fill].at("patternFill")
+            let kind = f.attr("patternType")
+            if kind == "solid" { s.fill = p.color(f.at("fgColor")) } else if !kind.is_empty() && kind != "none" && fill > 1 {
+                p.lose("Pattern fills, which show as a plain color")
+                s.fill = p.color(f.at("fgColor"))
+            }
+            if fills[fill].kid("gradientFill") is .Some(g) {
+                p.lose("Gradient fills, which show as a plain color")
+                if g.kid("stop") is .Some(stop) { s.fill = p.color(stop.at("color")) }
+            }
+        }
+        let border = (x.num("borderId") ?? 0.0).max(0.0).to_u64()
+        if border < borders.len() { p.border(mut s, borders[border]) }
+        let id = (x.num("numFmtId") ?? 0.0).max(0.0).to_u64()
+        apply_code(mut d.book, mut s, codes.get(id) ?? builtin_code(id))
+        if x.kid("alignment") is .Some(a) {
+            s.wrap = a.flag("wrapText", false)
+            match a.attr("horizontal") {
+                "left" => { s.align = .Left }
+                "center" | "centerContinuous" => { s.align = .Center }
+                "right" => { s.align = .Right }
+                "fill" | "justify" | "distributed" => p.lose("Justified or repeated text")
+                _ => {}
+            }
+            match a.attr("vertical") {
+                "top" => { s.valign = .Top }, "center" => { s.valign = .Middle }, "bottom" => { s.valign = .Bottom }
+                _ => {}
+            }
+            if (a.num("textRotation") ?? 0.0) != 0.0 { p.lose("Rotated text, which shows upright") }
+            if (a.num("indent") ?? 0.0) != 0.0 { p.lose("Indents") }
+        }
+        p.looks.push(d.book.look_of(s))
+        p.dated.push(d.book.is_dated(s))
+    }
+    for x in root.at("dxfs").kids {
+        let s = calc.Style {}
+        p.font(mut s, x.at("font"))
+        let f = x.at("fill/patternFill")
+        // A highlight's solid color is, oddly, the background one.
+        s.fill = p.color(f.at("bgColor"))
+        if s.fill.is_none() && f.attr("patternType") == "solid" { s.fill = p.color(f.at("fgColor")) }
+        p.marks.push(s)
+    }
+}
+
+/// Column widths count characters of the normal font, 7 points each here, and row heights count
+/// points of 1/72 inch.
+priv const CHAR_WIDTH: f64 = 7.0
+priv const PER_POINT: f64 = 4.0 / 3.0
+
+/// Which rows a file hides, and why is not said.
+priv struct Rows { lines: Vec<calc.Line> = [], looks: Vec<(u32, u32)> = [] }
+
+priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails { Error } {
+    let r = Reader.new(p.bytes(path)?, path)
+    let s = calc.Sheet {}
+    s.rows.normal = 20.0
+    s.cols.normal = 64.0
+    let rows = Rows {}
+    let filter: Option<Node> = .None
+    let marks: Vec<(f64, Node)> = []
+    let drawings: Vec<str> = []
+    let links = p.links(path)?
+    // The first tag is the sheet itself.
+    let _ = r.next()?
+    while r.next()? is .Some(t) {
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        match r.name(t) {
+            "worksheet" => {}
+            "sheetData" => if t.kind is .StartTag { read_cells(mut d, mut p, mut r, mut rows, tab, s.rows.normal)? }
+            "sheetViews" => {
+                let pane = r.node(t, 0)?.at("sheetView/pane")
+                if pane.attr("state") == "frozen" || pane.attr("state") == "frozenSplit" {
+                    s.frozen_cols = std.num.clamp(pane.num("xSplit") ?? 0.0, 0.0, 1000.0).to_u32()
+                    s.frozen_rows = std.num.clamp(pane.num("ySplit") ?? 0.0, 0.0, 1000.0).to_u32()
+                }
+            }
+            "sheetFormatPr" => {
+                let n = r.node(t, 0)?
+                if n.num("defaultRowHeight") is .Some(h) && h > 0.0 { s.rows.normal = std.num.clamp(h * PER_POINT, 1.0, 5000.0).to_f32() }
+                if n.num("defaultColWidth") is .Some(w) && w > 0.0 { s.cols.normal = std.num.clamp(w * CHAR_WIDTH, 1.0, 5000.0).round().to_f32() }
+            }
+            "cols" => {
+                let lines: Vec<calc.Line> = []
+                for c in r.node(t, 0)?.kids {
+                    let from = std.num.clamp(c.num("min") ?? 1.0, 1.0, 16384.0).to_u32() - 1
+                    let to = std.num.clamp(c.num("max") ?? 1.0, 1.0, 16384.0).to_u32() - 1
+                    let size = std.num.clamp((c.num("width") ?? 0.0) * CHAR_WIDTH, 0.0, 5000.0).round().to_f32()
+                    let slot = p.look((c.num("style") ?? 0.0).max(0.0).to_u64())
+                    if from == 0 && to == 16383 && slot == 0 && !c.flag("hidden", false) && size > 0.0 { s.cols.normal = size; continue }
+                    if (c.num("outlineLevel") ?? 0.0) > 0.0 { p.lose("Grouped rows or columns, which show ungrouped") }
+                    for ix in from..=to {
+                        if !lines.is_empty() && lines[lines.len() - 1].ix >= ix { continue }
+                        lines.push(calc.Line { ix, size: if size == s.cols.normal { 0.0 } else { size }, hidden: c.flag("hidden", false) })
+                        if slot != 0 { s.col_looks.push((ix, slot)) }
+                    }
+                }
+                s.cols.put(lines)
+            }
+            "mergeCells" => for m in r.node(t, 0)?.kids {
+                if d.area_from(m.attr("ref"), tab) is .Some(a) && a.rows() * a.cols() > 1 { s.merges.push(a) }
+            }
+            "autoFilter" => filter = .Some(r.node(t, 0)?)
+            "conditionalFormatting" => {
+                let n = r.node(t, 0)?
+                for k in n.kids {
+                    if k.name != "cfRule" { continue }
+                    let rule = k.clone()
+                    rule.attrs.push(("sqref", n.attr("sqref")))
+                    marks.push((k.num("priority") ?? 0.0, rule))
+                }
+            }
+            "dataValidations" => for v in r.node(t, 0)?.kids { read_validation(d, mut p, mut s, v, tab) }
+            "drawing" => { let id = r.attr(t, "id") ?? ""; for l in links { if l.id == id { drawings.push(l.path.clone()) } } }
+            "hyperlinks" => for _k in r.node(t, 0)?.kids { p.lose("Links on cells") }
+            "sheetProtection" => { let _ = r.node(t, 0)?; p.lose("Sheet protection") }
+            "extLst" => {
+                let n = r.node(t, 0)?
+                for e in n.kids { for k in e.kids {
+                    if k.name == "sparklineGroups" { p.lose("Sparklines") }
+                    if k.name == "conditionalFormattings" { p.lose("Highlighting rules of newer kinds") }
+                    if k.name == "slicerList" { p.lose("Slicers") }
+                    if k.name == "dataValidations" { for v in k.kids { read_validation(d, mut p, mut s, v, tab) } }
+                } }
+            }
+            _ => if t.kind is .StartTag { let _ = r.node(t, 0)? }
+        }
+    }
+    for l in links {
+        match l.kind {
+            "comments" => p.lose("Comments")
+            "table" => p.lose("Table styles")
+            "pivotTable" => p.lose("Pivot tables, which keep their values")
+            "threadedComment" | "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
+            _ => p.lose("Embedded objects")
+        }
+    }
+    s.rows.put(rows.lines)
+    // The first rule that covers a cell wins in the file, and the last one here.
+    s.inputs.reverse()
+    // A later rule wins here; in the file, a lower priority number does.
+    marks.sort_by({ a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } })
+    for m in marks { read_mark(d, mut p, mut s, m.1, tab) }
+    d.load_sheet(tab, s)
+    fill_rows(mut d, rows.looks, tab)
+    if filter is .Some(f) { read_filter(mut d, f, tab); d.refilter(tab) }
+    for path in drawings { read_drawing(mut d, mut p, path, tab)? }
+}
+
+/// Styles the blank cells of rows that have a style of their own, as far as the sheet reaches.
+priv fn fill_rows(mut d: calc.Doc, looks: Vec<(u32, u32)>, tab: u32) {
+    if looks.is_empty() { return }
+    let (_, cols) = d.book.extent(tab)
+    for item in looks {
+        for c in 0..std.num.min(cols, 256) {
+            let at = calc.Pos.on(tab, item.0, c.to_u32())
+            if d.book.is_blank(at) && d.book.look(at) == 0 { d.book.set_look(at, item.1) }
+        }
+    }
+}
+
+priv fn Pack.look(p: Pack, i: u64) -> u32 { if i < p.looks.len() { p.looks[i] } else { 0 } }
+
+priv fn small(s: [u8]) -> Option<u64> {
+    if s.len == 0 || s.len > 9 { return .None }
+    let n: u64 = 0
+    for b in s { if b < '0' || b > '9' { return .None }; n = n * 10 + (b - '0').to_u64() }
+    .Some(n)
+}
+
+priv fn read_cells(mut d: calc.Doc, mut p: Pack, mut r: Reader, mut rows: Rows, tab: u32, normal: f32) fails { Error } {
+    let row: u32 = 0
+    let col: u32 = 0
+    let next_row: u32 = 0
+    // Formulas that later cells copy, by number, with the cell they were written for.
+    let shared: Map<u64, (calc.Pos, str)> = Map.new()
+    while r.next()? is .Some(t) {
+        if t.kind is .EndTag { if t.named(r.scan.buffer(), "sheetData") { return }; continue }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        if t.named(r.scan.buffer(), "row") {
+            row = next_row
+            if t.attr(r.scan.buffer(), "r") is .Some(a) && small(a.raw_value(r.scan.buffer())) is .Some(n) && n > 0 { row = (n - 1).to_u32() }
+            if row.to_u64() >= calc.MAX_ROWS { fail Error.Broken("it has a row past the last one") }
+            next_row = row + 1
+            col = 0
+            let line = calc.Line { ix: row }
+            if r.attr(t, "ht") is .Some(h) {
+                let size = std.num.clamp((number_of(h) ?? 0.0) * PER_POINT, 0.0, 5000.0).to_f32()
+                if (size - normal).abs() > 0.01 { line.size = size }
+            }
+            let hidden = r.attr(t, "hidden") ?? "0"
+            line.hidden = hidden == "1" || hidden == "true"
+            if line.hidden || line.size > 0.0 {
+                if rows.lines.is_empty() || rows.lines[rows.lines.len() - 1].ix < row { rows.lines.push(line) }
+            }
+            if t.attr(r.scan.buffer(), "s") is .Some(a) && small(a.raw_value(r.scan.buffer())) is .Some(n) && p.look(n) != 0 { rows.looks.push((row, p.look(n))) }
+            if t.attr(r.scan.buffer(), "outlineLevel").is_some() { p.lose("Grouped rows or columns, which show ungrouped") }
+            continue
+        }
+        if !t.named(r.scan.buffer(), "c") { continue }
+        if t.attr(r.scan.buffer(), "r") is .Some(a) && calc.scan_ref(a.raw_value(r.scan.buffer()), 0, false) is .Some(at) {
+            col = at.col
+            if at.row is .Some(n) { row = n }
+        }
+        if col.to_u64() >= calc.MAX_COLS { fail Error.Broken("it has a column past the last one") }
+        let pos = calc.Pos.on(tab, row, col)
+        col += 1
+        let style: u64 = 0
+        if t.attr(r.scan.buffer(), "s") is .Some(a) { style = small(a.raw_value(r.scan.buffer())) ?? 0 }
+        let kind: str = r.attr(t, "t") ?? "n"
+        if p.look(style) != 0 { d.book.set_look(pos, p.look(style)) }
+        if t.kind is .EmptyTag { continue }
+        read_cell(mut d, mut p, mut r, mut shared, pos, kind, style < p.dated.len() && p.dated[style])?
+    }
+}
+
+/// Reads one cell, up to its end tag.
+priv fn read_cell(
+    mut d: calc.Doc, mut p: Pack, mut r: Reader, mut shared: Map<u64, (calc.Pos, str)>, pos: calc.Pos, kind: str, dated: bool,
+) fails { Error } {
+    let raw: str = ""
+    let text: Option<str> = .None
+    let formula: Option<str> = .None
+    while r.next()? is .Some(t) {
+        if t.kind is .EndTag { break }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        if t.named(r.scan.buffer(), "v") { raw = r.text(t)?; continue }
+        if t.named(r.scan.buffer(), "is") {
+            let (body, mixed) = read_rich(mut r, t)?
+            if mixed { p.lose("Mixed formatting inside a cell's text") }
+            text = .Some(body)
+            continue
+        }
+        if t.named(r.scan.buffer(), "f") {
+            let how = r.attr(t, "t") ?? ""
+            let group = (number_of(r.attr(t, "si") ?? "") ?? 0.0).max(0.0).to_u64()
+            let src = r.text(t)?
+            if how == "array" || how == "dataTable" {
+                p.lose("Array formulas, which keep their values")
+            } else if !src.trim().is_empty() {
+                let full = from_file(src, p.names)
+                if how == "shared" { shared.insert(group, (pos, full.clone())) }
+                formula = .Some(full)
+            } else if how == "shared" && shared.lookup(group) is .Some(first) {
+                formula = .Some(calc.copied(first.1, first.0, pos))
+            }
+            continue
+        }
+        if t.kind is .StartTag { let _ = r.node(t, 0)? }
+    }
+    let value: calc.Value = match kind {
+        "s" => { let i = small(std.bytes.of_str(raw.trim())) ?? 0; if i < p.strings.len() { .Text(p.strings[i].clone()) } else { .Empty } }
+        "str" => .Text(unescape_x(raw))
+        "inlineStr" => .Text(text ?? "")
+        "b" => .Bool(raw.trim() == "1" || raw.trim() == "true")
+        "e" => .Err(error_named(raw.trim()))
+        "d" => { let t = calc.parse_input(raw.trim().replace("Z", "")); if t.content is .Num(x) { .Num(x) } else { .Text(raw.clone()) } }
+        _ => if number_of(raw) is .Some(x) { .Num(if dated && p.since_1904 { x + 1462.0 } else { x }) } else { .Empty }
+    }
+    if formula is .Some(src) {
+        if !d.book.put_imported(pos, src, value) { note_missing(mut p, src) }
+        return
+    }
+    match value {
+        .Num(x) => d.book.put(pos, .Num(x))
+        .Bool(b) => d.book.put(pos, .Bool(b))
+        .Text(t) => if !t.is_empty() { d.book.put(pos, .Text(t.clone())) }
+        // An error typed as a value: a formula that answers the same.
+        .Err(e) => { let _ = d.book.put_imported(pos, "=${e.text()}", value) }
+        _ => {}
+    }
+}
+
+fn error_named(t: str) -> calc.Error {
+    match t { "#DIV/0!" => .Div0, "#REF!" => .Ref, "#NAME?" => .Name, "#NUM!" => .Num, "#N/A" => .NotAvailable, "#NULL!" => .Value, _ => .Value }
+}
+
+/// Remembers the functions in a formula that this engine lacks.
+priv fn note_missing(mut p: Pack, src: str) {
+    let found: Vec<str> = []
+    let _ = map_words(src, { word, next =>
+        let up = std.text.ascii_upper_str(word)
+        if next == '(' && !calc.FUNCTIONS.any({ f => f.name == up }) { found.push(up) }
+        .None
+    })
+    if found.is_empty() { found.push("a kind of reference") }
+    for f in found { if p.missing.len() < 12 && !p.missing.any({ m => m == f }) { p.missing.push(f.clone()) } }
+}
+
+/// The areas in a list separated by spaces.
+priv fn areas(d: calc.Doc, list: str, tab: u32) -> Vec<calc.Area> {
+    let out: Vec<calc.Area> = []
+    for t in list.split(" ") { if d.area_from(t, tab) is .Some(a) { out.push(a) } }
+    out
+}
+
+/// A constant in a rule: a number, or text in quotes.
+priv fn constant(s: str) -> Option<calc.Content> {
+    let t = s.trim()
+    if number_of(t) is .Some(x) { return .Some(.Num(x)) }
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+        let inner: str = t[1..t.len() - 1].clone()
+        return .Some(.Text(inner.replace("\"\"", "\"")))
+    }
+    .None
+}
+
+priv fn read_mark(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
+    let args: Vec<str> = []
+    for k in n.kids { if k.name == "formula" { args.push(k.text.clone()) } }
+    let first: Option<calc.Content> = if args.is_empty() { .None } else { constant(args[0]) }
+    let when: Option<calc.When> = match n.attr("type") {
+        "cellIs" => match first {
+            .Some(.Num(x)) => match n.attr("operator") {
+                "greaterThan" => .Some(.Greater(x)), "lessThan" => .Some(.Less(x))
+                "greaterThanOrEqual" => .Some(.AtLeast(x)), "lessThanOrEqual" => .Some(.AtMost(x))
+                "equal" => .Some(.Equal(calc.Content.Num(x).input())), "notEqual" => .Some(.NotEqual(calc.Content.Num(x).input()))
+                "between" => if args.len() > 1 && constant(args[1]) is .Some(.Num(y)) { .Some(.Between(std.num.min(x, y), std.num.max(x, y))) } else { .None }
+                _ => .None
+            }
+            .Some(.Text(t)) => match n.attr("operator") { "equal" => .Some(.Equal(t.clone())), "notEqual" => .Some(.NotEqual(t.clone())), _ => .None }
+            _ => .None
+        }
+        "containsText" => .Some(.Contains(n.attr("text")))
+        "containsBlanks" => .Some(.Blank)
+        "notContainsBlanks" => .Some(.NotBlank)
+        "duplicateValues" => .Some(.Duplicate)
+        "colorScale" => {
+            let colors: Vec<u32> = []
+            for k in n.at("colorScale").kids { if k.name == "color" { colors.push(p.color(k) ?? 0xFFFFFF) } }
+            if colors.len() > 2 { p.lose("The middle color of three-color scales") }
+            if colors.len() >= 2 { .Some(.Scale { low: colors[0], high: colors[colors.len() - 1] }) } else { .None }
+        }
+        _ => .None
+    }
+    let Some(w) = when else { p.lose("Highlighting rules of other kinds"); return }
+    let style = calc.Style {}
+    if n.num("dxfId") is .Some(i) { let k = i.max(0.0).to_u64(); if k < p.marks.len() { style = p.marks[k] } }
+    for area in areas(d, n.attr("sqref"), tab) {
+        s.highlights.push(calc.Highlight { area, when: w.clone(), fill: style.fill, ink: style.ink, bold: style.bold })
+    }
+}
+
+priv fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
+    // Newer files wrap the formula and the places in elements of their own.
+    let one = n.at("formula1")
+    let two = n.at("formula2")
+    let a: str = if one.kids.is_empty() { one.text.clone() } else { one.kids[0].text.clone() }
+    let b: str = if two.kids.is_empty() { two.text.clone() } else { two.kids[0].text.clone() }
+    let op = if n.has("operator") { n.attr("operator") } else { "between" }
+    let accept: Option<calc.Accept> = match n.attr("type") {
+        "list" => {
+            if constant(a) is .Some(.Text(list)) {
+                if std.text.ascii_upper_str(list) == "TRUE,FALSE" { .Some(.Checkbox) } else {
+                    let items: Vec<str> = []
+                    for t in list.split(",") { items.push(t.trim().clone()) }
+                    .Some(.OneOf(items))
+                }
+            } else if d.area_from(p.names.lookup(std.text.lower(a.trim())) ?? a.trim().clone(), tab) is .Some(from) { .Some(.OneIn(from)) } else { .None }
+        }
+        "whole" | "decimal" => {
+            let whole = n.attr("type") == "whole"
+            match op {
+                "between" => if number_of(a) is .Some(x) && number_of(b) is .Some(y) { .Some(.Number { min: .Some(x), max: .Some(y), whole }) } else { .None }
+                "greaterThanOrEqual" => if number_of(a) is .Some(x) { .Some(.Number { min: .Some(x), max: .None, whole }) } else { .None }
+                "lessThanOrEqual" => if number_of(a) is .Some(x) { .Some(.Number { min: .None, max: .Some(x), whole }) } else { .None }
+                "greaterThan" => if whole && number_of(a) is .Some(x) { .Some(.Number { min: .Some(x + 1.0), max: .None, whole }) } else { .None }
+                "lessThan" => if whole && number_of(a) is .Some(x) { .Some(.Number { min: .None, max: .Some(x - 1.0), whole }) } else { .None }
+                _ => .None
+            }
+        }
+        "date" => {
+            if !((op == "between" && number_of(a) == .Some(0.0) && number_of(b) == .Some(calc.LAST_DATE)) || (op == "greaterThanOrEqual" && (number_of(a) ?? 9.0) <= 1.0)) {
+                p.lose("Limits on which dates a cell takes")
+            }
+            .Some(.Date)
+        }
+        "none" | "" => return
+        _ => .None
+    }
+    let Some(rule) = accept else { p.lose("Input rules of other kinds"); return }
+    let places = if n.has("sqref") { n.attr("sqref") } else { n.at("sqref").text }
+    for area in areas(d, places, tab) { s.inputs.push(calc.InputRule { area, accept: rule.clone(), message: n.attr("error") }) }
+}
+
+/// The file lists the texts a filter shows. Redcell keeps those it hides, so new rows show.
+priv fn read_filter(mut d: calc.Doc, n: Node, tab: u32) {
+    let Some(area) = d.area_from(n.attr("ref"), tab) else { return }
+    let s = d.layout(tab)
+    let f = calc.Filter { area }
+    let used = d.used(area) ?? area
+    for c in n.kids {
+        if c.name != "filterColumn" { continue }
+        let col = area.c0 + (c.num("colId") ?? 0.0).max(0.0).to_u32()
+        if col > area.c1 { continue }
+        let hidden: Vec<str> = []
+        if c.kid("filters") is .Some(list) && !list.kids.any({ k => k.name != "filter" }) {
+            let shown: Set<str> = Set.new()
+            for k in list.kids { let _ = shown.insert(std.text.lower(k.attr("val"))) }
+            for t in d.filter_texts(f, col) { if !(if t.is_empty() { list.flag("blank", false) } else { shown.contains(std.text.lower(t)) }) { hidden.push(t.clone()) } }
+        } else {
+            // Any other condition: what shows only in rows that the file hides.
+            let kept: Set<str> = Set.new()
+            for r in used.r0 + 1..used.r1 + 1 { if !s.rows.line(r).hidden { let _ = kept.insert(d.shown(calc.Pos.new(r, col))) } }
+            for t in d.filter_texts(f, col) { if !kept.contains(t) { hidden.push(t.clone()) } }
+        }
+        if !hidden.is_empty() { f.hidden.push((col, hidden)) }
+    }
+    if !f.hidden.is_empty() {
+        let lines: Vec<calc.Line> = []
+        for l in s.rows.lines() { if l.hidden && l.ix > area.r0 && l.ix <= area.r1 { lines.push(calc.Line { hidden: false, ..l }) } }
+        s.rows.put(lines)
+    }
+    s.filter = .Some(f)
+    d.load_sheet(tab, s)
+}
+
+priv const EMU: f64 = 9525.0
+
+/// A corner of a drawing, in points from the first cell.
+priv fn corner_at(s: calc.Sheet, n: Node) -> (f64, f64) {
+    let col = std.num.clamp(number_of(n.at("col").text) ?? 0.0, 0.0, 16383.0).to_u32()
+    let row = std.num.clamp(number_of(n.at("row").text) ?? 0.0, 0.0, 1048575.0).to_u32()
+    (s.cols.start(col) + (number_of(n.at("colOff").text) ?? 0.0) / EMU, s.rows.start(row) + (number_of(n.at("rowOff").text) ?? 0.0) / EMU)
+}
+
+priv fn read_drawing(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails { Error } {
+    if p.find(path).is_none() { return }
+    let root = p.tree(path)?
+    let links = p.links(path)?
+    let s = d.layout(tab)
+    for a in root.kids {
+        let frame = a.at("graphicFrame/graphic/graphicData/chart")
+        if frame.name.is_empty() {
+            for k in a.kids { match k.name {
+                "pic" => p.lose("Pictures")
+                "sp" | "grpSp" | "cxnSp" | "AlternateContent" | "graphicFrame" => p.lose("Shapes and other drawings")
+                _ => {}
+            } }
+            continue
+        }
+        let (x, y) = if a.name == "absoluteAnchor" { ((a.at("pos").num("x") ?? 0.0) / EMU, (a.at("pos").num("y") ?? 0.0) / EMU) } else { corner_at(s, a.at("from")) }
+        let (w, h) = if a.name == "twoCellAnchor" { let (x2, y2) = corner_at(s, a.at("to")); (x2 - x, y2 - y) } else { ((a.at("ext").num("cx") ?? 0.0) / EMU, (a.at("ext").num("cy") ?? 0.0) / EMU) }
+        for l in links {
+            if l.id != frame.attr("id") || p.find(l.path).is_none() { continue }
+            if read_chart(d, mut p, p.tree(l.path)?, tab) is .Some(c) {
+                s.charts.push(calc.Chart {
+                    id: s.charts.len().to_u32() + 1, x: x.max(0.0), y: y.max(0.0)
+                    w: std.num.clamp(w, 80.0, 5000.0), h: std.num.clamp(h, 60.0, 5000.0), ..c
+                })
+            } else { p.lose("Charts of other kinds") }
+        }
+    }
+    d.load_sheet(tab, s)
+}
+
+/// All the text in an element, in order.
+priv fn deep_text(n: Node) -> str {
+    let out = if n.name == "t" || n.name == "v" { n.text.clone() } else { "" }
+    for k in n.kids { out.push(deep_text(k)) }
+    out
+}
+
+priv fn read_chart(d: calc.Doc, mut p: Pack, root: Node, tab: u32) -> Option<calc.Chart> {
+    let chart = root.at("chart")
+    let out: Option<calc.Chart> = .None
+    for plot in chart.at("plotArea").kids {
+        let kind: calc.ChartKind = match plot.name {
+            "barChart" | "bar3DChart" => if plot.at("barDir").attr("val") == "bar" { .Bar } else { .Column }
+            "lineChart" | "line3DChart" => .Line
+            "areaChart" | "area3DChart" => .Area
+            "pieChart" | "pie3DChart" | "doughnutChart" => .Pie
+            "scatterChart" => .Scatter
+            "layout" | "catAx" | "valAx" | "dateAx" | "serAx" | "spPr" | "dTable" | "extLst" | "txPr" => continue
+            _ => return .None
+        }
+        if plot.name.contains("3D") || plot.name == "doughnutChart" { p.lose("3D and ring charts, which show as flat ones") }
+        if out.is_some() { p.lose("Charts that mix two kinds, which show only the first"); break }
+        let grouping = plot.at("grouping").attr("val")
+        let c = calc.Chart { id: 0, kind, title: deep_text(chart.at("title")), stacked: grouping == "stacked" || grouping == "percentStacked" }
+        for s in plot.kids {
+            if s.name != "ser" { continue }
+            let values = s.at(if kind is .Scatter { "yVal" } else { "val" })
+            let Some(area) = d.area_from(deep_ref(values), tab) else { p.lose("Chart series that don't come from cells"); continue }
+            let name = s.at("tx")
+            let name_at = d.area_from(deep_ref(name), tab)
+            c.series.push(calc.Series { name: if name_at.is_some() { "" } else { deep_text(name) }, name_at, values: area })
+            if c.labels.is_none() { c.labels = d.area_from(deep_ref(s.at(if kind is .Scatter { "xVal" } else { "cat" })), tab) }
+        }
+        if !c.series.is_empty() { out = .Some(c) }
+    }
+    out
+}
+
+/// The cells a chart element reads from.
+priv fn deep_ref(n: Node) -> str {
+    if n.name == "f" { return n.text.trim().clone() }
+    for k in n.kids { let t = deep_ref(k); if !t.is_empty() { return t } }
+    ""
+}
