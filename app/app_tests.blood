@@ -367,3 +367,13 @@ test "VoiceOver can press a sheet's tab" {
     h.send(.Activate { id: ui.key("root").child("page").child("tabs").child("tab").index(0) })
     assert h.s.tab == 0
 }
+
+test "a field that the menu bar opens is reached once" {
+    let h = Hand.new([])
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Find), mut cmds)
+    assert h.s.opened == .Some(panel_field("find"))
+    h.s.reach = h.s.opened
+    update(mut h.s, .Reach, mut cmds)
+    assert h.s.reach.is_none()
+}

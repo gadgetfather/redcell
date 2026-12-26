@@ -38,6 +38,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             shell.every("clock", std.time.seconds(20), .Wake)
             // A look at the open file, for what other programs write to it.
             if s.path.is_some() && !s.still { shell.every("file", std.time.seconds(1), .Wake) }
+            if s.reach.is_some() { shell.every("reach", std.time.millis(5), .Wake) }
             if s.wants_copy() { shell.every("copy", std.time.seconds(5), .Wake) }
         }, { _w, s, mut v => draw(s, mut v) }, update) {
             if !started {
@@ -46,12 +47,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
                 if !s.still { if !s.own.is_empty() { let own = s.own.clone(); start_keeping(mut s, "$own/Recovery") } }
                 if !s.still { bar = bar_menus(s); bar_fd = mac.Bar.install(std.bytes.of_str(bar.spec)) }
             }
+            if s.reach.is_some() { let _ = r.send(mut s, ui.app.MAIN, .Reach, update); r.invalidate_all() }
             if bar_fd >= 0 {
+                s.opened = .None
                 loop {
                     let line = mac.Bar.next()
                     if line < 0 { break }
                     if line.to_u64() < bar.msgs.len() { let _ = r.send(mut s, ui.app.MAIN, bar.msgs[line.to_u64()].clone(), update); r.invalidate_all() }
                 }
+                s.reach = s.opened
                 let now = bar_menus(s)
                 if now.spec != bar.spec { let _ = mac.Bar.install(std.bytes.of_str(now.spec)) }
                 if now.marks != bar.marks { mac.Bar.marks(now.marks) }

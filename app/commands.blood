@@ -95,7 +95,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Clear => { let _ = s.doc.clear(a) }
         .ClearAll => { let n = s.doc.edits(); let _ = s.doc.drop_links(a); let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, s.pen); if s.doc.edits() > n + 1 { s.doc.join(s.doc.edits() - n) } }
         .SelectAll => s.select_area(calc.Area.all(tab))
-        .Find => if s.panel is .Find { s.panel = .None } else { s.panel = .Find; cmds.focus(panel_field("find")); return }
+        .Find => if s.panel is .Find { s.panel = .None } else { s.panel = .Find; s.open_field(panel_field("find"), mut cmds); return }
         .Bold => { let on = !s.doc.style(s.cursor).bold; let _ = s.doc.style_area(a, calc.Patch { bold: .Some(on) }) }
         .Italic => { let on = !s.doc.style(s.cursor).italic; let _ = s.doc.style_area(a, calc.Patch { italic: .Some(on) }) }
         .Underline => { let on = !s.doc.style(s.cursor).underline; let _ = s.doc.style_area(a, calc.Patch { underline: .Some(on) }) }
@@ -194,7 +194,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             if s.doc.hide_tab(tab, true) { go_to_tab(mut s, next); s.note = "The sheet is hidden. View > Hidden sheets shows it again." } else { s.note = "A document needs at least one sheet that shows." }
         }
         .ShowTab(t) => { if s.doc.hide_tab(t, false) { go_to_tab(mut s, t) } }
-        .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); cmds.focus(ui.key("root").child("page").child("tabs").child("rename")); return }
+        .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); s.open_field(ui.key("root").child("page").child("tabs").child("rename"), mut cmds); return }
         .TabLeft | .TabRight => {
             // It moves past the next tab that shows, and any hidden ones on the way.
             let shown = s.doc.visible_tabs()
@@ -213,7 +213,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Panel(.Comment | .Link) => {
             s.panel = if c is .Panel(.Link) { .Link } else { .Comment }
             open_form(mut s)
-            cmds.focus(panel_field("a"))
+            s.open_field(panel_field("a"), mut cmds)
             return
         }
         .OpenLink => {

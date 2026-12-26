@@ -127,6 +127,8 @@ pub enum Msg {
     FilterGo
     Start
     Wake
+    /// Puts the typing in a field that the menu bar opened.
+    Reach
     CloseWindow
     /// Closes the dialog and does nothing else.
     Answer
@@ -214,6 +216,10 @@ pub struct State {
     pub recent: Vec<str> = []
     /// The file to open once unsaved changes are settled.
     pub coming: str = ""
+    /// The field that the last command opened, and the one that a command from the menu bar still has to reach:
+    /// the window must draw a new field before typing can go there.
+    pub opened: Option<ui.Id> = .None
+    pub reach: Option<ui.Id> = .None
     /// Nothing changes: the window is only being drawn to a picture.
     pub still: bool = false
     /// Sum, average and count of the selection, for the status line.
@@ -229,6 +235,8 @@ fn grid_id() -> ui.Id { ui.key("root").child("page").child("body").child("grid")
 fn cell_field_id() -> ui.Id { grid_id().child("over").child("edit").child("cell") }
 /// A field in the side panel.
 fn panel_field(name: str) -> ui.Id { ui.key("root").child("page").child("body").child("panel").child("body").child(name) }
+/// Sends the typing to a field that this command opens.
+fn State.open_field(mut s: State, id: ui.Id, mut cmds: ui.Cmds<Msg>) { s.opened = .Some(id); cmds.focus(id) }
 fn bar_field_id() -> ui.Id { ui.key("root").child("page").child("bar").child("formula") }
 
 /// Selects cells and makes `p` the active one.
@@ -567,6 +575,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ChartTitled => { s.typed_at = 0; cmds.focus(grid_id()) }
         .Form(m) => on_form(mut s, move m, mut cmds)
         .Wake => {}
+        .Reach => { if s.reach is .Some(id) { cmds.focus(id) }; s.reach = .None }
         .CloseWindow => leave(mut s, .Quit)
         .Answer => { s.dialog = .None; cmds.focus(grid_id()) }
         .SaveThen(n) => { s.dialog = .None; s.asks.push(.SaveThen { then: .Some(n), elsewhere: false }) }
