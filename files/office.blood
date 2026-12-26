@@ -96,10 +96,18 @@ fn map_words(src: str, f: (str, u8) -> Option<str>) -> str {
 }
 
 /// Functions newer than the file format, which files write with a prefix.
-priv const NEWER: [str; 25] = [
+priv const NEWER: [str; 90] = [
     "STDEV.S", "VAR.S", "STDEV.P", "VAR.P", "CONCAT", "TEXTJOIN", "IFS", "SWITCH", "MAXIFS", "MINIFS", "IFNA", "XOR", "DAYS"
     "XLOOKUP", "MODE.SNGL", "PERCENTILE.INC", "QUARTILE.INC", "RANK.EQ"
     "XMATCH", "FORECAST.LINEAR", "ISOWEEKNUM", "UNICHAR", "UNICODE", "TEXTBEFORE", "TEXTAFTER"
+    "NORM.S.DIST", "NORM.DIST", "LOGNORM.DIST", "NORM.S.INV", "NORM.INV", "LOGNORM.INV", "CONFIDENCE.NORM", "CONFIDENCE.T", "T.DIST"
+    "T.DIST.RT", "T.DIST.2T", "T.INV", "T.INV.2T", "CHISQ.DIST", "CHISQ.DIST.RT", "CHISQ.INV", "CHISQ.INV.RT", "F.DIST"
+    "F.DIST.RT", "F.INV", "F.INV.RT", "GAMMA.DIST", "GAMMA.INV", "BETA.DIST", "BETA.INV", "BINOM.DIST", "BINOM.INV"
+    "NEGBINOM.DIST", "POISSON.DIST", "EXPON.DIST", "WEIBULL.DIST", "HYPGEOM.DIST", "SKEW.P", "COVARIANCE.P", "COVARIANCE.S", "PERCENTILE.EXC"
+    "QUARTILE.EXC", "PERCENTRANK.INC", "PERCENTRANK.EXC", "RANK.AVG", "T.TEST", "Z.TEST", "F.TEST", "CHISQ.TEST", "GAMMA"
+    "GAMMALN.PRECISE", "ACOT", "ACOTH", "COT", "COTH", "CSC", "CSCH", "SEC", "SECH"
+    "COMBINA", "PERMUTATIONA", "BITAND", "BITOR", "BITXOR", "BITLSHIFT", "BITRSHIFT", "DECIMAL", "ARABIC"
+    "BASE", "NUMBERVALUE"
 ]
 
 /// A formula as a file writes it, without its `=`.

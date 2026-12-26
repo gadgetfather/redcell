@@ -1,0 +1,953 @@
+/// The rarer functions: distributions and their inverses, number bases, bits, units and savings.
+namespace calc
+
+priv fn arg(s: Book, args: [Value], i: u64, other: f64) -> f64 fails { Error } { if i < args.len && !(args[i] is .Empty) { to_num(s, args[i])? } else { other } }
+/// An optional yes or no.
+priv fn flag(s: Book, args: [Value], i: u64, other: bool) -> bool fails { Error } { if i < args.len && !(args[i] is .Empty) { to_bool(s, args[i])? } else { other } }
+priv fn need(ok: bool) fails { Error } { if !ok { fail .Num } }
+
+/// `call` for the functions that are in neither `eval.blood` nor `more.blood`.
+priv fn call_extra(s: Book, func: Func, args: [Value]) -> Value fails { Error } {
+    let n = args.len
+    let x = match func {
+        .Erf | .Erfc | .Gamma | .GammaLn | .NormSDist | .NormSCum | .NormSInv | .Fisher | .FisherInv | .SqrtPi | .FactDouble
+        | .Asinh | .Acosh | .Atanh | .Acot | .Acoth | .Cot | .Coth | .Csc | .Csch | .Sec | .Sech
+        | .NormDist | .NormInv | .LogNormDist | .LogNormCum | .LogNormInv | .ConfidenceNorm | .ConfidenceT | .Standardize
+        | .TDistOld | .TDist | .TDistRt | .TDist2t | .TInv | .TInv2t | .ChiDist | .ChiDistRt | .ChiInv | .ChiInvRt
+        | .FDist | .FDistRt | .FInv | .FInvRt | .GammaDist | .GammaInv | .BetaDistOld | .BetaDist | .BetaInv
+        | .BinomDist | .BinomInv | .NegBinom | .Poisson | .ExponDist | .Weibull | .HypGeom
+        | .Delta | .GeStep | .CombinA | .PermutationA | .Effect | .Nominal | .Syd | .Db | .Ddb | .Vdb | .IsPmt => to_num(s, args[0])?
+        _ => 0.0
+    }
+    let out: f64 = match func {
+        .Erf => if n > 1 { erf(to_num(s, args[1])?) - erf(x) } else { erf(x) }
+        .Erfc => erfc(x)
+        .Gamma => { need(x > 0.0 || x != x.floor())?; gamma(x) }
+        .GammaLn => { need(x > 0.0)?; ln_gamma(x) }
+        .Fisher => { need(x.abs() < 1.0)?; 0.5 * std.f64.ln((1.0 + x) / (1.0 - x)) }
+        .FisherInv => std.f64.tanh(x)
+        .SqrtPi => { need(x >= 0.0)?; (x * PI).sqrt() }
+        .FactDouble => {
+            need(x >= -1.0)?
+            let (y, k): (f64, f64) = (1.0, x.trunc())
+            while k > 1.0 && y.is_finite() { y *= k; k -= 2.0 }
+            y
+        }
+        .Asinh => { let a = x.abs(); let y = std.f64.ln(a + (a * a + 1.0).sqrt()); if x < 0.0 { -y } else { y } }
+        .Acosh => { need(x >= 1.0)?; std.f64.ln(x + (x * x - 1.0).sqrt()) }
+        .Atanh => { need(x.abs() < 1.0)?; 0.5 * std.f64.ln((1.0 + x) / (1.0 - x)) }
+        .Acoth => { need(x.abs() > 1.0)?; 0.5 * std.f64.ln((x + 1.0) / (x - 1.0)) }
+        .Acot => PI / 2.0 - std.f64.atan(x)
+        .Cot => { if x == 0.0 { fail .Div0 }; 1.0 / std.f64.tan(x) }
+        .Coth => { if x == 0.0 { fail .Div0 }; 1.0 / std.f64.tanh(x) }
+        .Csc => { if x == 0.0 { fail .Div0 }; 1.0 / std.f64.sin(x) }
+        .Csch => { if x == 0.0 { fail .Div0 }; 1.0 / std.f64.sinh(x) }
+        .Sec => 1.0 / std.f64.cos(x)
+        .Sech => 1.0 / std.f64.cosh(x)
+        .CombinA | .PermutationA => {
+            let k = to_num(s, args[1])?.trunc()
+            let m = x.trunc()
+            need(m >= 0.0 && k >= 0.0)?
+            if func is .PermutationA { std.f64.pow(m, k) } else if m == 0.0 { if k == 0.0 { 1.0 } else { fail .Num } } else { choose(m + k - 1.0, k) }
+        }
+        .Multinomial => {
+            let (sum, y): (f64, f64) = (0.0, 1.0)
+            for v in numbers(s, args)? {
+                let k = v.trunc()
+                need(k >= 0.0)?
+                sum += k
+                y *= choose(sum, k)
+            }
+            y
+        }
+        .Delta => if x == arg(s, args, 1, 0.0)? { 1.0 } else { 0.0 }
+        .GeStep => if x >= arg(s, args, 1, 0.0)? { 1.0 } else { 0.0 }
+
+        // Distributions.
+        .NormSDist => cdf_normal(x)
+        .NormSCum => if to_bool(s, args[1])? { cdf_normal(x) } else { bell(x) }
+        .NormDist | .LogNormCum => {
+            let (mean, dev) = (to_num(s, args[1])?, to_num(s, args[2])?)
+            need(dev > 0.0)?
+            let log = func is .LogNormCum
+            need(!log || x > 0.0)?
+            let z = (if log { std.f64.ln(x) } else { x } - mean) / dev
+            if to_bool(s, args[3])? { cdf_normal(z) } else { bell(z) / dev / if log { x } else { 1.0 } }
+        }
+        .LogNormDist => { let dev = arg(s, args, 2, 1.0)?; need(dev > 0.0 && x > 0.0)?; cdf_normal((std.f64.ln(x) - arg(s, args, 1, 0.0)?) / dev) }
+        .NormSInv => { need(x > 0.0 && x < 1.0)?; inverse_normal(x) }
+        .NormInv | .LogNormInv => {
+            let dev = arg(s, args, 2, 1.0)?
+            need(x > 0.0 && x < 1.0 && dev > 0.0)?
+            let y = arg(s, args, 1, 0.0)? + dev * inverse_normal(x)
+            if func is .LogNormInv { std.f64.exp(y) } else { y }
+        }
+        .ConfidenceNorm | .ConfidenceT => {
+            let (dev, size) = (to_num(s, args[1])?, to_num(s, args[2])?.trunc())
+            need(x > 0.0 && x < 1.0 && dev > 0.0 && size >= 1.0)?
+            if func is .ConfidenceT && size == 1.0 { fail .Div0 }
+            let far = if func is .ConfidenceT { inverse_student(1.0 - x / 2.0, size - 1.0) } else { -inverse_normal(x / 2.0) }
+            far * dev / size.sqrt()
+        }
+        .Standardize => { let dev = to_num(s, args[2])?; need(dev > 0.0)?; (x - to_num(s, args[1])?) / dev }
+        .TDistOld | .TDist | .TDistRt | .TDist2t => {
+            let free = to_num(s, args[1])?.trunc()
+            need(free >= 1.0)?
+            match func {
+                .TDistOld => {
+                    let sides = to_num(s, args[2])?.trunc()
+                    need(x >= 0.0 && (sides == 1.0 || sides == 2.0))?
+                    sides * student_above(x, free)
+                }
+                .TDist2t => { need(x >= 0.0)?; 2.0 * student_above(x, free) }
+                .TDistRt => student_above(x, free)
+                _ => if to_bool(s, args[2])? { student_above(-x, free) }
+                    else { std.f64.exp(ln_gamma((free + 1.0) / 2.0) - ln_gamma(free / 2.0) - (free + 1.0) / 2.0 * std.f64.ln(1.0 + x * x / free)) / (free * PI).sqrt() }
+            }
+        }
+        .TInv | .TInv2t => {
+            let free = to_num(s, args[1])?.trunc()
+            need(x > 0.0 && free >= 1.0 && (x < 1.0 || (func is .TInv2t && x == 1.0)))?
+            if func is .TInv { inverse_student(x, free) } else { inverse_student(1.0 - x / 2.0, free) }
+        }
+        .ChiDist | .ChiDistRt => {
+            let free = to_num(s, args[1])?.trunc()
+            need(free >= 1.0 && x >= 0.0)?
+            if func is .ChiDistRt { gamma_above(free / 2.0, x / 2.0) }
+            else if to_bool(s, args[2])? { 1.0 - gamma_above(free / 2.0, x / 2.0) }
+            else { density_gamma(x, free / 2.0, 2.0)? }
+        }
+        .ChiInv | .ChiInvRt => {
+            let free = to_num(s, args[1])?.trunc()
+            need(free >= 1.0 && x >= 0.0 && x <= 1.0)?
+            let above = if func is .ChiInv { 1.0 - x } else { x }
+            need(above > 0.0)?
+            inverse(above, 1e300) { y => gamma_above(free / 2.0, y / 2.0) }
+        }
+        .FDist | .FDistRt | .FInv | .FInvRt => {
+            let (a, b) = (to_num(s, args[1])?.trunc(), to_num(s, args[2])?.trunc())
+            need(a >= 1.0 && b >= 1.0 && x >= 0.0)?
+            match func {
+                .FDistRt => fisher_above(x, a, b)
+                .FDist => if to_bool(s, args[3])? { beta_below(a * x / (a * x + b), a / 2.0, b / 2.0) }
+                    else if x == 0.0 { if a < 2.0 { fail .Num } else if a == 2.0 { 1.0 } else { 0.0 } }
+                    else { std.f64.exp(a / 2.0 * std.f64.ln(a / b) + (a / 2.0 - 1.0) * std.f64.ln(x) - (a + b) / 2.0 * std.f64.ln(1.0 + a * x / b) - ln_beta(a / 2.0, b / 2.0)) }
+                _ => {
+                    let above = if func is .FInv { 1.0 - x } else { x }
+                    need(above > 0.0 && above <= 1.0)?
+                    inverse(above, 1e300) { y => fisher_above(y, a, b) }
+                }
+            }
+        }
+        .GammaDist | .GammaInv => {
+            let (a, b) = (to_num(s, args[1])?, to_num(s, args[2])?)
+            need(a > 0.0 && b > 0.0 && x >= 0.0)?
+            if func is .GammaInv { need(x < 1.0)?; inverse(1.0 - x, 1e300) { y => gamma_above(a, y) } * b }
+            else if to_bool(s, args[3])? { 1.0 - gamma_above(a, x / b) } else { density_gamma(x, a, b)? }
+        }
+        .BetaDistOld | .BetaDist | .BetaInv => {
+            let (a, b) = (to_num(s, args[1])?, to_num(s, args[2])?)
+            let k: u64 = if func is .BetaDist { 4 } else { 3 }
+            let (from, to) = (arg(s, args, k, 0.0)?, arg(s, args, k + 1, 1.0)?)
+            need(a > 0.0 && b > 0.0 && from < to)?
+            if func is .BetaInv { need(x > 0.0 && x < 1.0)?; return finite(from + (to - from) * inverse(1.0 - x, 1.0) { y => 1.0 - beta_below(y, a, b) })? }
+            need(x >= from && x <= to)?
+            let y = (x - from) / (to - from)
+            if func is .BetaDistOld || to_bool(s, args[3])? { beta_below(y, a, b) }
+            else { std.f64.pow(y, a - 1.0) * std.f64.pow(1.0 - y, b - 1.0) * std.f64.exp(-ln_beta(a, b)) / (to - from) }
+        }
+        .BinomDist => {
+            let (k, m, p) = (x.trunc(), to_num(s, args[1])?.trunc(), to_num(s, args[2])?)
+            need(k >= 0.0 && k <= m && p >= 0.0 && p <= 1.0)?
+            if to_bool(s, args[3])? { if k == m { 1.0 } else { 1.0 - beta_below(p, k + 1.0, m - k) } } else { binomial(k, m, p) }
+        }
+        .BinomInv => {
+            let (m, p, want) = (x.trunc(), to_num(s, args[1])?, to_num(s, args[2])?)
+            need(m >= 0.0 && p >= 0.0 && p <= 1.0 && want > 0.0 && want < 1.0)?
+            let (lo, hi) = (-1.0f64, m)
+            while hi - lo > 1.0 {
+                let mid = ((lo + hi) / 2.0).floor()
+                if mid < m && 1.0 - beta_below(p, mid + 1.0, m - mid) < want { lo = mid } else { hi = mid }
+                if mid == lo && mid == hi { break }
+            }
+            hi
+        }
+        .NegBinom => {
+            let (k, r, p) = (x.trunc(), to_num(s, args[1])?.trunc(), to_num(s, args[2])?)
+            need(k >= 0.0 && r >= 1.0 && p >= 0.0 && p <= 1.0)?
+            if flag(s, args, 3, false)? { beta_below(p, r, k + 1.0) } else { binomial(r - 1.0, k + r - 1.0, p) * p }
+        }
+        .Poisson => {
+            let (k, mean) = (x.trunc(), to_num(s, args[1])?)
+            need(k >= 0.0 && mean >= 0.0)?
+            if to_bool(s, args[2])? { if mean == 0.0 { 1.0 } else { gamma_above(k + 1.0, mean) } }
+            else if mean == 0.0 { if k == 0.0 { 1.0 } else { 0.0 } } else { std.f64.exp(k * std.f64.ln(mean) - mean - ln_gamma(k + 1.0)) }
+        }
+        .ExponDist => { let rate = to_num(s, args[1])?; need(x >= 0.0 && rate > 0.0)?; if to_bool(s, args[2])? { 1.0 - std.f64.exp(-rate * x) } else { rate * std.f64.exp(-rate * x) } }
+        .Weibull => {
+            let (a, b) = (to_num(s, args[1])?, to_num(s, args[2])?)
+            need(x >= 0.0 && a > 0.0 && b > 0.0)?
+            let drop = std.f64.exp(-std.f64.pow(x / b, a))
+            if to_bool(s, args[3])? { 1.0 - drop } else { a / b * std.f64.pow(x / b, a - 1.0) * drop }
+        }
+        .HypGeom => {
+            let (k, m, good, all) = (x.trunc(), to_num(s, args[1])?.trunc(), to_num(s, args[2])?.trunc(), to_num(s, args[3])?.trunc())
+            need(all > 0.0 && m >= 0.0 && m <= all && good >= 0.0 && good <= all && k >= 0.0 && k <= std.num.min(m, good) && k >= m + good - all)?
+            if flag(s, args, 4, false)? {
+                let (sum, j) = (0.0f64, std.num.max(0.0, m + good - all))
+                need(k - j < 1e6)?
+                while j <= k { sum += hyper(j, m, good, all); j += 1.0 }
+                sum
+            } else { hyper(k, m, good, all) }
+        }
+
+        // Several numbers at once.
+        .AverageA | .MaxA | .MinA | .StdevA | .VarA | .StdevPA | .VarPA => {
+            let xs = everything(s, args)?
+            match func {
+                .MaxA => { let y: f64 = if xs.is_empty() { 0.0 } else { xs[0] }; for v in xs { y = std.num.max(y, v) }; y }
+                .MinA => { let y: f64 = if xs.is_empty() { 0.0 } else { xs[0] }; for v in xs { y = std.num.min(y, v) }; y }
+                .AverageA => { if xs.is_empty() { fail .Div0 }; mean_of(xs) }
+                _ => {
+                    let less: u64 = if func is .StdevA | .VarA { 1 } else { 0 }
+                    if xs.len() <= less { fail .Div0 }
+                    let y = moment(xs, 2) / (xs.len() - less).to_f64()
+                    if func is .StdevA | .StdevPA { y.sqrt() } else { y }
+                }
+            }
+        }
+        .AveDev => { let xs = numbers(s, args)?; need(!xs.is_empty())?; let m = mean_of(xs); let t: f64 = 0.0; for v in xs { t += (v - m).abs() }; t / xs.len().to_f64() }
+        .DevSq => { let xs = numbers(s, args)?; need(!xs.is_empty())?; moment(xs, 2) }
+        .HarMean => { let xs = numbers(s, args)?; let t: f64 = 0.0; need(!xs.is_empty())?; for v in xs { need(v > 0.0)?; t += 1.0 / v }; xs.len().to_f64() / t }
+        .TrimMean => {
+            let xs = sorted(s, args[..1])?
+            let part = to_num(s, args[1])?
+            need(!xs.is_empty() && part >= 0.0 && part < 1.0)?
+            let off = (xs.len().to_f64() * part / 2.0).floor().to_u64()
+            let t: f64 = 0.0
+            for i in off..xs.len() - off { t += xs[i] }
+            t / (xs.len() - 2 * off).to_f64()
+        }
+        .Skew | .SkewP | .Kurt => {
+            let xs = numbers(s, args)?
+            let k = xs.len().to_f64()
+            if k < (if func is .Kurt { 4.0 } else { 3.0 }) { fail .Div0 }
+            let spread = moment(xs, 2)
+            if spread == 0.0 { fail .Div0 }
+            match func {
+                .SkewP => moment(xs, 3) / k / std.f64.pow(spread / k, 1.5)
+                .Skew => moment(xs, 3) / std.f64.pow(spread / (k - 1.0), 1.5) * k / ((k - 1.0) * (k - 2.0))
+                _ => {
+                    let v = spread / (k - 1.0)
+                    moment(xs, 4) / (v * v) * k * (k + 1.0) / ((k - 1.0) * (k - 2.0) * (k - 3.0)) - 3.0 * (k - 1.0) * (k - 1.0) / ((k - 2.0) * (k - 3.0))
+                }
+            }
+        }
+        .Rsq | .Steyx | .CovarP | .CovarS => {
+            let (ys, xs) = pairs(s, args[0], args[1])?
+            let k = xs.len().to_f64()
+            if k < 1.0 || (func is .CovarS && k < 2.0) || (func is .Steyx && k < 3.0) { fail .Div0 }
+            let (mx, my) = (mean_of(xs), mean_of(ys))
+            let both: f64 = 0.0
+            for i in 0..xs.len() { both += (xs[i] - mx) * (ys[i] - my) }
+            match func {
+                .CovarP => both / k
+                .CovarS => both / (k - 1.0)
+                _ => {
+                    let (sx, sy) = (moment(xs, 2), moment(ys, 2))
+                    if sx == 0.0 || (sy == 0.0 && func is .Rsq) { fail .Div0 }
+                    if func is .Rsq { both * both / (sx * sy) } else { ((sy - both * both / sx) / (k - 2.0)).sqrt() }
+                }
+            }
+        }
+        .SumX2mY2 | .SumX2pY2 | .SumXmY2 => {
+            let (xs, ys) = pairs(s, args[0], args[1])?
+            let t: f64 = 0.0
+            for i in 0..xs.len() {
+                let (a, b) = (xs[i], ys[i])
+                t += match func { .SumX2mY2 => a * a - b * b, .SumX2pY2 => a * a + b * b, _ => (a - b) * (a - b) }
+            }
+            t
+        }
+        .SeriesSum => {
+            let (base, from, step) = (to_num(s, args[0])?, to_num(s, args[1])?, to_num(s, args[2])?)
+            let t: f64 = 0.0
+            for c in numbers(s, args[3..])? { t += c * std.f64.pow(base, from); from += step }
+            t
+        }
+        .PercentileExc | .QuartileExc => {
+            let p = to_num(s, args[1])?
+            if func is .QuartileExc { p = p.trunc() / 4.0 }
+            let xs = sorted(s, args[..1])?
+            let place = p * (xs.len() + 1).to_f64()
+            need(!xs.is_empty() && place >= 1.0 && place <= xs.len().to_f64())?
+            let i = place.floor().to_u64()
+            if i == xs.len() { xs[i - 1] } else { xs[i - 1] + (xs[i] - xs[i - 1]) * place.fract() }
+        }
+        .PercentRank | .PercentRankExc => {
+            let xs = sorted(s, args[..1])?
+            let want = to_num(s, args[1])?
+            let digits = arg(s, args, 2, 3.0)?.trunc()
+            need(!xs.is_empty() && digits >= 1.0)?
+            if want < xs[0] || want > xs[xs.len() - 1] { fail .NotAvailable }
+            let i: u64 = 0
+            while i < xs.len() && xs[i] < want { i += 1 }
+            let place = if xs[i] == want { i.to_f64() } else { (i - 1).to_f64() + (want - xs[i - 1]) / (xs[i] - xs[i - 1]) }
+            let share = if func is .PercentRankExc { (place + 1.0) / (xs.len() + 1).to_f64() } else if xs.len() == 1 { 1.0 } else { place / (xs.len() - 1).to_f64() }
+            round_to(share, digits, 2)
+        }
+        .RankAvg => {
+            let want = to_num(s, args[0])?
+            let up = arg(s, args, 2, 0.0)? != 0.0
+            let (before, same): (f64, f64) = (0.0, 0.0)
+            each_number(s, args[1..2]) { v => if v == want { same += 1.0 } else if (v < want) == up { before += 1.0 } }?
+            if same == 0.0 { fail .NotAvailable }
+            before + (same + 1.0) / 2.0
+        }
+        .Prob => {
+            let (xs, ps) = pairs(s, args[0], args[1])?
+            let low = to_num(s, args[2])?
+            let high = arg(s, args, 3, low)?
+            let (sum, whole): (f64, f64) = (0.0, 0.0)
+            for i in 0..xs.len() { need(ps[i] >= 0.0 && ps[i] <= 1.0)?; whole += ps[i]; if xs[i] >= low && xs[i] <= high { sum += ps[i] } }
+            need((whole - 1.0).abs() < 1e-7)?
+            sum
+        }
+        .TTest => t_test(s, args)?
+        .ZTest => {
+            let xs = numbers(s, args[..1])?
+            if xs.is_empty() { fail .NotAvailable }
+            let k = xs.len().to_f64()
+            let dev = if n > 2 { to_num(s, args[2])? } else { if k < 2.0 { fail .Div0 }; (moment(xs, 2) / (k - 1.0)).sqrt() }
+            if dev == 0.0 { fail .Div0 }
+            cdf_normal(-(mean_of(xs) - to_num(s, args[1])?) / (dev / k.sqrt()))
+        }
+        .FTest => {
+            let (a, b) = (numbers(s, args[..1])?, numbers(s, args[1..2])?)
+            if a.len() < 2 || b.len() < 2 { fail .Div0 }
+            let (fa, fb) = ((a.len() - 1).to_f64(), (b.len() - 1).to_f64())
+            let (va, vb) = (moment(a, 2) / fa, moment(b, 2) / fb)
+            if va == 0.0 || vb == 0.0 { fail .Div0 }
+            let above = fisher_above(va / vb, fa, fb)
+            2.0 * std.num.min(above, 1.0 - above)
+        }
+        .ChiTest => {
+            let (seen, wanted) = pairs(s, args[0], args[1])?
+            let a = need_area(args[0])?
+            let t: f64 = 0.0
+            for i in 0..seen.len() { if wanted[i] == 0.0 { fail .Div0 }; t += (seen[i] - wanted[i]) * (seen[i] - wanted[i]) / wanted[i] }
+            let (r, c) = (a.rows().to_f64(), a.cols().to_f64())
+            let free = if r > 1.0 && c > 1.0 { (r - 1.0) * (c - 1.0) } else { r * c - 1.0 }
+            if free < 1.0 { fail .NotAvailable }
+            gamma_above(free / 2.0, t / 2.0)
+        }
+        .MDeterm => determinant(s, args[0])?
+
+        // Bits and bases.
+        .BitAnd | .BitOr | .BitXor => {
+            let (a, b) = (bits_of(s, args[0])?, bits_of(s, args[1])?)
+            (match func { .BitAnd => a & b, .BitOr => a | b, _ => a ^ b }).to_f64()
+        }
+        .BitLShift | .BitRShift => {
+            let a = bits_of(s, args[0])?
+            let by = to_num(s, args[1])?.trunc()
+            need(by.abs() <= 53.0)?
+            if func is .BitRShift { by = -by }
+            let y = (a.to_f64() * std.f64.pow(2.0, by)).floor()
+            need(y < 281474976710656.0)?
+            y
+        }
+        .Bin2Dec | .Oct2Dec | .Hex2Dec => signed_digits(to_text(s, args[0])?, match func { .Bin2Dec => 2, .Oct2Dec => 8, _ => 16 })?
+        .Decimal => { let base = to_num(s, args[1])?.trunc(); need(base >= 2.0 && base <= 36.0)?; read_digits(to_text(s, args[0])?.trim(), base.to_u64())? }
+        .Arabic => read_roman(to_text(s, args[0])?.trim())?
+        .Convert => convert(to_num(s, args[0])?, to_text(s, args[1])?, to_text(s, args[2])?)?
+
+        // Money.
+        .Effect | .Nominal => {
+            let k = to_num(s, args[1])?.trunc()
+            need(x > 0.0 && k >= 1.0)?
+            if func is .Effect { std.f64.pow(1.0 + x / k, k) - 1.0 } else { k * (std.f64.pow(1.0 + x, 1.0 / k) - 1.0) }
+        }
+        .Syd => {
+            let (left, life, at) = (to_num(s, args[1])?, to_num(s, args[2])?, to_num(s, args[3])?)
+            need(life > 0.0 && at >= 1.0 && at <= life)?
+            (x - left) * (life - at + 1.0) * 2.0 / (life * (life + 1.0))
+        }
+        .Db => {
+            let (left, life, at) = (to_num(s, args[1])?, to_num(s, args[2])?.trunc(), to_num(s, args[3])?.trunc())
+            let months = arg(s, args, 4, 12.0)?.trunc()
+            need(x >= 0.0 && left >= 0.0 && life >= 1.0 && at >= 1.0 && at <= life + 1.0 && months >= 1.0 && months <= 12.0 && life < 1e5)?
+            if x == 0.0 { return .Num(0.0) }
+            let rate = round_to(1.0 - std.f64.pow(left / x, 1.0 / life), 3.0, 0)
+            let gone = x * rate * months / 12.0
+            if at == 1.0 { gone } else {
+                let k: f64 = 2.0
+                while k < at { gone += (x - gone) * rate; k += 1.0 }
+                (x - gone) * rate * if at == life + 1.0 { (12.0 - months) / 12.0 } else { 1.0 }
+            }
+        }
+        .Ddb => {
+            let (left, life, at) = (to_num(s, args[1])?, to_num(s, args[2])?, to_num(s, args[3])?)
+            let factor = arg(s, args, 4, 2.0)?
+            need(x >= 0.0 && left >= 0.0 && life > 0.0 && at >= 1.0 && at <= life && factor > 0.0)?
+            declining(x, left, life, at, factor)
+        }
+        .Vdb => {
+            let (left, life, from, to) = (to_num(s, args[1])?, to_num(s, args[2])?, to_num(s, args[3])?, to_num(s, args[4])?)
+            let factor = arg(s, args, 5, 2.0)?
+            need(x >= 0.0 && left >= 0.0 && life > 0.0 && from >= 0.0 && to >= from && to <= life && factor > 0.0 && life < 1e5)?
+            run_down(x, left, life, to, factor, !flag(s, args, 6, false)?) - run_down(x, left, life, from, factor, !flag(s, args, 6, false)?)
+        }
+        .IsPmt => { let (at, periods, value) = (to_num(s, args[1])?, to_num(s, args[2])?, to_num(s, args[3])?); if periods == 0.0 { fail .Div0 }; value * x * (at / periods - 1.0) }
+        .CumIPmt | .CumPrinc => {
+            let l = Loan { rate: to_num(s, args[0])?, periods: to_num(s, args[1])?, value: to_num(s, args[2])?, left: 0.0, early: if to_num(s, args[5])? != 0.0 { 1.0 } else { 0.0 } }
+            let (from, to) = (to_num(s, args[3])?.trunc(), to_num(s, args[4])?.trunc())
+            need(l.rate > 0.0 && l.periods > 0.0 && l.value > 0.0 && from >= 1.0 && to >= from && to <= l.periods && to < 1e6)?
+            let pay = l.payment()?
+            let (interest, k) = (0.0f64, from)
+            while k <= to {
+                // Interest is on what was still owed after the payment before.
+                interest += if l.early == 1.0 && k == 1.0 { 0.0 } else { future(l.rate, k - 1.0, pay, l.value, l.early) * l.rate / (1.0 + l.rate * l.early) }
+                k += 1.0
+            }
+            if func is .CumIPmt { interest } else { pay * (to - from + 1.0) - interest }
+        }
+        .Mirr => {
+            let flows = numbers(s, args[..1])?
+            let (cost, gain) = (to_num(s, args[1])?, to_num(s, args[2])?)
+            let k = flows.len().to_f64()
+            let (spent, earned): (f64, f64) = (0.0, 0.0)
+            for i in 0..flows.len() {
+                if flows[i] < 0.0 { spent += flows[i] / std.f64.pow(1.0 + cost, i.to_f64()) } else { earned += flows[i] * std.f64.pow(1.0 + gain, k - 1.0 - i.to_f64()) }
+            }
+            if spent == 0.0 || earned == 0.0 { fail .Div0 }
+            std.f64.pow(-earned / spent, 1.0 / (k - 1.0)) - 1.0
+        }
+        .Xnpv | .Xirr => {
+            let k: u64 = if func is .Xnpv { 1 } else { 0 }
+            let (flows, days) = pairs(s, args[k], args[k + 1])?
+            need(!flows.is_empty())?
+            if func is .Xnpv { let rate = to_num(s, args[0])?; need(rate > -1.0)?; worth_on(rate, flows, days) }
+            else {
+                need(flows.any({ v => v > 0.0 }) && flows.any({ v => v < 0.0 }))?
+                solve(arg(s, args, 2, 0.1)?) { r => worth_on(r, flows, days) }?
+            }
+        }
+        .Disc | .IntRate | .PriceDisc | .Received => {
+            let part = year_share(to_day(s, args[0])?, to_day(s, args[1])?, arg(s, args, 4, 0.0)?)?
+            let (a, b) = (to_num(s, args[2])?, to_num(s, args[3])?)
+            need(to_day(s, args[1])? > to_day(s, args[0])? && a > 0.0 && b > 0.0)?
+            match func { .Disc => (b - a) / b / part, .IntRate => (b - a) / a / part, .PriceDisc => b - a * b * part, _ => a / (1.0 - b * part) }
+        }
+
+        // Dates.
+        .Days360 => days_360(to_day(s, args[0])?, to_day(s, args[1])?, flag(s, args, 2, false)?).to_f64()
+        .YearFrac => { let (a, b) = (to_day(s, args[0])?, to_day(s, args[1])?); year_share(std.num.min(a, b), std.num.max(a, b), arg(s, args, 2, 0.0)?)? }
+        .TimeValue => match parse_input(to_text(s, args[0])?) {
+            Typed { content: .Num(y), format: .Some(.Date | .Time | .DateTime), .. } => y.fract()
+            _ => fail .Value
+        }
+
+        .TypeOf => match if args[0] is .Area(_) { scalar(s, args[0]) } else { args[0].clone() } {
+            .Num(_) | .Empty => 1.0, .Text(_) => 2.0, .Bool(_) => 4.0, .Err(_) => 16.0, .Area(_) => 64.0
+        }
+        .ErrorType => match scalar(s, args[0]) {
+            .Err(e) => match e { .Div0 => 2.0, .Value => 3.0, .Ref => 4.0, .Name => 5.0, .Num => 6.0, .NotAvailable => 7.0, _ => 8.0 }
+            _ => fail .NotAvailable
+        }
+        .NumberValue => {
+            let point = if n > 1 { to_text(s, args[1])? } else { "." }
+            let group = if n > 2 { to_text(s, args[2])? } else { "," }
+            let t = to_text(s, args[0])?
+            t = t.replace(" ", "")
+            if point.is_empty() || (n > 2 && group.is_empty()) { fail .Value }
+            if t.is_empty() { return .Num(0.0) }
+            t = t.replace(group, "").replace(point, ".")
+            let share: f64 = 1.0
+            while t.ends_with("%") { share /= 100.0; t = t[..t.len() - 1].clone() }
+            (std.num.parse_f64(t) ?? fail Error.Value) * share
+        }
+        _ => return call_wordy(s, func, args)?
+    }
+    finite(out)?
+}
+
+/// The ones that answer text.
+priv fn call_wordy(s: Book, func: Func, args: [Value]) -> Value fails { Error } {
+    let n = args.len
+    .Text(match func {
+        .Dec2Bin | .Dec2Oct | .Dec2Hex => based(to_num(s, args[0])?.trunc(), match func { .Dec2Bin => 2, .Dec2Oct => 8, _ => 16 }, arg(s, args, 1, 0.0)?)?
+        .Bin2Oct | .Bin2Hex | .Oct2Bin | .Oct2Hex | .Hex2Bin | .Hex2Oct => {
+            let from: u64 = match func { .Bin2Oct | .Bin2Hex => 2, .Oct2Bin | .Oct2Hex => 8, _ => 16 }
+            let to: u64 = match func { .Oct2Bin | .Hex2Bin => 2, .Bin2Oct | .Hex2Oct => 8, _ => 16 }
+            based(signed_digits(to_text(s, args[0])?, from)?, to, arg(s, args, 1, 0.0)?)?
+        }
+        .Base => {
+            let (x, base, least) = (to_num(s, args[0])?.trunc(), to_num(s, args[1])?.trunc(), arg(s, args, 2, 0.0)?.trunc())
+            need(x >= 0.0 && x < 9007199254740992.0 && base >= 2.0 && base <= 36.0 && least >= 0.0 && least <= 255.0)?
+            digits_of(x.to_u64(), base.to_u64(), least.to_u64())
+        }
+        .Roman => {
+            let x = to_num(s, args[0])?.trunc()
+            if x < 0.0 || x > 3999.0 { fail .Value }
+            let left = x.to_u64()
+            let out: str = ""
+            for step in ROMAN { while left >= step.1 { out.push(step.0); left -= step.1 } }
+            out
+        }
+        .Fixed | .Dollar => {
+            let digits = arg(s, args, 1, 2.0)?.trunc()
+            need(digits <= 127.0)?
+            let x = round_to(to_num(s, args[0])?, digits, 0)
+            let decimals = std.num.clamp(digits, 0.0, 30.0).to_u32().to_u8()
+            let plain = std.text.fmt_f64_fixed(x.abs(), decimals.to_u64())
+            if !(func is .Fixed && flag(s, args, 2, false)?) { plain = grouped(plain) }
+            if func is .Dollar { if x < 0.0 { "($$$plain)" } else { "$$$plain" } } else if x < 0.0 { "-$plain" } else { plain }
+        }
+        .Address => {
+            let (row, col, kind) = (to_num(s, args[0])?.trunc(), to_num(s, args[1])?.trunc(), arg(s, args, 2, 1.0)?.trunc())
+            if row < 1.0 || row > MAX_ROWS.to_f64() || col < 1.0 || col > MAX_COLS.to_f64() || kind < 1.0 || kind > 4.0 { fail .Value }
+            let row_mark = if kind <= 2.0 { "$$" } else { "" }
+            let col_mark = if kind == 1.0 || kind == 3.0 { "$$" } else { "" }
+            let place = if flag(s, args, 3, true)? {
+                let name = Pos.new(0, col.to_u32() - 1).name()
+                "$col_mark${name[..name.len() - 1]}$row_mark${row.to_u64()}"
+            } else { "R${if kind <= 2.0 { "${row.to_u64()}" } else { "[${row.to_u64()}]" }}C${if kind == 1.0 || kind == 3.0 { "${col.to_u64()}" } else { "[${col.to_u64()}]" }}" }
+            if n > 4 { "${quote_tab(to_text(s, args[4])?)}!$place" } else { place }
+        }
+        .Hyperlink => return scalar(s, args[n - 1])
+        _ => fail .Name
+    })
+}
+
+priv const PI: f64 = 3.141592653589793
+priv const ROMAN: [(str, u64); 13] = [("M", 1000), ("CM", 900), ("D", 500), ("CD", 400), ("C", 100), ("XC", 90), ("L", 50), ("XL", 40), ("X", 10), ("IX", 9), ("V", 5), ("IV", 4), ("I", 1)]
+
+/// `1234567.5` with a comma between each three digits of its whole part.
+priv fn grouped(t: str) -> str {
+    let whole = t.find(".") ?? t.len()
+    let out: str = ""
+    for i in 0..whole { if i > 0 && (whole - i) % 3 == 0 { out.push(",") }; out.push(t[i..i + 1]) }
+    out.push(t[whole..])
+    out
+}
+
+/// Every value of the arguments: in an area text counts as 0, TRUE as 1, and empty cells not at all.
+priv fn everything(s: Book, args: [Value]) -> Vec<f64> fails { Error } {
+    let xs: Vec<f64> = []
+    let bad: Option<Error> = .None
+    for v in args {
+        if v is .Area(_) {
+            each_value(s, v, true) { c => match c {
+                .Num(x) => xs.push(x)
+                .Bool(b) => xs.push(if b { 1.0 } else { 0.0 })
+                .Text(_) => xs.push(0.0)
+                .Err(e) => bad = .Some(e)
+                _ => {}
+            } }?
+        } else { xs.push(to_num(s, v)?) }
+    }
+    if bad is .Some(e) { fail e }
+    xs
+}
+
+priv fn mean_of(xs: [f64]) -> f64 { total(xs) / xs.len.to_f64() }
+
+/// The sum of the distances from the mean, each to a power.
+priv fn moment(xs: [f64], power: u32) -> f64 {
+    let m = mean_of(xs)
+    let t: f64 = 0.0
+    for x in xs { let d = x - m; let y = d; for _ in 1..power { y *= d }; t += y }
+    t
+}
+
+priv fn t_test(s: Book, args: [Value]) -> f64 fails { Error } {
+    let sides = to_num(s, args[2])?.trunc()
+    let kind = to_num(s, args[3])?.trunc()
+    need((sides == 1.0 || sides == 2.0) && kind >= 1.0 && kind <= 3.0)?
+    if kind == 1.0 {
+        let (a, b) = pairs(s, args[0], args[1])?
+        let gaps: Vec<f64> = []
+        for i in 0..a.len() { gaps.push(a[i] - b[i]) }
+        let k = gaps.len().to_f64()
+        if k < 2.0 { fail .Div0 }
+        let dev = (moment(gaps, 2) / (k - 1.0)).sqrt()
+        if dev == 0.0 { fail .Div0 }
+        return sides * student_above((mean_of(gaps) / (dev / k.sqrt())).abs(), k - 1.0)
+    }
+    let (a, b) = (numbers(s, args[..1])?, numbers(s, args[1..2])?)
+    let (na, nb) = (a.len().to_f64(), b.len().to_f64())
+    if na < 2.0 || nb < 2.0 { fail .Div0 }
+    let (sa, sb) = (moment(a, 2), moment(b, 2))
+    let gap = (mean_of(a) - mean_of(b)).abs()
+    if kind == 2.0 {
+        let free = na + nb - 2.0
+        let spread = ((sa + sb) / free * (1.0 / na + 1.0 / nb)).sqrt()
+        if spread == 0.0 { fail .Div0 }
+        return sides * student_above(gap / spread, free)
+    }
+    let (va, vb) = (sa / (na - 1.0) / na, sb / (nb - 1.0) / nb)
+    if va + vb == 0.0 { fail .Div0 }
+    let free = (va + vb) * (va + vb) / (va * va / (na - 1.0) + vb * vb / (nb - 1.0))
+    sides * student_above(gap / (va + vb).sqrt(), free)
+}
+
+/// By elimination, taking the largest number of each column first.
+priv fn determinant(s: Book, v: Value) -> f64 fails { Error } {
+    let a = need_area(v)?
+    if a.rows() != a.cols() || a.rows() > 200 { fail .Value }
+    let n = a.rows()
+    let m: Vec<f64> = []
+    let bad = false
+    each_value(s, v, false) { c => match c { .Num(x) => m.push(x), _ => bad = true } }?
+    if bad { fail .Value }
+    let out: f64 = 1.0
+    for i in 0..n {
+        let top = i
+        for r in i..n { if m[r * n + i].abs() > m[top * n + i].abs() { top = r } }
+        if m[top * n + i] == 0.0 { return 0.0 }
+        if top != i {
+            for c in 0..n { let t = m[i * n + c]; m[i * n + c] = m[top * n + c]; m[top * n + c] = t }
+            out = -out
+        }
+        out *= m[i * n + i]
+        for r in i + 1..n {
+            let by = m[r * n + i] / m[i * n + i]
+            for c in i..n { m[r * n + c] -= by * m[i * n + c] }
+        }
+    }
+    out
+}
+
+// Number bases.
+
+priv fn bits_of(s: Book, v: Value) -> u64 fails { Error } {
+    let x = to_num(s, v)?
+    need(x >= 0.0 && x < 281474976710656.0 && x == x.floor())?
+    x.to_u64()
+}
+
+priv fn read_digits(t: str, base: u64) -> f64 fails { Error } {
+    let out: f64 = 0.0
+    need(!t.is_empty() && t.len() <= 255)?
+    for b in std.bytes.of_str(t).view_of() {
+        let d: u64 = match b { c if c >= '0' && c <= '9' => (c - '0').to_u64(), c if c >= 'a' && c <= 'z' => (c - 'a').to_u64() + 10, c if c >= 'A' && c <= 'Z' => (c - 'A').to_u64() + 10, _ => 99 }
+        need(d < base)?
+        out = out * base.to_f64() + d.to_f64()
+    }
+    out
+}
+
+/// Ten digits at most, where the upper half of what ten digits can say stands for negative numbers.
+priv fn signed_digits(t: str, base: u64) -> f64 fails { Error } {
+    let t = t.trim()
+    if t.is_empty() { return 0.0 }
+    need(t.len() <= 10)?
+    let x = read_digits(t, base)?
+    let all = std.f64.pow(base.to_f64(), 10.0)
+    if x >= all / 2.0 { x - all } else { x }
+}
+
+priv fn based(x: f64, base: u64, places: f64) -> str fails { Error } {
+    let all = std.f64.pow(base.to_f64(), 10.0)
+    need(x >= -all / 2.0 && x < all / 2.0 && places >= 0.0 && places <= 10.0)?
+    let t = digits_of((if x < 0.0 { x + all } else { x }).to_u64(), base, if x < 0.0 { 10 } else { places.to_u64() })
+    need(x < 0.0 || places == 0.0 || t.len() <= places.to_u64())?
+    t
+}
+
+priv fn digits_of(x: u64, base: u64, least: u64) -> str {
+    let list: Vec<u64> = []
+    let left = x
+    while left > 0 || list.is_empty() { list.push(left % base); left /= base }
+    while list.len() < least { list.push(0) }
+    let out: str = ""
+    list.reverse()
+    for d in list { out.push_scalar((if d < 10 { 48 + d } else { 55 + d }).to_u32()) }
+    out
+}
+
+priv fn read_roman(t: str) -> f64 fails { Error } {
+    let up = std.text.ascii_upper_str(t)
+    let minus = up.starts_with("-")
+    if minus { up = up[1..].clone() }
+    if up.len() > 255 { fail .Value }
+    let worth: Vec<f64> = []
+    for b in std.bytes.of_str(up).view_of() { worth.push(match b { 'M' => 1000.0, 'D' => 500.0, 'C' => 100.0, 'L' => 50.0, 'X' => 10.0, 'V' => 5.0, 'I' => 1.0, _ => fail Error.Value }) }
+    let out: f64 = 0.0
+    for i in 0..worth.len() { if i + 1 < worth.len() && worth[i] < worth[i + 1] { out -= worth[i] } else { out += worth[i] } }
+    if minus { -out } else { out }
+}
+
+/// Units by kind, each with its size in the first unit of its kind. A `+` marks those that take
+/// `k` for a thousand, `m` for a thousandth and so on.
+priv const UNITS: [str; 11] = [
+    "m+ 1,mi 1609.344,Nmi 1852,in 0.0254,ft 0.3048,yd 0.9144,ang+ 1e-10,ell 1.143,ly+ 9460730472580800,pc+ 30856775814913670,parsec+ 30856775814913670,Pica 0.0003527777777777778,Picapt 0.0003527777777777778,pica 0.004233333333333333,survey_mi 1609.3472186944373"
+    "g+ 1,sg 14593.902937206363,lbm 453.59237,u+ 1.66053906660e-24,ozm 28.349523125,grain 0.06479891,cwt 45359.237,shweight 45359.237,uk_cwt 50802.34544,lcwt 50802.34544,stone 6350.29318,ton 907184.74,uk_ton 1016046.9088,LTON 1016046.9088"
+    "sec+ 1,s+ 1,mn 60,min 60,hr 3600,day 86400,d 86400,yr 31557600"
+    "Pa+ 1,p+ 1,atm+ 101325,at+ 101325,mmHg+ 133.322,psi 6894.757293168361,Torr 133.32236842105263"
+    "N+ 1,dyn+ 0.00001,dy+ 0.00001,lbf 4.4482216152605,pond+ 0.00980665"
+    "J+ 1,e+ 0.0000001,c+ 4.184,cal+ 4.1868,eV+ 1.602176634e-19,ev+ 1.602176634e-19,HPh 2684519.537696173,hh 2684519.537696173,Wh+ 3600,wh+ 3600,flb 1.3558179483314004,BTU 1055.05585262,btu 1055.05585262"
+    "W+ 1,w+ 1,HP 745.6998715822702,h 745.6998715822702,PS 735.49875"
+    "l+ 1,L+ 1,lt+ 1,tsp 0.00492892159375,tspm 0.005,tbs 0.01478676478125,oz 0.0295735295625,cup 0.2365882365,pt 0.473176473,us_pt 0.473176473,uk_pt 0.56826125,qt 0.946352946,uk_qt 1.1365225,gal 3.785411784,uk_gal 4.54609,m3 1000,ft3 28.316846592,in3 0.016387064,yd3 764.554857984,barrel 158.987294928,bushel 35.23907016688,ang3 1e-27"
+    "m2 1,ar+ 100,ha 10000,uk_acre 4046.8564224,us_acre 4046.872609874252,ft2 0.09290304,in2 0.00064516,yd2 0.83612736,mi2 2589988.110336,Nmi2 3429904,Morgen 2500"
+    "m/s+ 1,m/sec+ 1,m/h+ 0.0002777777777777778,m/hr+ 0.0002777777777777778,mph 0.44704,kn 0.5144444444444445,admkn 0.5147733333333333"
+    "bit+ 1,byte+ 8"
+]
+priv const PREFIXES: str = "Y 1e24,Z 1e21,E 1e18,P 1e15,T 1e12,G 1e9,M 1e6,k 1e3,h 1e2,da 1e1,e 1e1,d 1e-1,c 1e-2,m 1e-3,u 1e-6,n 1e-9,p 1e-12,f 1e-15,a 1e-18,z 1e-21,y 1e-24"
+
+/// The kind of a unit and its size.
+priv fn unit(name: str) -> Option<(u64, f64)> {
+    let near: Option<(u64, f64)> = .None
+    for i in 0..UNITS.len() {
+        for item in UNITS[i].split(",") {
+            let cut = item.find(" ") ?? 0
+            let many = item[..cut].ends_with("+")
+            let word = item[..if many { cut - 1 } else { cut }]
+            let size = std.num.parse_f64(item[cut + 1..]) ?? 0.0
+            if word == name { return .Some((i, size)) }
+            if !many || !name.ends_with(word) { continue }
+            let head = name[..name.len() - word.len()]
+            for p in PREFIXES.split(",") {
+                let gap = p.find(" ") ?? 0
+                if p[..gap] == head { near = .Some((i, size * (std.num.parse_f64(p[gap + 1..]) ?? 0.0))) }
+            }
+            if i == 10 {
+                let k = ["ki", "Mi", "Gi", "Ti", "Pi", "Ei"]
+                for j in 0..6u64 { if k[j] == head { near = .Some((i, size * std.f64.pow(1024.0, (j + 1).to_f64()))) } }
+            }
+        }
+    }
+    near
+}
+
+priv fn kelvin(name: str) -> Option<(f64, f64)> {
+    match name {
+        "K" | "kel" => .Some((1.0, 0.0))
+        "C" | "cel" => .Some((1.0, 273.15))
+        "F" | "fah" => .Some((5.0 / 9.0, 459.67))
+        "Rank" => .Some((5.0 / 9.0, 0.0))
+        "Reau" => .Some((1.25, 218.52))
+        _ => .None
+    }
+}
+
+priv fn convert(x: f64, from: str, to: str) -> f64 fails { Error } {
+    if kelvin(from) is .Some(a) && kelvin(to) is .Some(b) {
+        if from == to { return x }
+        // Rounding hides what the shift to absolute zero and back costs.
+        return round_to((x + a.1) * a.0 / b.0 - b.1, 11.0, 0)
+    }
+    let Some(a) = unit(from) else { fail .NotAvailable }
+    let Some(b) = unit(to) else { fail .NotAvailable }
+    if a.0 != b.0 { fail .NotAvailable }
+    x * a.1 / b.1
+}
+
+// Money over time.
+
+/// What one year takes off with a declining balance.
+priv fn declining(cost: f64, left: f64, life: f64, at: f64, factor: f64) -> f64 {
+    let rate = std.num.min(factor / life, 1.0)
+    let before = cost * std.f64.pow(1.0 - rate, at - 1.0)
+    let after = cost * std.f64.pow(1.0 - rate, at)
+    std.num.max(std.num.max(before, left) - std.num.max(after, left), 0.0)
+}
+
+/// What is taken off up to a time, which may fall inside a year. It changes to equal parts once
+/// those are larger, if `change` says so.
+priv fn run_down(cost: f64, left: f64, life: f64, to: f64, factor: f64, change: bool) -> f64 {
+    let (gone, year) = (0.0f64, 0.0f64)
+    let even: f64 = -1.0
+    while year < to {
+        let rest = cost - left - gone
+        let take = std.num.max(std.num.min((cost - gone) * std.num.min(factor / life, 1.0), rest), 0.0)
+        if change {
+            if even < 0.0 && rest / (life - year) > take { even = std.num.max(rest / (life - year), 0.0) }
+            if even >= 0.0 { take = even }
+        }
+        gone += take * std.num.min(to - year, 1.0)
+        year += 1.0
+    }
+    gone
+}
+
+priv fn worth_on(rate: f64, flows: [f64], days: [f64]) -> f64 {
+    let t: f64 = 0.0
+    for i in 0..flows.len { t += flows[i] / std.f64.pow(1.0 + rate, (days[i].floor() - days[0].floor()) / 365.0) }
+    t
+}
+
+// Years as banks count them.
+
+priv fn leap(y: i64) -> bool { (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 }
+
+priv fn days_360(from: i64, to: i64, euro: bool) -> i64 {
+    let (y1, m1, d1) = serial_date(from)
+    let (y2, m2, d2) = serial_date(to)
+    if euro { d1 = std.num.min(d1, 30); d2 = std.num.min(d2, 30) } else {
+        if serial_date(from + 1).2 == 1 { d1 = 30 }
+        if serial_date(to + 1).2 == 1 { if d1 < 30 { d2 = 1; m2 += 1 } else { d2 = 30 } }
+    }
+    (y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1
+}
+
+/// The part of a year between two days: months of 30 days, real days in real years, real days in
+/// years of 360 or of 365, or months of 30 days the European way.
+priv fn year_share(from: i64, to: i64, basis: f64) -> f64 fails { Error } {
+    let real = (to - from).to_f64()
+    if !(basis >= 0.0 && basis < 5.0) { fail .Num }
+    match basis.to_u64() {
+        0 => {
+            let (y1, m1, d1) = serial_date(from)
+            let (y2, m2, d2) = serial_date(to)
+            let ends = m1 == 2 && serial_date(from + 1).2 == 1
+            if ends && m2 == 2 && serial_date(to + 1).2 == 1 { d2 = 30 }
+            if ends { d1 = 30 }
+            if d2 == 31 && d1 >= 30 { d2 = 30 }
+            if d1 == 31 { d1 = 30 }
+            ((y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1).to_f64() / 360.0
+        }
+        1 => {
+            let (y1, m1, d1) = serial_date(from)
+            let (y2, m2, d2) = serial_date(to)
+            if y1 == y2 { return real / if leap(y1) { 366.0 } else { 365.0 } }
+            if y2 == y1 + 1 && (m1 > m2 || (m1 == m2 && d1 >= d2)) {
+                let has = (leap(y1) && m1 <= 2) || (leap(y2) && (m2 > 2 || (m2 == 2 && d2 == 29)))
+                return real / if has { 366.0 } else { 365.0 }
+            }
+            let days = (date_serial(y2 + 1, 1, 1) - date_serial(y1, 1, 1)).to_f64()
+            real / (days / (y2 - y1 + 1).to_f64())
+        }
+        2 => real / 360.0
+        3 => real / 365.0
+        4 => days_360(from, to, true).to_f64() / 360.0
+        _ => fail .Num
+    }
+}
+
+// The functions behind the distributions.
+
+/// The logarithm of the gamma function above 0, by Lanczos.
+priv fn ln_gamma(x: f64) -> f64 {
+    if x < 0.5 { return std.f64.ln(PI / std.f64.sin(PI * x).abs()) - ln_gamma(1.0 - x) }
+    let c = [676.5203681218851f64, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7]
+    let z = x - 1.0
+    let sum: f64 = 0.99999999999980993
+    for i in 0..8u64 { sum += c[i] / (z + i.to_f64() + 1.0) }
+    let t = z + 7.5
+    0.9189385332046727 + (z + 0.5) * std.f64.ln(t) - t + std.f64.ln(sum)
+}
+
+priv fn gamma(x: f64) -> f64 {
+    if x == x.floor() && x > 0.0 && x < 171.5 { let out: f64 = 1.0; let k: f64 = 2.0; while k < x { out *= k; k += 1.0 }; return out }
+    if x < 0.5 { return PI / (std.f64.sin(PI * x) * gamma(1.0 - x)) }
+    std.f64.exp(ln_gamma(x))
+}
+
+priv fn ln_beta(a: f64, b: f64) -> f64 { ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b) }
+
+/// The part of a gamma distribution above `x`: a series on the left, a continued fraction on the right.
+priv fn gamma_above(a: f64, x: f64) -> f64 {
+    if x <= 0.0 { return 1.0 }
+    if !x.is_finite() { return 0.0 }
+    let front = std.f64.exp(a * std.f64.ln(x) - x - ln_gamma(a))
+    if x < a + 1.0 {
+        let (term, sum, k) = (1.0 / a, 1.0 / a, a)
+        for _ in 0..10_000 { k += 1.0; term *= x / k; sum += term; if term < sum * 1e-17 { break } }
+        return 1.0 - sum * front
+    }
+    let b = x + 1.0 - a
+    let c: f64 = 1e300
+    let d = 1.0 / b
+    let h = d
+    for i in 1..10_000u64 {
+        let k = i.to_f64()
+        let step = -k * (k - a)
+        b += 2.0
+        d = 1.0 / away(step * d + b)
+        c = away(b + step / c)
+        h *= d * c
+        if (d * c - 1.0).abs() < 1e-16 { break }
+    }
+    h * front
+}
+
+priv fn away(x: f64) -> f64 { if x.abs() < 1e-300 { 1e-300 } else { x } }
+
+/// The part of a beta distribution below `x`.
+priv fn beta_below(x: f64, a: f64, b: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    if x > (a + 1.0) / (a + b + 2.0) { return 1.0 - beta_below(1.0 - x, b, a) }
+    let front = std.f64.exp(a * std.f64.ln(x) + b * std.f64.ln(1.0 - x) - ln_beta(a, b)) / a
+    let c: f64 = 1.0
+    let d = 1.0 / away(1.0 - (a + b) * x / (a + 1.0))
+    let h = d
+    for i in 1..10_000u64 {
+        let k = i.to_f64()
+        let up = k * (b - k) * x / ((a + 2.0 * k - 1.0) * (a + 2.0 * k))
+        d = 1.0 / away(1.0 + up * d)
+        c = away(1.0 + up / c)
+        h *= d * c
+        let down = -(a + k) * (a + b + k) * x / ((a + 2.0 * k) * (a + 2.0 * k + 1.0))
+        d = 1.0 / away(1.0 + down * d)
+        c = away(1.0 + down / c)
+        h *= d * c
+        if (d * c - 1.0).abs() < 1e-16 { break }
+    }
+    h * front
+}
+
+priv fn erfc(x: f64) -> f64 { if x < 0.0 { 2.0 - gamma_above(0.5, x * x) } else { gamma_above(0.5, x * x) } }
+priv fn erf(x: f64) -> f64 {
+    if x.abs() > 0.5 { return 1.0 - erfc(x) }
+    // Near 0 the series itself keeps all its digits.
+    let (term, sum, k) = (x, x, 0.0f64)
+    for _ in 0..40 { k += 1.0; term *= -x * x / k; sum += term / (2.0 * k + 1.0) }
+    sum * 1.1283791670955126
+}
+
+priv fn bell(z: f64) -> f64 { std.f64.exp(-z * z / 2.0) * 0.3989422804014327 }
+priv fn cdf_normal(z: f64) -> f64 { erfc(-z * 0.7071067811865476) / 2.0 }
+/// By symmetry, so that both tails keep their digits.
+priv fn inverse_normal(p: f64) -> f64 { if p > 0.5 { inverse(1.0 - p, 40.0) { y => cdf_normal(-y) } } else { -inverse(p, 40.0) { y => cdf_normal(-y) } } }
+priv fn student_above(t: f64, free: f64) -> f64 { let half = beta_below(free / (free + t * t), free / 2.0, 0.5) / 2.0; if t < 0.0 { 1.0 - half } else { half } }
+priv fn inverse_student(p: f64, free: f64) -> f64 { if p > 0.5 { inverse(1.0 - p, 1e300) { y => student_above(y, free) } } else { -inverse(p, 1e300) { y => student_above(y, free) } } }
+priv fn fisher_above(x: f64, a: f64, b: f64) -> f64 { beta_below(b / (b + a * x), b / 2.0, a / 2.0) }
+
+priv fn density_gamma(x: f64, a: f64, b: f64) -> f64 fails { Error } {
+    if x == 0.0 { return if a < 1.0 { fail .Num } else if a == 1.0 { 1.0 / b } else { 0.0 } }
+    std.f64.exp((a - 1.0) * std.f64.ln(x / b) - x / b - ln_gamma(a)) / b
+}
+
+/// Where above 0 a function that falls from 1 to 0 has the value `p`, up to `most`.
+priv fn inverse(p: f64, most: f64, f: f64 -> f64) -> f64 {
+    let (lo, hi) = (0.0f64, std.num.min(most, 1.0))
+    while hi < most && f(hi) > p { lo = hi; hi = std.num.min(hi * 2.0, most) }
+    for _ in 0..1100 {
+        let mid = lo + (hi - lo) / 2.0
+        if mid == lo || mid == hi { break }
+        if f(mid) > p { lo = mid } else { hi = mid }
+    }
+    lo + (hi - lo) / 2.0
+}
+
+priv fn ln_choose(n: f64, k: f64) -> f64 { ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0) }
+priv fn hyper(j: f64, m: f64, good: f64, all: f64) -> f64 { std.f64.exp(ln_choose(good, j) + ln_choose(all - good, m - j) - ln_choose(all, m)) }
+
+/// How many ways there are to pick `k` of `n`, exact while the numbers are small.
+priv fn choose(n: f64, k: f64) -> f64 {
+    let few = std.num.min(k, n - k)
+    if few > 1000.0 { return std.f64.exp(ln_choose(n, k)) }
+    let (out, i): (f64, f64) = (1.0, 1.0)
+    while i <= few && out.is_finite() { out = out * (n - few + i) / i; i += 1.0 }
+    if out < 9e15 { out.round() } else { out }
+}
+
+priv fn binomial(k: f64, n: f64, p: f64) -> f64 {
+    if p == 0.0 { return if k == 0.0 { 1.0 } else { 0.0 } }
+    if p == 1.0 { return if k == n { 1.0 } else { 0.0 } }
+    if n < 1000.0 { choose(n, k) * std.f64.pow(p, k) * std.f64.pow(1.0 - p, n - k) }
+    else { std.f64.exp(ln_choose(n, k) + k * std.f64.ln(p) + (n - k) * std.f64.ln(1.0 - p)) }
+}
