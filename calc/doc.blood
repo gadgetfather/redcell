@@ -16,6 +16,8 @@ pub struct Sheet {
     pub page: PageSetup = PageSetup {}
     /// Left out of the list of tabs. Ask `visible_tabs`, which always has one.
     pub hidden: bool = false
+    /// How large the window shows it, in percent. A matter of looking, so undo leaves it alone.
+    pub zoom: u32 = 100
     /// Cells shown as one. The top left cell holds the content.
     pub merges: Vec<Area> = []
     /// Styles of whole columns, by local column: a cell without a style of its own shows this.
@@ -69,6 +71,9 @@ pub fn Doc.sheet(d: Doc, tab: u32) -> view Sheet { d.sheets[tab.to_u64()] }
 
 /// A tab's layout to change and hand to `set_sheet`.
 pub fn Doc.layout(d: Doc, tab: u32) -> Sheet { d.sheets[tab.to_u64()].clone() }
+
+/// From a quarter to four times the usual size. It is saved with the next save, but is no change that asks for one.
+pub fn Doc.set_zoom(mut d: Doc, tab: u32, percent: u32) { d.sheets[tab.to_u64()].zoom = std.num.clamp(percent, 25, 400) }
 
 /// Replaces a tab's layout without history, for loading files.
 pub fn Doc.load_sheet(mut d: Doc, tab: u32, sheet: Sheet) {
@@ -269,7 +274,8 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
             .Some(.Cells(old))
         }
         .Layout { tab, sheet } => {
-            let old = std.mem.replace(mut d.sheets[tab.to_u64()], sheet.clone())
+            let zoom = d.sheets[tab.to_u64()].zoom
+            let old = std.mem.replace(mut d.sheets[tab.to_u64()], Sheet { zoom, ..sheet.clone() })
             tell_rows(mut d, tab)
             .Some(.Layout { tab, sheet: old })
         }
@@ -277,7 +283,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
             let lost = d.book.reshape(tab, move_by)?
             let old: Vec<(u32, Sheet)> = [(tab, d.sheets[tab.to_u64()].clone())]
             for item in sheets { if item.0 != tab { old.push((item.0, d.sheets[item.0.to_u64()].clone())) } }
-            for item in sheets { d.sheets[item.0.to_u64()] = item.1.clone() }
+            for item in sheets { let zoom = d.sheets[item.0.to_u64()].zoom; d.sheets[item.0.to_u64()] = Sheet { zoom, ..item.1.clone() } }
             if sheets.is_empty() {
                 reshape_sheet(mut d.sheets[tab.to_u64()], move_by)
                 for t in d.book.tabs() {

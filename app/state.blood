@@ -14,7 +14,7 @@ pub enum Cmd {
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze
     SortUp, SortDown, Filter
     NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight
-    Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
+    Zoom(u32), ZoomIn, ZoomOut, Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
     Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
 
@@ -26,7 +26,7 @@ pub enum Look { Auto, Light, Dark }
 pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment }
 
 @derive(Copy, Eq)
-pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Cell, Tab, Choice, Filter }
+pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, Choice, Filter }
 
 /// Where an open menu hangs.
 @derive(Copy, Eq)
@@ -228,28 +228,28 @@ fn State.sync_field(mut s: State) {
 
 /// Scrolls until a cell is in view.
 fn State.reveal(mut s: State, p: calc.Pos) {
-    let g = s.geo(s.grid_w, s.grid_h)
+    let (frozen_w, frozen_h) = (s.sheet().cols.start(s.sheet().frozen_cols), s.sheet().rows.start(s.sheet().frozen_rows))
     let col = p.local_col()
     if col >= s.sheet().frozen_cols {
         let x0 = s.sheet().cols.start(col)
         let x1 = x0 + s.sheet().cols.size(col).to_f64()
-        let room = (g.w - HEAD_W).to_f64()
-        if x0 - s.scroll_x < g.frozen_w { s.scroll_x = x0 - g.frozen_w }
-        else if x1 - s.scroll_x > room { s.scroll_x = std.num.min(x1 - room, x0 - g.frozen_w) }
+        let room = ((s.grid_w - HEAD_W) / s.zoom()).to_f64()
+        if x0 - s.scroll_x < frozen_w { s.scroll_x = x0 - frozen_w }
+        else if x1 - s.scroll_x > room { s.scroll_x = std.num.min(x1 - room, x0 - frozen_w) }
     }
     if p.row >= s.sheet().frozen_rows {
         let y0 = s.sheet().rows.start(p.row)
         let y1 = y0 + s.sheet().rows.size(p.row).to_f64()
-        let room = (g.h - HEAD_H).to_f64()
-        if y0 - s.scroll_y < g.frozen_h { s.scroll_y = y0 - g.frozen_h }
-        else if y1 - s.scroll_y > room { s.scroll_y = std.num.min(y1 - room, y0 - g.frozen_h) }
+        let room = ((s.grid_h - HEAD_H) / s.zoom()).to_f64()
+        if y0 - s.scroll_y < frozen_h { s.scroll_y = y0 - frozen_h }
+        else if y1 - s.scroll_y > room { s.scroll_y = std.num.min(y1 - room, y0 - frozen_h) }
     }
     s.limit_scroll()
 }
 
 fn State.limit_scroll(mut s: State) {
-    let bottom = s.sheet().rows.start((calc.MAX_ROWS - 1).to_u32()) - (s.grid_h / 2.0).to_f64()
-    let right = s.sheet().cols.start((calc.MAX_COLS - 1).to_u32()) - (s.grid_w / 2.0).to_f64()
+    let bottom = s.sheet().rows.start((calc.MAX_ROWS - 1).to_u32()) - (s.grid_h / s.zoom() / 2.0).to_f64()
+    let right = s.sheet().cols.start((calc.MAX_COLS - 1).to_u32()) - (s.grid_w / s.zoom() / 2.0).to_f64()
     s.scroll_y = std.num.clamp(s.scroll_y, 0.0, std.num.max(bottom, 0.0))
     s.scroll_x = std.num.clamp(s.scroll_x, 0.0, std.num.max(right, 0.0))
 }

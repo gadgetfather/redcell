@@ -141,6 +141,9 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             if past != at { let _ = s.doc.move_tab(tab, s.doc.book.tabs().index_of(shown[past]) ?? 0) }
         }
         // The window's loop asks the Mac when this leaves the choice to it.
+        .Zoom(p) => s.zoom_to(p, HEAD_W, HEAD_H)
+        .ZoomIn => { for p in ZOOMS { if p > s.sheet().zoom { s.zoom_to(p, HEAD_W, HEAD_H); break } } }
+        .ZoomOut => { let to: u32 = 25; for p in ZOOMS { if p < s.sheet().zoom { to = p } }; s.zoom_to(to, HEAD_W, HEAD_H) }
         .Look(l) => { s.look = l; s.dark = l is .Dark }
         .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page })
         .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page })

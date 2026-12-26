@@ -66,7 +66,10 @@ priv fn draw_dialog(s: State, mut v: ui.View<Msg>, c: Colors, d: Dialog) {
 priv fn shortcuts(mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { cmd: true, shift: true }
-    let plain: [(u32, Cmd); 17] = [
+    v.key(.Char { ch: '+' }, shift, .Do(.ZoomIn))
+    v.key(.Char { ch: '=' }, shift, .Do(.ZoomIn))
+    let plain: [(u32, Cmd); 21] = [
+        ('=', .ZoomIn), ('+', .ZoomIn), ('-', .ZoomOut), ('0', .Zoom(100)),
         ('n', .New), ('o', .Open), ('s', .Save), ('z', .Undo), ('x', .Cut), ('c', .Copy), ('v', .Paste), ('a', .SelectAll), ('f', .Find),
         ('b', .Bold), ('i', .Italic), ('u', .Underline), ('p', .Print), ('y', .Redo), ('t', .NewTab), (']', .MoreDecimals), ('[', .FewerDecimals),
     ]
@@ -235,6 +238,7 @@ priv fn draw_tabs(s: State, mut v: ui.View<Msg>, c: Colors) {
         v.space()
         let muted = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, 0) })
         v.text("stats", s.stats, muted)
+        tool(mut v, c, mut 0.0, "zoom", "${s.sheet().zoom}%", 46.0, false, 0, .Menu(MenuAt { kind: .Zoom, x: 100000.0, y: 100000.0 }))
     }
 }
 
@@ -311,13 +315,18 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .View => [
             act("Freeze above and left of this cell", "", .Freeze), act("Unfreeze", "", .Unfreeze), gap()
             act("Show hidden rows and columns", "", .ShowHidden), under("Hidden sheets", .HiddenTabs), gap()
-            under("Appearance", .Look)
+            under("Zoom", .Zoom), under("Appearance", .Look)
         ]
         .HiddenTabs => {
             let out: Vec<Item> = []
             let shown = s.doc.visible_tabs()
             for t in s.doc.book.tabs() { if !shown.contains(t) { out.push(act("Show \u{201C}${s.doc.book.tab_name(t)}\u{201D}", "", .ShowTab(t))) } }
             if out.is_empty() { out.push(Item { label: "None" }) }
+            out
+        }
+        .Zoom => {
+            let out = [act("Zoom in", "\u{2318}+", .ZoomIn), act("Zoom out", "\u{2318}-", .ZoomOut), gap()]
+            for p in ZOOMS { out.push(Item { on: p == s.sheet().zoom, ..act("$p%", if p == 100 { "\u{2318}0" } else { "" }, .Zoom(p)) }) }
             out
         }
         .Look => [

@@ -399,7 +399,9 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
                 s.page.fit = fits && (n.num("fitToWidth") ?? 1.0) == 1.0
             }
             "sheetViews" => {
-                let pane = r.node(t, 0)?.at("sheetView/pane")
+                let views = r.node(t, 0)?
+                s.zoom = percent(views.at("sheetView").num("zoomScale") ?? 100.0)
+                let pane = views.at("sheetView/pane")
                 if pane.attr("state") == "frozen" || pane.attr("state") == "frozenSplit" {
                     s.frozen_cols = std.num.clamp(pane.num("xSplit") ?? 0.0, 0.0, 1000.0).to_u32()
                     s.frozen_rows = std.num.clamp(pane.num("ySplit") ?? 0.0, 0.0, 1000.0).to_u32()

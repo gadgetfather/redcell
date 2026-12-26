@@ -305,7 +305,7 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
         if s.page.fit { o.push_str("<pageSetUpPr fitToPage=\"1\"/>") }
         o.push_str("</sheetPr>")
     }
-    o.push_str("<sheetViews><sheetView workbookViewId=\"0\">")
+    o.push_str("<sheetViews><sheetView${if s.zoom == 100 { "" } else { " zoomScale=\"${s.zoom}\" zoomScaleNormal=\"${s.zoom}\"" }} workbookViewId=\"0\">")
     if s.frozen_rows + s.frozen_cols > 0 {
         o.push_str("<pane")
         if s.frozen_cols > 0 { o.push_str(" xSplit=\"${s.frozen_cols}\"") }

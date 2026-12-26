@@ -716,6 +716,9 @@ priv fn read_mark_group(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, kit: Kit, g
     }
 }
 
+/// A zoom that a window can show.
+fn percent(x: f64) -> u32 { std.num.clamp(x.round(), 25.0, 400.0).to_u32() }
+
 /// The tabs' frozen rows and columns, which are kept with the window's settings.
 priv fn read_frozen(mut d: calc.Doc, n: Node) {
     for k in n.kids {
@@ -723,6 +726,7 @@ priv fn read_frozen(mut d: calc.Doc, n: Node) {
             for e in k.kids {
                 let Some(tab) = d.book.tab_named(e.attr("name")) else { continue }
                 let s = d.layout(tab)
+                if setting(e, "ZoomValue") > 0.0 { s.zoom = percent(setting(e, "ZoomValue")) }
                 if setting(e, "HorizontalSplitMode") == 2.0 { s.frozen_cols = std.num.clamp(setting(e, "HorizontalSplitPosition"), 0.0, 1000.0).to_u32() }
                 if setting(e, "VerticalSplitMode") == 2.0 { s.frozen_rows = std.num.clamp(setting(e, "VerticalSplitPosition"), 0.0, 1000.0).to_u32() }
                 d.load_sheet(tab, s)

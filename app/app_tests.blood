@@ -166,3 +166,39 @@ test "charts are picked, moved, sized and deleted" {
     h.click("A1")
     assert h.s.chart.is_none()
 }
+
+test "zooming, and working in a zoomed sheet" {
+    let h = Hand.new([("A1", "1"), ("D9", "far")])
+    h.cmd('+')
+    assert h.s.sheet().zoom == 110
+    h.cmd('0')
+    assert h.s.sheet().zoom == 100
+    let _ = h.s.doc.set_sheet(0, calc.Sheet { charts: [calc.Chart { x: 300.0, y: 300.0, w: 200.0, h: 100.0, ..h.s.doc.new_chart(calc.Area.of(at("A1"), at("A1")), .Column) }], ..calc.Sheet {} }, h.s.area)
+    let _ = h.s.doc.set_zoom(0, 150)
+    h.show()
+    h.click("B3")
+    assert h.s.cursor == at("B3") && h.s.rect_of(calc.Area.of(at("B3"), at("B3"))) == ui.Rect.new(HEAD_W + 150.0, HEAD_H + 72.0, 150.0, 36.0)
+    // A column takes the width that the drag shows.
+    let g = h.w.rect_of(grid_id()) ?? ui.Rect.zero()
+    let (x, y) = (g.x + HEAD_W, g.y + HEAD_H)
+    h.drag((x + 149.0, g.y + 8.0), (x + 179.0, g.y + 8.0))
+    assert h.s.sheet().cols.size(0) == 120.0
+    // Undo leaves the zoom alone.
+    h.cmd('z')
+    assert h.s.sheet().cols.size(0) == 100.0 && h.s.sheet().zoom == 150
+    h.drag((x + 500.0, y + 480.0), (x + 530.0, y + 465.0))
+    let c = h.s.sheet().charts[0].clone()
+    assert c.x == 320.0
+    assert c.y == 290.0
+    // What is under a point stays there.
+    let (px, py) = h.place("B3")
+    let _ = h.s.zoom_to(165, px - g.x, py - g.y)
+    h.show()
+    h.send(.Down { x: px, y: py })
+    h.send(.Up { x: px, y: py })
+    assert h.s.cursor == at("B3")
+    // Far down, the active cell is still brought into view.
+    h.s.reveal(at("C400"))
+    let r = h.s.rect_of(calc.Area.of(at("C400"), at("C400")))
+    assert r.y > HEAD_H && r.bottom() <= h.s.grid_h + 1.0
+}
