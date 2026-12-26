@@ -6,13 +6,13 @@ priv const SERIF: u8 = 16u8
 priv const MONO: u8 = 17u8
 priv const SANS: u8 = 18u8
 
-priv const NIGHT: ui.Color = ui.Color.srgb(9u8, 6u8, 7u8, 1.0)
-priv const WIRE: ui.Color = ui.Color.srgb(122u8, 26u8, 42u8, 1.0)
-priv const BLOOD: ui.Color = ui.Color.srgb(222u8, 22u8, 50u8, 1.0)
-priv const HOT: ui.Color = ui.Color.srgb(255u8, 92u8, 104u8, 1.0)
-priv const PLASMA: ui.Color = ui.Color.srgb(255u8, 212u8, 71u8, 1.0)
-priv const BONE: ui.Color = ui.Color.srgb(247u8, 236u8, 233u8, 1.0)
-priv const ASH: ui.Color = ui.Color.srgb(168u8, 142u8, 145u8, 1.0)
+priv const NIGHT: ui.Color = ui.Color.srgb(6u8, 1u8, 2u8, 1.0)
+priv const WIRE: ui.Color = ui.Color.srgb(120u8, 28u8, 18u8, 1.0)
+priv const BLOOD: ui.Color = ui.Color.srgb(214u8, 48u8, 34u8, 1.0)
+priv const HOT: ui.Color = ui.Color.srgb(255u8, 122u8, 96u8, 1.0)
+priv const PLASMA: ui.Color = ui.Color.srgb(255u8, 122u8, 96u8, 1.0)
+priv const BONE: ui.Color = ui.Color.srgb(247u8, 60u8, 42u8, 1.0)
+priv const ASH: ui.Color = ui.Color.srgb(166u8, 46u8, 34u8, 1.0)
 
 // Beats at 120 a minute: each is half a second, four make a bar. Scenes start on these.
 priv const MILLION: f32 = 8.0
@@ -75,7 +75,7 @@ priv fn Film.headline(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloods
     let shown = bloodshot.ramp(t, at(l.from), bloodshot.ms(50)) * (1.0 - bloodshot.ramp(t, at(l.to) - bloodshot.ms(100), bloodshot.ms(100)))
     stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: l.x, anchor_y: l.y, sx: s0, sy: s0, opacity: shown })
     stage.layer_effect(bloodshot.gpu.LayerEffect.glow(bloodshot.gpu.Glow {
-        threshold: 0.12, tint: ui.Color.srgb(255u8, 40u8, 60u8, 0.55), radius_px: 60.0, intensity: 1.1
+        threshold: 0.12, tint: ui.Color.srgb(255u8, 40u8, 24u8, 0.35), radius_px: 22.0, intensity: 0.4
     }))
     let ink = bloodshot.mix_color(l.ink, HOT, bloodshot.flash(t, at(l.from), bloodshot.ms(500)))
     stage.bleed_begin(v)
@@ -251,7 +251,7 @@ priv fn Film.blink(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
     swarm(mut stage, t)
     f.headline(mut stage, mut v, t, "dont", "DON'T", Line { y: 200.0, pt: 150.0, from: BLINK, to: 19.5, ink: BONE })
     f.headline(mut stage, mut v, t, "blink", "BLINK", Line { y: 350.0, pt: 150.0, from: 17.0, to: 19.5, ink: BONE })
-    f.headline(mut stage, mut v, t, "secs", "0.05 SECONDS", Line { y: 245.0, pt: 176.0, from: 21.0, to: EDIT, ink: BONE, slam: 0.5 })
+    f.headline(mut stage, mut v, t, "secs", "0.05 SECONDS", Line { y: 245.0, pt: 152.0, from: 21.0, to: EDIT, ink: BONE, slam: 0.5 })
     f.note(mut stage, mut v, t, "that", "That was a million formulas, in real time.", Line { y: 370.0, pt: 26.0, from: 21.6, to: EDIT, ink: BONE })
     f.note(mut stage, mut v, t, "src", "Redcell's own benchmark, middle of three runs on an M4 MacBook Air", Line { y: 506.0, pt: 14.0, from: 21.6, to: EDIT, ink: ASH })
 }
@@ -270,7 +270,7 @@ priv const BOX_W: f32 = 210.0
 priv const BOX_H: f32 = 46.0
 
 priv fn cell(mut stage: bloodshot.Stage, x: f32, y: f32, glow: f32) {
-    block(mut stage, x, y, BOX_W, BOX_H, bloodshot.mix_color(WIRE, BLOOD, glow), 0.16 + 0.5 * glow)
+    block(mut stage, x, y, BOX_W, BOX_H, bloodshot.mix_color(WIRE, BLOOD, glow), 0.16 + 0.14 * glow)
     outline(mut stage, x, y, BOX_W, BOX_H, 1.0 + glow, bloodshot.mix_color(WIRE, HOT, glow), 0.6 + 0.4 * glow)
 }
 
@@ -289,7 +289,7 @@ priv fn vessel(mut sk: bloodshot.Sketch, a: ui.canvas.Pt, bend: ui.canvas.Pt, b:
 /// The benchmark's own sheet around row 500,001: column A holds numbers, column B doubles them, and
 /// C1 adds up a million cells. Changing one number runs exactly two formulas.
 priv fn Film.edit(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    f.headline(mut stage, mut v, t, "chg", "CHANGE ONE CELL", Line { y: 270.0, pt: 116.0, from: EDIT, to: 26.0, ink: BONE })
+    f.headline(mut stage, mut v, t, "chg", "CHANGE ONE CELL", Line { y: 270.0, pt: 98.0, from: EDIT, to: 26.0, ink: BONE })
     if t < at(26.0) { return }
     let come = arrive(t, 26.0, 700)
     let mid = ROW_TOP + 2.0 * (BOX_H + 4.0)
@@ -415,7 +415,7 @@ priv fn Film.agent(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
     let rise = (1.0 - arrive(t, AGENT + 0.5, 600)) * 80.0
     let a = bloodshot.ramp(t, at(AGENT + 0.5), bloodshot.ms(120))
     let y = 180.0 + rise
-    block(mut stage, 110.0, y, 740.0, 280.0, ui.Color.srgb(22u8, 13u8, 16u8, 1.0), a)
+    block(mut stage, 110.0, y, 740.0, 280.0, ui.Color.srgb(14u8, 3u8, 4u8, 1.0), a)
     outline(mut stage, 110.0, y, 740.0, 280.0, 1.2, WIRE, a)
     let pt: f32 = 22.0
     let first = typed(t, ASK, AGENT + 1.0, 2.0)
@@ -439,7 +439,7 @@ priv fn Film.agent(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
     let on_first = t < at(AGENT + 4.2)
     let caret_x = left + 28.0 + f.width(MONO, if on_first { ASK[0..first] } else { READ[0..second] }, pt)
     block(mut stage, caret_x + 2.0, y + (if on_first { 30.0 } else { 114.0 }), 11.0, 24.0, HOT, a)
-    f.headline(mut stage, mut v, t, "too", "AGENTS CAN USE IT TOO", Line { y: 100.0, pt: 92.0, from: AGENT, to: WINDOW })
+    f.headline(mut stage, mut v, t, "too", "AGENTS CAN USE IT TOO", Line { y: 100.0, pt: 81.0, from: AGENT, to: WINDOW })
     f.note(mut stage, mut v, t, "mcp", "A command line and an MCP server, built in", Line { y: 500.0, pt: 22.0, from: AGENT + 7.5, to: WINDOW, ink: BONE })
 }
 
@@ -473,7 +473,7 @@ priv fn mark(mut v: ui.View<bloodshot.PreviewMsg>, x: f32, y: f32, size: f32) {
     let r = size * 0.5
     let hole = size * 0.36
     let _ = bloodshot.draw_pill_spec(mut v, "disc", ui.Rect.new(x - r, y - r, size, size), bloodshot.PillSpec { fill: BLOOD })
-    let _ = bloodshot.draw_panel_spec(mut v, "hole", ui.Rect.new(x - hole * 0.5, y - hole * 0.5, hole, hole), bloodshot.PanelSpec { radius: hole * 0.2, fill: BONE })
+    let _ = bloodshot.draw_panel_spec(mut v, "hole", ui.Rect.new(x - hole * 0.5, y - hole * 0.5, hole, hole), bloodshot.PanelSpec { radius: hole * 0.2, fill: NIGHT })
 }
 
 priv fn Film.finish(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
@@ -493,12 +493,12 @@ impl bloodshot.Painter for Film {
     fn draw(f: Film, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
         let t = sample.t_ns
         v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            // The real app keeps its own colours; everything else glows.
+            // The real app keeps its own colours; everything else has a faint halo.
             let app = during(t, WINDOW, FINISH)
             stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
                 ca_px: 0.4, grain: 0.012, vignette: 0.24
-                bloom_intensity: if app { 0.03 } else { 0.14 }, halation_intensity: if app { 0.05 } else { 0.28 }
-                ambient_strength: if app { 0.0 } else { 0.35 }
+                bloom_intensity: if app { 0.0 } else { 0.04 }, halation_intensity: if app { 0.0 } else { 0.07 }
+                ambient_strength: if app { 0.0 } else { 0.08 }
                 ..bloodshot.gpu.CinemaGrade.crimson_halation()
             })
             // The smoke moves so slowly that fading between pictures two seconds apart looks the same.

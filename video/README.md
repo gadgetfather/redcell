@@ -36,4 +36,4 @@ make an empty file `/tmp/stateN` (only one at a time) and run `redcell --headles
 `verify` does not say `CLEAN`. What is left is meant: words that appear, jump or run off the frame on a beat, a counter
 that gets wider as it grows, and red type for a few frames over a cell that is still lit. `render.sh` turns the check off for that reason.
 
-The headline font is Noto Serif Display Bold narrowed to 70% and renamed. All fonts are under the SIL Open Font License.
+The headline font is Noto Serif SemiBold narrowed to 76% and renamed. All fonts are under the SIL Open Font License.

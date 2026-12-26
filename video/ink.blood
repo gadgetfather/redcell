@@ -8,7 +8,7 @@ pub struct Ink { pub wine: f32 }
 impl bloodshot.Painter for Ink {
     fn draw(r: Ink, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
         v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
-            stage.ink_water(stage.canvas, bloodshot.gpu.InkWater { wine_boost: r.wine, ground: ui.Color.srgb(9u8, 6u8, 7u8, 1.0), ..bloodshot.gpu.InkWater {} }, bloodshot.secs(sample.t_ns))
+            stage.ink_water(stage.canvas, bloodshot.gpu.InkWater { wine_boost: r.wine, ground: ui.Color.srgb(6u8, 1u8, 2u8, 1.0), ..bloodshot.gpu.InkWater {} }, bloodshot.secs(sample.t_ns))
         }
     }
 }
@@ -18,7 +18,7 @@ pub fn redcell_ink_scene() -> bloodshot.Scene<Ink> fails { bloodshot.Error } {
     let _ = seq.beat("Smoke")
     seq.seek(bloodshot.ms(47000))
     bloodshot.Scene<Ink> {
-        title: "Redcell smoke", duration_ns: bloodshot.ms(47000), rig: Ink { wine: 1.6 }
+        title: "Redcell smoke", duration_ns: bloodshot.ms(47000), rig: Ink { wine: 0.5 }
         spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }
