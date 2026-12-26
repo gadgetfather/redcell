@@ -1,0 +1,342 @@
+/// The film's opening: one Excel file, opened by Redcell and by Apple Numbers. The race runs in real
+/// time, and its times are the medians in docs/benchmarks.md.
+namespace bloodshot.redcell
+
+/// The cell lands on the file: "This is an Excel file."
+const OPEN: f32 = 0.62
+/// Its rows pour past, and stop at the last one.
+const POUR: f32 = 1.95
+const POURED: f32 = 3.75
+/// "Let's open it." Both start here.
+const CLOSE: f32 = 4.0
+const GATE: f32 = 5.0
+/// Redcell is ready.
+const RACED: f32 = GATE + REDCELL_TIME
+/// The camera leaves to follow Numbers.
+const CHASE: f32 = 5.62
+/// Beside it, the same rows in Numbers' own kind of file.
+const SIDE: f32 = 10.9
+const SIDE_RED: f32 = SIDE + 0.47
+const SIDE_NUM: f32 = SIDE + 1.13
+/// Numbers is ready.
+const DONE: f32 = GATE + NUMBERS_TIME
+/// The camera pulls back over both, and then the cell leaps away.
+const WHOLE: f32 = 15.00
+const LIFT: f32 = 17.15
+
+/// Seconds to open an Excel file of 100,000 rows.
+const REDCELL_TIME: f32 = 0.47
+const NUMBERS_TIME: f32 = 9.46
+
+const ROW_H: f32 = 34.0
+const LAST: f32 = 50.0
+const LANE_R: f32 = 270.0
+const LANE_N: f32 = 390.0
+const LANE_H: f32 = 70.0
+
+/// Where the race clock's second `s` is on screen, and how many points a second takes.
+fn lane_scale(t: f32) -> f32 {
+    let near = 627.0 - 297.0 * swing(t, CHASE, 1.0)
+    near + (84.0 - near) * swing(t, WHOLE, 0.9)
+}
+
+fn lane_x(t: f32, s: f32) -> f32 {
+    let z = lane_scale(t)
+    let start = 150.0 + s * z
+    let follow = 620.0 + (s - race_clock(t)) * z
+    let near = start + (follow - start) * swing(t, CHASE, 1.0)
+    near + (82.0 + s * z - near) * swing(t, WHOLE, 0.9)
+}
+
+/// The lanes drop out of the picture as the cell leaps.
+fn lane_drop(t: f32) -> f32 { shake(t) + 620.0 * swing(t, LIFT, 0.8) }
+
+/// Seconds since both apps were started, until Numbers is ready.
+fn race_clock(t: f32) -> f32 { std.num.min<f32>(ui.nonneg_f32(t - GATE), NUMBERS_TIME) }
+
+const RACE_SIZE: f32 = 62.0
+/// Both runners push the end of their bar, so their middles are a little behind it.
+const RUNNER: f32 = 30.0
+
+/// The cell in this part of the film.
+fn race_hero(t: f32) -> Hero {
+    let size = RACE_SIZE
+    let floor = LANE_R + LANE_H * 0.5
+    if t < POUR {
+        let u = part(t, 0.02, OPEN - 0.02)
+        return Hero { x: 480.0, y: REST - 330.0 * (1.0 - u * u), size, turn: u }
+    }
+    if t < CLOSE {
+        // It falls beside the rows as they fly by, and lands on the last.
+        let u = part(t, POUR, POURED - POUR)
+        return Hero { x: 480.0 + 330.0 * swing(t, POUR, 0.9), y: REST - 130.0 * std.f32.sin(3.1415927 * std.f32.pow(u, 1.6)), size, turn: 5.0 * u }
+    }
+    if t < GATE {
+        let u = part(t, CLOSE, 0.72)
+        let x = 810.0 + (150.0 - RUNNER - 810.0) * u
+        return Hero { x, y: REST + (floor - REST) * u - hop(t, CLOSE, CLOSE + 0.72, 110.0), size, turn: 2.0 * u }
+    }
+    if t < LIFT { return Hero { x: lane_x(t, std.num.min<f32>(t - GATE, REDCELL_TIME)) - RUNNER, y: floor, size, turn: 2.0 * part(t, GATE, REDCELL_TIME) } }
+    // Up and away, and down again on the next thing.
+    let up = LIFT + 0.55
+    let from = lane_x(t, REDCELL_TIME) - RUNNER
+    let x = from + (480.0 - from) * swing(t, LIFT - 0.1, 0.95)
+    let u = part(t, up, LAND - up)
+    let y = if t < up { floor - (floor - 84.0) * settle(t, LIFT, up - LIFT) } else { 84.0 + (REST - 84.0) * u * u }
+    Hero { x, y, size, turn: 2.0 * part(t, LIFT, LAND - LIFT) }
+}
+
+/// A page with a turned corner. `top` is the middle of its upper edge.
+fn page(mut stage: bloodshot.Stage, x: f32, top: f32, w: f32, h: f32, ink: ui.Color, fill: f32, a: f32) {
+    if a < 0.01 || x - w > 960.0 || x + w < 0.0 || top > 560.0 { return }
+    let l = x - w * 0.5
+    let r = x + w * 0.5
+    let c = w * 0.16
+    let b = top + h
+    stage.fill_polygon([p(l, top), p(r - c, top), p(r, top + c), p(r, b), p(l, b)], ink, a * fill)
+    block(mut stage, l, top, w - c, 2.0, ink, a)
+    block(mut stage, l, b - 2.0, w, 2.0, ink, a)
+    block(mut stage, l, top, 2.0, h, ink, a)
+    block(mut stage, r - 2.0, top + c, 2.0, h - c, ink, a)
+    stage.fill_polygon([p(r - c, top), p(r, top + c), p(r - c, top + c)], ink, a * 0.8)
+}
+
+/// Text in the film's serif, `x` at its left and `y` at the middle of its capitals.
+fn Film.title(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, s: str, x: f32, y: f32, pt: f32, ink: ui.Color) {
+    if ink.a < 0.01 || x > 960.0 || x < -960.0 || y > 600.0 || y < -100.0 { return }
+    f.serif.draw_text(mut v, mut stage, key, s, x, y - f.cap_mid * pt, pt, ink, 0.0, 0)
+}
+
+fn Film.title_mid(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, s: str, x: f32, y: f32, pt: f32, ink: ui.Color) {
+    f.title(mut stage, mut v, key, s, x - f.width(SERIF, s, pt) * 0.5, y, pt, ink)
+}
+
+/// Small text whose left edge stays at `x`.
+fn Film.small(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, s: str, x: f32, y: f32, pt: f32, ink: ui.Color) {
+    if ink.a < 0.01 || x > 960.0 || x < -900.0 || y > 580.0 { return }
+    f.sans.draw_text(mut v, mut stage, key, s, x, y - bloodshot.line_height(pt) * 0.5, pt, ink, 0.0, 0)
+}
+
+/// The file, its rows, and the last of them.
+fn Film.pour(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let shift = shake(t)
+    let wide = 1.0 + 3.4 * plunge(t, POUR, 0.4)
+    let gone = 1.0 - part(t, POUR + 0.12, 0.26)
+    if gone > 0.0 {
+        let blow = fading(t, OPEN, 0.6)
+        let shown = part(t, 0.1, 0.4) * gone
+        let top = REST + shift
+        page(mut stage, 480.0, top, 190.0 * wide, 232.0 * wide, bloodshot.mix_color(BLOOD, HOT, blow), 0.12 + 0.2 * blow, shown)
+        f.title_mid(mut stage, mut v, "x", ".xlsx", 480.0, top + 118.0 * wide, 60.0 * wide, faded(BONE, shown))
+    }
+    let rows = part(t, POUR + 0.1, 0.25) * (1.0 - part(t, CLOSE + 0.1, 0.35))
+    if rows > 0.0 {
+        let along = swing(t, POUR, POURED - POUR) * LAST
+        // They close up again as the file does.
+        let tight = 1.0 - 0.75 * swing(t, CLOSE, 0.6)
+        let hit = fading(t, POURED, 0.8)
+        for j in 0..51u64 {
+            let y = REST + shift + ROW_H * 0.5 * tight + (j.to_f32() - along) * ROW_H * tight
+            // As they close up only the last few are left, or a frame would hold too many letters.
+            if y < -20.0 || y > 560.0 || (tight < 0.95 && j < 36) { continue }
+            let end = j == 50
+            let near = std.f32.exp(-(j.to_f32() - along).abs() * 0.07)
+            let a = rows * (if end { 1.0 } else { 0.35 + 0.5 * near })
+            if end {
+                block(mut stage, 60.0, y - 17.0 * tight, 820.0, ROW_H * tight, BLOOD, a * (0.16 + 0.5 * hit) * part(t, POURED - 0.05, 0.05))
+                block(mut stage, 60.0, y - 17.0 * tight, 820.0, 2.0, HOT, a * part(t, POURED - 0.05, 0.05))
+            } else { block(mut stage, 60.0, y + 16.5 * tight, 680.0, 0.8, WIRE, a * 0.7) }
+            let cells = ROWS_OF_FILE[j]
+            let ink = faded(if end { bloodshot.mix_color(BONE, HOT, hit) } else { ASH }, a)
+            let pt = 19.0 * tight
+            f.code(mut stage, mut v, "f$j", cells.0, 150.0 - f.width(MONO, cells.0, pt), y, pt, ink)
+            f.code(mut stage, mut v, "g$j", cells.1, 184.0, y, pt, ink)
+            f.code(mut stage, mut v, "h$j", cells.2, 336.0, y, pt, ink)
+            f.code(mut stage, mut v, "i$j", cells.3, 430.0, y, pt, ink)
+            f.code(mut stage, mut v, "j$j", cells.4, 590.0 - f.width(MONO, cells.4, pt), y, pt, ink)
+            f.code(mut stage, mut v, "k$j", cells.5, 730.0 - f.width(MONO, cells.5, pt), y, pt, ink)
+        }
+    }
+    crumbs(mut stage, t, OPEN, 480.0, REST, 24, 260.0)
+    crumbs(mut stage, t, POURED, 810.0, REST, 46, 380.0)
+}
+
+/// A running time with every digit in its own place, so that it doesn't tremble.
+fn Film.clock(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, seconds: f32, x: f32, y: f32, pt: f32, ink: ui.Color) {
+    let n = (seconds * 100.0 + 0.5).to_u64()
+    let tenths = (n / 10) % 10
+    let digits: [str; 4] = ["${n / 100}", ".", "$tenths", "${n % 10}"]
+    let wide = f.width(SERIF, "0", pt)
+    let at_x: [f32; 4] = [-1.92, -1.02, -0.45, 0.62]
+    for i in 0..4u64 {
+        let middle = x + (at_x[i] + 0.5) * wide - (if i == 1 { 0.27 * wide } else { 0.0 })
+        f.title_mid(mut stage, mut v, "$key$i", digits[i], middle, y, pt, ink)
+    }
+}
+
+/// Both lanes. They are a ruler of time: a second is as long for one as for the other.
+fn Film.race(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let drop = lane_drop(t)
+    let shown = part(t, CLOSE + 0.25, 0.4)
+    let z = lane_scale(t)
+    let clock = race_clock(t)
+    let half = LANE_H * 0.5
+    let start = lane_x(t, 0.0)
+    let r = LANE_R + drop
+    let n = LANE_N + drop
+    let whole = swing(t, WHOLE, 0.9)
+    // The ruler under the lanes.
+    let first = std.num.max<f32>((-start / z * 10.0).floor(), 0.0).to_u64()
+    for i in first..130u64 {
+        let x = start + i.to_f32() * 0.1 * z
+        if x > 960.0 { break }
+        let full = i % 10 == 0
+        let passed = if clock * 10.0 >= i.to_f32() { 1.0 } else { 0.0 }
+        let ping = if full && i > 0 { fading(t, GATE + i.to_f32() * 0.1, 0.5) * (if clock * 10.0 >= i.to_f32() { 1.0 } else { 0.0 }) } else { 0.0 }
+        let a = shown * (if full { 0.75 } else { 0.4 * (1.0 - whole) })
+        block(mut stage, x - 0.6, n + half + 6.0, 1.2 + 1.5 * ping, if full { 20.0 } else { 9.0 }, bloodshot.mix_color(WIRE, HOT, 0.45 * passed + 0.55 * ping), a)
+        if full && i > 0 && i < 100 { f.note(mut stage, mut v, "s$i", "${i / 10}", x, n + half + 40.0, 17.0, faded(bloodshot.mix_color(ASH, HOT, ping), shown * (1.0 - 0.3 * whole))) }
+    }
+    for lane in 0..2u64 {
+        let y = if lane == 0 { r } else { n }
+        let left = std.num.max<f32>(start, -4.0)
+        let length = if lane == 0 { std.num.min<f32>(clock, REDCELL_TIME) } else { clock }
+        let front = lane_x(t, length)
+        let ink = if lane == 0 { BLOOD } else { WIRE }
+        let hit = if lane == 0 { fading(t, RACED, 0.8) } else { fading(t, DONE, 0.8) }
+        // The lane itself, faint, then what is done of it.
+        block(mut stage, left, y - half, 970.0 - left, 1.0, WIRE, shown * 0.5 * (1.0 - whole))
+        block(mut stage, left, y + half - 1.0, 970.0 - left, 1.0, WIRE, shown * 0.5 * (1.0 - whole))
+        if front > left { block(mut stage, left, y - half, front - left, LANE_H, bloodshot.mix_color(ink, HOT, 0.7 * hit), shown * (if lane == 0 { 0.62 } else { 0.55 })) }
+        if start > -3.0 { block(mut stage, start - 1.5, y - half - 8.0, 3.0, LANE_H + 16.0, ASH, shown) }
+        // Where it got to.
+        let end = if lane == 0 { RACED } else { DONE }
+        if t >= end { block(mut stage, front, y - half - 8.0, 3.0, LANE_H + 16.0, HOT, 1.0) }
+        f.small(mut stage, mut v, "l$lane", if lane == 0 { "REDCELL" } else { "APPLE NUMBERS" }, start + 2.0, y - half - 20.0, 17.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), shown * (1.0 - part(t, WHOLE, 0.2))))
+    }
+    // Numbers' runner: a cell too, a hollow one.
+    let nx = lane_x(t, clock) - RACE_SIZE * 0.5 - 3.0
+    outline(mut stage, nx - 26.0, n - 26.0, 52.0, 52.0, 4.0, bloodshot.mix_color(ASH, HOT, 0.8 * fading(t, DONE, 0.8)), shown * (1.0 - part(t, WHOLE, 0.3)))
+
+    // Numbers turns the file into its own kind: pages change as it passes them.
+    for i in 0..15u64 {
+        let s = 1.85 + 0.5 * i.to_f32()
+        if s > 5.2 && s < 8.0 { continue }
+        let x = lane_x(t, s)
+        let pages = part(t, CHASE + 0.5, 0.5) * (1.0 - part(t, DONE - 0.1, 0.3))
+        if x > 990.0 || x < -40.0 || pages < 0.01 { continue }
+        let turned = clock >= s
+        let hit = if turned { fading(t, GATE + s, 0.45) } else { 0.0 }
+        let y = 262.0 + drop - 9.0 * hit
+        page(mut stage, x, y, 82.0, 76.0, bloodshot.mix_color(if turned { WIRE } else { BLOOD }, HOT, hit), 0.14 + 0.4 * hit, pages * (if turned { 0.75 } else { 1.0 }))
+        f.title_mid(mut stage, mut v, "pg$i", if turned { ".numbers" } else { ".xlsx" }, x, y + 46.0, if turned { 17.0 } else { 23.0 }, faded(if turned { SOFT } else { BONE }, pages))
+    }
+
+    // The second race, for a moment, on the same ruler.
+    let side = part(t, SIDE - 0.55, 0.3) * (1.0 - part(t, DONE - 0.7, 0.3))
+    if side > 0.0 {
+        let sx = lane_x(t, SIDE - GATE)
+        let ran = ui.nonneg_f32(t - SIDE)
+        f.small(mut stage, mut v, "sh", "The same rows, in a Numbers file", sx + 2.0, 212.0 + drop, 19.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), side))
+        block(mut stage, sx - 1.5, 230.0 + drop, 3.0, 92.0, ASH, side)
+        for lane in 0..2u64 {
+            let y = 238.0 + 42.0 * lane.to_f32() + drop
+            let took: f32 = if lane == 0 { 0.47 } else { 1.13 }
+            let wide = std.num.min<f32>(ran, took) * z
+            let hit = fading(t, SIDE + took, 0.6)
+            block(mut stage, sx, y, wide, 34.0, bloodshot.mix_color(if lane == 0 { BLOOD } else { WIRE }, HOT, 0.7 * hit), side * 0.8)
+            if ran >= took {
+                block(mut stage, sx + wide, y - 3.0, 2.5, 40.0, HOT, side)
+                f.title(mut stage, mut v, "st$lane", if lane == 0 { "Redcell 0.47" } else { "Numbers 1.13" }, sx + wide + 14.0, y + 17.0, 34.0, faded(if lane == 0 { BONE } else { ASH }, side))
+            }
+        }
+    }
+
+    // Both results on the lanes, once the camera sees all of them.
+    let told = part(t, WHOLE + 0.6, 0.25)
+    if told > 0.0 {
+        f.title(mut stage, mut v, "r1", "REDCELL 0.47 SECONDS", 178.0, r, 58.0, faded(BONE, told))
+        f.title(mut stage, mut v, "r2", "APPLE NUMBERS 9.46 SECONDS", 104.0, n, 58.0, faded(HOT, told))
+        f.note(mut stage, mut v, "r3", "Opening the same Excel file of 100,000 rows", 480.0, 168.0 + drop, 24.0, faded(bloodshot.mix_color(ASH, BONE, 0.6), told))
+    }
+    f.note(mut stage, mut v, "how", "From a closed app to ready. Median of five runs, M4 MacBook Air, Numbers 14.4", 480.0, 520.0 + drop, 14.0, faded(ASH, part(t, GATE, 0.3)))
+    crumbs(mut stage, t, RACED, lane_x(t, REDCELL_TIME), LANE_R, 60, 430.0)
+    crumbs(mut stage, t, DONE, lane_x(t, NUMBERS_TIME), LANE_N, 40, 260.0)
+}
+
+/// The words over the opening.
+fn Film.race_words(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    if t > POURED - 0.2 && t < CLOSE + 0.6 {
+        f.word(mut stage, mut v, t, "all", "100,000 ROWS", Word { y: 392.0, pt: 150.0, rise: t - POURED + 0.12, ink: bloodshot.mix_color(BONE, HOT, fading(t, POURED, 0.6)), drop: CLOSE, shown: part(t, POURED - 0.12, 0.06) })
+    }
+    if t >= RACED - 0.02 && t < CHASE + 1.6 {
+        let x = 480.0 + lane_x(t, REDCELL_TIME) - lane_x(CHASE, REDCELL_TIME)
+        f.word(mut stage, mut v, t, "red", "0.47 SECONDS", Word { x, y: 118.0, pt: 146.0, ink: bloodshot.mix_color(BONE, HOT, fading(t, RACED, 0.6)), shown: part(t, RACED - 0.02, 0.05) * (1.0 - part(t, CHASE + 1.0, 0.3)), scale: 1.0 + 0.14 * fading(t, RACED, 0.35) })
+    }
+    if t >= CHASE + 1.2 && t < WHOLE + 0.4 {
+        // Two frames for each reading, as motion blur would mix them.
+        let step = (t * 30.0 + 0.25).floor() / 30.0
+        let clock = std.num.min<f32>(step - GATE, NUMBERS_TIME)
+        let hit = fading(t, DONE, 0.6)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 480.0, anchor_y: 128.0, ty: shake(t), sx: 1.0 + 0.08 * hit, sy: 1.0 + 0.08 * hit, opacity: part(t, CHASE + 1.25, 0.3) * (1.0 - part(t, WHOLE, 0.3)) })
+        stage.layer_effect(halo())
+        f.clock(mut stage, mut v, "c", clock, 480.0, 122.0, 150.0, bloodshot.mix_color(BLOOD, HOT, 0.6 * hit))
+        stage.layer_end(v)
+    }
+}
+
+/// Rows of the Excel file that `bench/numbers/make_files.py` writes and both apps opened: the first ones, the
+/// last ones, and fewer and fewer in between, where they pass too fast to read.
+const ROWS_OF_FILE: [(str, str, str, str, str, str); 51] = [
+    ("1", "Date", "Item", "City", "Quantity", "Total")
+    ("2", "2016-07-04", "Ink", "Delhi", "37", "28,225.08")
+    ("3", "2020-01-16", "Rent", "Pune", "31", "18,190.18")
+    ("4", "2024-05-16", "Paper", "Oslo", "25", "9,751.50")
+    ("5", "2017-07-26", "Coffee", "Pune", "38", "32,330.40")
+    ("6", "2021-01-26", "Desk", "Mumbai", "1", "845.30")
+    ("7", "2020-12-01", "Cable", "Lima", "15", "10,313.55")
+    ("8", "2022-08-04", "Lamp", "Pune", "15", "10,276.35")
+    ("9", "2021-03-29", "Lamp", "Pune", "42", "3,817.80")
+    ("10", "2023-02-03", "Desk", "Lima", "46", "20,756.12")
+    ("11", "2018-03-09", "Cable", "Lima", "38", "33,292.94")
+    ("12", "2015-05-22", "Desk", "Oslo", "31", "6,795.82")
+    ("13", "2021-02-25", "Coffee", "Pune", "45", "31,431.60")
+    ("14", "2016-03-18", "Desk", "Delhi", "11", "5,162.52")
+    ("19", "2016-06-13", "Rent", "Oslo", "34", "23,795.92")
+    ("27", "2020-04-24", "Desk", "Delhi", "8", "178.00")
+    ("38", "2019-07-06", "Rent", "Delhi", "19", "328.13")
+    ("52", "2023-10-28", "Coffee", "Oslo", "19", "12,428.09")
+    ("72", "2015-01-31", "Screen", "Oslo", "12", "5,715.60")
+    ("101", "2024-02-22", "Lamp", "Oslo", "39", "394.29")
+    ("140", "2022-04-26", "Screen", "Lima", "29", "13,683.65")
+    ("194", "2023-08-20", "Paper", "Delhi", "10", "6,134.00")
+    ("270", "2019-01-14", "Chair", "Delhi", "22", "16,870.26")
+    ("375", "2019-06-19", "Cable", "Delhi", "1", "349.39")
+    ("520", "2015-04-19", "Paper", "Delhi", "41", "26,091.99")
+    ("723", "2021-12-04", "Travel", "Oslo", "19", "11,269.47")
+    ("1,004", "2021-01-22", "Ink", "Oslo", "37", "18,526.27")
+    ("1,394", "2023-01-22", "Coffee", "Delhi", "12", "5,265.72")
+    ("1,937", "2016-12-17", "Desk", "Mumbai", "44", "24,476.32")
+    ("2,691", "2016-08-19", "Lamp", "Pune", "39", "11,008.53")
+    ("3,738", "2019-06-30", "Lamp", "Lima", "25", "10,948.25")
+    ("5,192", "2018-03-11", "Cable", "Delhi", "41", "13,364.36")
+    ("7,212", "2017-04-20", "Lamp", "Delhi", "2", "577.06")
+    ("10,019", "2023-07-14", "Rent", "Lima", "26", "821.08")
+    ("13,917", "2020-05-09", "Travel", "Delhi", "39", "18,927.48")
+    ("19,332", "2024-08-05", "Lamp", "Oslo", "31", "23,128.79")
+    ("26,855", "2015-10-12", "Screen", "Pune", "36", "9,712.08")
+    ("37,304", "2017-10-30", "Lamp", "Pune", "26", "20,404.02")
+    ("51,819", "2022-09-01", "Travel", "Mumbai", "26", "1,235.52")
+    ("71,982", "2021-08-28", "Travel", "Delhi", "30", "6,007.20")
+    ("99,990", "2015-10-23", "Lamp", "Pune", "1", "56.12")
+    ("99,991", "2022-08-21", "Screen", "Mumbai", "15", "5,119.50")
+    ("99,992", "2019-03-30", "Rent", "Mumbai", "38", "1,273.38")
+    ("99,993", "2020-07-04", "Lamp", "Oslo", "32", "18,129.92")
+    ("99,994", "2016-06-26", "Travel", "Delhi", "11", "7,976.21")
+    ("99,995", "2015-04-16", "Chair", "Delhi", "8", "7,019.52")
+    ("99,996", "2019-08-06", "Rent", "Lima", "27", "11,683.98")
+    ("99,997", "2022-04-01", "Desk", "Oslo", "17", "11,835.40")
+    ("99,998", "2022-12-11", "Ink", "Pune", "22", "2,796.20")
+    ("99,999", "2024-01-17", "Screen", "Mumbai", "43", "5,049.06")
+    ("100,000", "2020-06-10", "Travel", "Oslo", "11", "8,582.20")
+]

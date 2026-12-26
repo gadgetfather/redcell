@@ -1,0 +1,342 @@
+/// What the film sounds like. Every time and every speed comes from the picture's own functions.
+namespace bloodshot.redcell
+
+// ---- Sound -----------------------------------------------------------------------------------------
+
+/// The narration: when each line of `assets/voice/` starts.
+const LINES: [f32; 38] = [
+    0.50, 2.00, 3.98, 5.85, 7.45, 10.30, 14.85
+    ONE + 0.55, ONE + 1.72, ONE + 3.10, ONE + 4.05, ONE + 5.62, ONE + 7.10, ONE + 7.95, ONE + 11.05, ONE + 12.75, ONE + 14.30, ONE + 15.25
+    34.05, EXCEL, CSV, NUMBERS_FILE, 38.75, 41.65, SHOWS[0], SHOWS[1], SHOWS[2], SHOWS[3], 48.50
+    50.65, 52.57, 57.08, 60.45, FINAL + 0.05, FAST - 0.03, AGENTS - 0.03, FREE - 0.03, BUTTON - 0.03
+]
+
+/// The speed of the falling cell, on the same scale as `pace`.
+fn fall_pace(t: f32) -> f32 {
+    let e: f32 = 0.004
+    // It is out of sight, or lying still on a landing, whenever this would jump.
+    ui.clamp01((hero(t + e).y - hero(t - e).y).abs() / (2.0 * e) / 1900.0)
+}
+
+/// Air rushing by, as fast as the picture moves: its pitch, its loudness and the beat of the lines
+/// that pass all come from the camera's own speed, so it climbs, slows and stops with it.
+fn rush(mut track: audio.sfx.Track) {
+    let sr: f64 = 48000.0
+    let low: [audio.sfx.Biquad; 2] = [audio.sfx.biquad_bandpass(sr, 200.0, 0.8); 2]
+    let high: [audio.sfx.Biquad; 2] = [audio.sfx.biquad_bandpass(sr, 800.0, 1.6); 2]
+    let loud: f64 = 0.0
+    let passed: f64 = 0.0
+    let speed: f64 = 0.0
+    let cell: f64 = 0.0
+    for i in 0..track.frames() {
+        let t = (i.to_f64() / sr).to_f32()
+        if i % 48 == 0 {
+            speed = pace(t).to_f64()
+            cell = fall_pace(t).to_f64()
+            let both = std.num.max(speed, 0.55 * cell)
+            for k in 0..2u64 {
+                low[k].set_bandpass(sr, 110.0 * std.f64.pow(2.0, 3.6 * both), 0.8)
+                high[k].set_bandpass(sr, 420.0 * std.f64.pow(2.0, 3.2 * both), 1.8)
+            }
+        }
+        let aim = std.f64.pow(speed, 1.15) + 0.20 * cell * cell
+        loud += (aim - loud) * 0.0012
+        passed += speed * 24.0 / sr
+        let beat = 0.5 + 0.5 * std.f64.cos(std.f64.TAU * passed)
+        let flap = 0.35 + 0.65 * beat * beat
+        let a = track.white_noise()
+        let b = track.white_noise()
+        let l = low[0].step(a) * 1.5 * flap + high[0].step(a) * 0.45 * speed
+        let r = low[1].step(b) * 1.5 * flap + high[1].step(b) * 0.45 * speed
+        track.samples[i * 2] += (l * loud).to_f32()
+        track.samples[i * 2 + 1] += (r * loud).to_f32()
+    }
+}
+
+@derive(Copy)
+struct Blow { t: f32, hz: f64, weight: f32, pan: f32 = 0.0 }
+
+/// Everything that lands, lands with weight: a low drop, a knock of stone, and a ring that fits the
+/// chord underneath.
+fn blows(mut track: audio.sfx.Track) {
+    let all: [Blow; 38] = [
+        Blow { t: OPEN, hz: 293.66, weight: 0.85 }, Blow { t: POURED, hz: 220.0, weight: 0.95, pan: 0.35 }
+        Blow { t: CLOSE + 0.72, hz: 293.66, weight: 0.35, pan: -0.4 }, Blow { t: RACED, hz: 146.83, weight: 1.2, pan: -0.05 }
+        Blow { t: SIDE_RED, hz: 440.0, weight: 0.5, pan: -0.1 }, Blow { t: SIDE_NUM, hz: 349.23, weight: 0.4, pan: 0.1 }
+        Blow { t: DONE, hz: 116.54, weight: 0.9, pan: 0.25 }
+        Blow { t: LAND, hz: 293.66, weight: 0.85 }, Blow { t: NUMBER, hz: 440.0, weight: 0.5 }, Blow { t: FORMULA, hz: 587.33, weight: 0.55 }
+        Blow { t: STOP, hz: 349.23, weight: 0.75 }, Blow { t: SLAM, hz: 146.83, weight: 1.25 }, Blow { t: FIVE, hz: 233.08, weight: 0.9 }
+        Blow { t: TOUCH, hz: 146.83, weight: 1.1 }, Blow { t: FIRST, hz: 440.0, weight: 0.6, pan: 0.15 }, Blow { t: SECOND, hz: 587.33, weight: 0.7, pan: 0.5 }
+        Blow { t: RAN, hz: 440.0, weight: 0.36, pan: -0.1 }, Blow { t: RAN + 0.26, hz: 587.33, weight: 0.36, pan: 0.4 }
+        Blow { t: EXCEL, hz: 174.61, weight: 0.75 }, Blow { t: CSV, hz: 196.0, weight: 0.75 }, Blow { t: NUMBERS_FILE, hz: 233.08, weight: 0.75 }
+        Blow { t: FUNCS, hz: 146.83, weight: 1.05 }, Blow { t: KNOCK, hz: 233.08, weight: 0.45 }, Blow { t: FIT, hz: 392.0, weight: 0.6 }
+        Blow { t: SHOWS[0], hz: 233.08, weight: 0.7 }, Blow { t: SHOWS[1], hz: 261.63, weight: 0.7 }, Blow { t: SHOWS[2], hz: 293.66, weight: 0.7 }, Blow { t: SHOWS[3], hz: 349.23, weight: 0.75 }
+        Blow { t: MEGA, hz: 116.54, weight: 1.15 }, Blow { t: LINE, hz: 293.66, weight: 0.65 }, Blow { t: LANDS, hz: 440.0, weight: 0.9, pan: -0.3 }
+        Blow { t: NATIVE, hz: 146.83, weight: 1.1 }
+        Blow { t: COMING[0], hz: 349.23, weight: 0.5 }, Blow { t: COMING[1], hz: 440.0, weight: 0.5 }, Blow { t: COMING[2], hz: 392.0, weight: 0.36 }, Blow { t: COMING[3], hz: 466.16, weight: 0.36 }
+        Blow { t: FINAL, hz: 146.83, weight: 1.35 }, Blow { t: BUTTON, hz: 293.66, weight: 0.65 }
+    ]
+    for b in all {
+        let n = at(b.t)
+        let g = b.weight.to_f64()
+        track.add_cinema_impact(b.t.to_f64(), 1.25 - 0.45 * g, -9.0 + 14.0 * (b.weight - 1.0))
+        track.strike(n, audio.sfx.ModalMaterial.Wood, b.hz * 0.5, 130.0, 0.7, b.pan, 0.55 * g)
+        track.strike(n, audio.sfx.ModalMaterial.Glass, b.hz * 2.0, 700.0, 0.5, b.pan, 0.16 * g)
+        track.strike(n, audio.sfx.ModalMaterial.Bell, b.hz, 1500.0, 0.35, b.pan, 0.20 * g)
+        // Crumbs patter down after the heavy ones.
+        if b.weight > 0.8 {
+            for i in 0..16u64 {
+                let k = i.to_f32()
+                let late = 0.10 + 0.055 * k + 0.02 * std.f32.sin(k * 5.1)
+                let side = 0.7 * std.f32.sin(k * 2.7)
+                track.strike(at(b.t + late), audio.sfx.ModalMaterial.Glass, 1500.0 + 900.0 * std.f64.sin(i.to_f64() * 3.3), 45.0, 0.8, side, 0.05 * g * (1.0 - i.to_f64() / 18.0))
+            }
+        }
+    }
+    // The race clock: a soft bell for every second, and paper where a page changes.
+    for i in 1..10u64 { track.strike(at(GATE + i.to_f32()), audio.sfx.ModalMaterial.Bell, 880.0, 420.0, 0.3, 0.25, 0.07) }
+    for i in 0..15u64 {
+        let s = 1.85 + 0.5 * i.to_f32()
+        if s > 5.2 && s < 8.0 { continue }
+        track.strike(at(GATE + s), audio.sfx.ModalMaterial.Felt, 210.0 + 30.0 * std.f64.sin(i.to_f64() * 2.1), 60.0, 0.6, 0.3, 0.30)
+    }
+    // What the change touches in the open window.
+    track.strike(at(LANDS + 0.22), audio.sfx.ModalMaterial.Glass, 1174.66, 500.0, 0.5, 0.1, 0.10)
+    track.strike(at(LANDS + 0.38), audio.sfx.ModalMaterial.Glass, 1396.91, 600.0, 0.5, 0.4, 0.13)
+    // The red cells click into the logo one after another.
+    let steps: [f64; 8] = [0.0, 3.0, 5.0, 7.0, 8.0, 12.0, 15.0, 19.0]
+    for i in 0..8u64 {
+        let side = if i % 2 == 0 { -0.5 } else { 0.5 }
+        track.strike(at(LEAVE + 0.70 + 0.075 * i.to_f32()), audio.sfx.ModalMaterial.Wood, 220.0 * std.f64.pow(2.0, steps[i] / 12.0), 160.0, 0.6, side, 0.22)
+    }
+    // The lids: two soft thuds of cloth.
+    track.strike(at(LID), audio.sfx.ModalMaterial.Felt, 92.0, 130.0, 0.4, 0.0, 0.9)
+    track.strike(at(LID + 0.13), audio.sfx.ModalMaterial.Felt, 138.0, 90.0, 0.4, 0.0, 0.4)
+}
+
+/// The beat of the music between two landings, in notes a second. It runs when the camera runs.
+fn drive(t: f32) -> f32 { 3.0 + 11.0 * pace(t) }
+
+/// A stretch of the music between two landings, and the note it stands on, in half tones above D.
+@derive(Copy)
+struct Run { from: f32, to: f32, root: f64 = 0.0, level: f32 = 0.0 }
+
+fn runs() -> Vec<Run> {
+    let out: Vec<Run> = [Run { from: OPEN, to: POUR, level: -5.0 }, Run { from: POUR, to: POURED, root: 8.0 }, Run { from: CLOSE, to: GATE, root: 7.0, level: -2.0 }]
+    // While Numbers works, each second is one bar.
+    let roots: [f64; 9] = [0.0, 0.0, 0.0, 8.0, 8.0, 3.0, 3.0, 5.0, 7.0]
+    for i in 1..9u64 { out.push(Run { from: GATE + i.to_f32(), to: GATE + i.to_f32() + 1.0, root: roots[i], level: -2.0 + 0.5 * i.to_f32() }) }
+    let rest: [Run; 28] = [
+        Run { from: GATE + 9.0, to: DONE, root: 7.0, level: 2.0 }, Run { from: WHOLE, to: LIFT, root: 8.0, level: -4.0 }, Run { from: LIFT, to: LAND, root: 7.0, level: -2.0 }
+        Run { from: LAND, to: NUMBER }, Run { from: NUMBER, to: FORMULA }, Run { from: FORMULA, to: STOP }, Run { from: STOP, to: HUSH }
+        Run { from: SLAM + 1.1, to: FIVE }, Run { from: FIVE, to: TOUCH }, Run { from: TOUCH, to: FIRST }, Run { from: FIRST, to: SECOND }, Run { from: SECOND, to: STILL }
+        Run { from: FOLD, to: EXCEL, root: 3.0 }, Run { from: EXCEL, to: CSV, root: 3.0 }, Run { from: CSV, to: NUMBERS_FILE, root: 10.0 }, Run { from: NUMBERS_FILE, to: JUMP, root: 8.0 }
+        Run { from: JUMP, to: FUNCS, root: 7.0 }, Run { from: LOOSE, to: FIT, root: 5.0, level: -3.0 }, Run { from: RISE, to: SHOWS[0], root: 5.0 }
+        Run { from: SHOWS[0], to: SHOWS[1], root: 8.0 }, Run { from: SHOWS[1], to: SHOWS[2], root: 10.0 }, Run { from: SHOWS[2], to: SHOWS[3] }, Run { from: SHOWS[3], to: MEGA, root: 7.0 }
+        Run { from: STEP, to: LINE, root: 8.0, level: -3.0 }, Run { from: LINE, to: SEND, level: -4.0 }, Run { from: SEND, to: LANDS, root: 7.0 }
+        Run { from: FALL, to: COMING[0], root: 3.0, level: -3.0 }, Run { from: COMING[0], to: COMING[2], root: 3.0, level: -5.0 }
+    ]
+    for r in rest { out.push(r) }
+    out.push(Run { from: COMING[2], to: LEAVE, root: 5.0, level: -6.0 })
+    out.push(Run { from: LEAVE, to: FINAL - 0.36, root: 7.0, level: 1.0 })
+    out
+}
+
+/// Short low strokes on the strings. Between two landings there is a whole number of them, so every
+/// landing is on the beat, however much the music sped up or slowed down on the way.
+fn strokes(mut band: bloodshot.Ensemble) {
+    let shape: [f64; 8] = [0.0, 7.0, 12.0, 7.0, 0.0, 7.0, 12.0, 7.0]
+    let step: f32 = 0.002
+    let n: u64 = 0
+    for run in runs() {
+        let sum: f32 = 0.0
+        let t = run.from
+        while t < run.to {
+            sum += drive(t) * step
+            t += step
+        }
+        let whole = std.num.max<f32>(sum.round(), 1.0)
+        let done: f32 = 0.0
+        let next: f32 = 0.0
+        // Roots above F are played an octave lower, so that the line stays low.
+        let base = 73.42 * std.f64.pow(2.0, (if run.root > 4.0 { run.root - 12.0 } else { run.root }) / 12.0)
+        t = run.from
+        while t < run.to - 0.004 {
+            if done >= next {
+                let fast = pace(t)
+                let s = t.to_f64()
+                let len = 0.30 - 0.17 * fast.to_f64()
+                let hz = base * std.f64.pow(2.0, shape[n % 8] / 12.0)
+                let level = -15.0 + 6.0 * fast + run.level
+                band.bow(bloodshot.Swell { start_s: s, crest_s: s + 0.03, end_s: s + len, hz, level_db: level, pan: -0.25 })
+                band.bow(bloodshot.Swell { start_s: s, crest_s: s + 0.03, end_s: s + len, hz: hz * 2.0, level_db: level - 6.0, pan: 0.3 })
+                if n % 4 == 0 { band.drum(s, 55.0, 0.35, level - 3.0) }
+                n += 1
+                next += 1.0
+            }
+            done += drive(t) * step * whole / sum
+            t += step
+        }
+    }
+}
+
+/// One held chord for the strings, in half tones above the low D, with a choir on the upper notes.
+fn chord(mut band: bloodshot.Ensemble, from: f32, crest: f32, to: f32, notes: [f64], level: f32, choir: f32, slide: f64) {
+    for i in 0..notes.len {
+        let hz = 73.42 * std.f64.pow(2.0, notes[i] / 12.0)
+        let pan = if notes.len > 1 { -0.6 + 1.2 * ((i * 3 + 1) % notes.len).to_f32() / (notes.len - 1).to_f32() } else { 0.0 }
+        let low = if hz < 100.0 { 0.0 } else { pan }
+        let n = bloodshot.Swell { start_s: from.to_f64(), crest_s: crest.to_f64(), end_s: to.to_f64(), hz, level_db: level, pan: low, slide_st: slide }
+        band.bow(n)
+        if choir > -60.0 && hz > 140.0 { band.sing(bloodshot.Swell { level_db: choir, pan: -low, ..n }, audio.Vowel.U, audio.Vowel.A) }
+    }
+}
+
+/// Horns, bronze and a deep drum together, for the few biggest landings.
+fn arrive(mut band: bloodshot.Ensemble, t: f32, to: f32, hz: f64, level: f32) {
+    let s = t.to_f64()
+    band.brass(bloodshot.Swell { start_s: s - 0.01, crest_s: s + 0.14, end_s: to.to_f64(), hz, level_db: level }, 7.0, 0.35)
+    band.bronze(bloodshot.Swell { start_s: s - 0.01, crest_s: s + 0.06, end_s: to.to_f64() + 0.8, hz: hz * 2.0, level_db: level - 11.0 })
+    band.drum(s, (hz * 0.5).to_f32(), 2.2, level + 3.0)
+}
+
+const NONE: f32 = -99.0
+
+/// The race: a rush of rows, a held breath while both start, and a long climb until Numbers is ready.
+fn race_music(mut band: bloodshot.Ensemble) {
+    chord(mut band, 0.0, OPEN, 2.4, [0.0, 7.0, 12.0], -13.0, NONE, 0.0)
+    chord(mut band, 0.05, OPEN, 2.2, [31.0, 36.0], -25.0, -25.0, 0.0)
+    chord(mut band, POUR - 0.1, POURED - 0.02, POURED + 0.12, [-4.0, 8.0, 15.0, 20.0], -9.0, -17.0, 0.0)
+    chord(mut band, POURED - 0.01, POURED + 0.10, 4.5, [0.0, 7.0, 12.0, 15.0, 19.0], -10.0, -18.0, 0.0)
+    chord(mut band, CLOSE, GATE - 0.04, GATE + 0.02, [-5.0, 7.0, 11.0, 14.0, 19.0], -10.0, -18.0, 0.0)
+    band.drum(POURED.to_f64(), 43.7, 1.0, -8.0)
+    chord(mut band, RACED - 0.01, RACED + 0.10, 7.4, [-12.0, 0.0, 7.0, 12.0, 15.0, 19.0, 24.0], -6.0, -12.0, 0.0)
+    arrive(mut band, RACED, 6.6, 73.42, -7.0)
+    chord(mut band, 6.8, 8.2, 9.4, [0.0, 7.0, 15.0], -15.0, NONE, 0.0)
+    chord(mut band, 8.9, 10.0, 11.0, [-4.0, 8.0, 15.0], -14.0, -24.0, 0.0)
+    chord(mut band, 10.7, SIDE_RED, 12.4, [3.0, 10.0, 15.0, 19.0], -13.0, -23.0, 0.0)
+    chord(mut band, 12.1, 13.0, 13.6, [-7.0, 5.0, 12.0, 20.0], -11.0, -20.0, 0.0)
+    chord(mut band, 13.3, DONE - 0.02, DONE + 0.03, [-5.0, 7.0, 11.0, 14.0, 19.0], -9.0, -17.0, 0.0)
+    chord(mut band, DONE - 0.01, DONE + 0.12, 17.4, [-4.0, 3.0, 8.0, 15.0], -10.0, -20.0, 0.0)
+    band.drum(DONE.to_f64(), 46.2, 1.4, -7.0)
+    chord(mut band, WHOLE + 0.4, LIFT + 0.4, LAND + 0.02, [-5.0, 7.0, 11.0, 19.0], -14.0, -22.0, 0.0)
+}
+
+fn million_music(mut band: bloodshot.Ensemble) {
+    // One cell: a low D, and a thin light far above it.
+    chord(mut band, LAND - 0.4, LAND, ONE + 4.3, [0.0, 7.0, 12.0], -13.0, NONE, 0.0)
+    chord(mut band, LAND - 0.4, LAND, ONE + 3.0, [31.0, 36.0], -25.0, -25.0, 0.0)
+    chord(mut band, LAND, FORMULA, ONE + 4.6, [15.0, 19.0], -17.0, -24.0, 0.0)
+    // The flight: up with the camera's climb, down again as it slows.
+    let middle = (PULL + STOP) * 0.5
+    chord(mut band, PULL - 0.3, middle + 0.1, STOP + 0.2, [-4.0, 8.0, 15.0, 20.0], -8.0, -17.0, 0.0)
+    band.bow(bloodshot.Swell { start_s: PULL.to_f64(), crest_s: middle.to_f64(), end_s: middle.to_f64() + 0.35, hz: 293.66, level_db: -12.0, slide_st: 12.0, pan: -0.4 })
+    band.bow(bloodshot.Swell { start_s: middle.to_f64() - 0.25, crest_s: middle.to_f64() + 0.1, end_s: STOP.to_f64() + 0.15, hz: 587.33, level_db: -13.0, slide_st: -12.0, pan: 0.4 })
+    // Waiting: the chord that wants to go home, and then nothing at all.
+    chord(mut band, STOP - 0.1, HUSH - 0.05, HUSH + 0.03, [-5.0, 7.0, 14.0, 20.0, 31.0], -10.0, -18.0, 0.0)
+    // Home, all at once.
+    chord(mut band, SLAM - 0.01, SLAM + 0.10, ONE + 9.7, [-12.0, 0.0, 7.0, 12.0, 15.0, 19.0, 24.0], -5.0, -11.0, 0.0)
+    arrive(mut band, SLAM, ONE + 8.6, 73.42, -6.0)
+    band.drum(TOUCH.to_f64(), 41.2, 1.4, -6.0)
+    band.drum(FIVE.to_f64(), 46.2, 1.0, -9.0)
+    band.drum(STOP.to_f64(), 43.7, 0.9, -10.0)
+    chord(mut band, ONE + 8.6, FIVE, ONE + 11.0, [-4.0, 3.0, 8.0, 12.0, 20.0, 27.0], -9.0, -17.0, 0.0)
+    chord(mut band, ONE + 10.2, ONE + 11.0, ONE + 11.7, [-2.0, 5.0, 10.0, 17.0, 26.0], -11.0, -20.0, 0.0)
+    // The dive: everything rises until it stops dead.
+    chord(mut band, DIVE - 0.1, TOUCH - 0.015, TOUCH + 0.01, [-5.0, 7.0, 14.0, 19.0, 23.0], -6.0, -14.0, 5.0)
+    band.brass(bloodshot.Swell { start_s: DIVE.to_f64(), crest_s: TOUCH.to_f64() - 0.015, end_s: TOUCH.to_f64() + 0.01, hz: 55.0, level_db: -10.0 }, 7.0, 0.25)
+    // One number: small again, and moving.
+    chord(mut band, TOUCH - 0.01, TOUCH + 0.12, ONE + 14.6, [0.0, 12.0, 19.0], -11.0, NONE, 0.0)
+    chord(mut band, PULSE, FIRST, ONE + 15.0, [15.0, 27.0], -15.0, -22.0, 0.0)
+    chord(mut band, FIRST, SECOND, ONE + 15.6, [19.0, 31.0], -14.0, -21.0, 0.0)
+    // Nothing else moves, and neither does the music: one note, high up.
+    chord(mut band, STILL - 0.4, STILL + 0.5, FOLD + 0.5, [36.0, 43.0], -11.0, -15.0, 0.0)
+    chord(mut band, STILL + 0.2, STILL + 1.1, FOLD + 0.6, [0.0, 12.0, 15.0], -9.0, NONE, 0.0)
+}
+
+/// Warmer: the music leaves the minor for a while, and comes home in the major with the logo.
+fn tour_music(mut band: bloodshot.Ensemble) {
+    chord(mut band, FOLD - 0.2, EXCEL, CSV + 0.1, [3.0, 10.0, 15.0, 19.0, 22.0], -10.0, -19.0, 0.0)
+    chord(mut band, CSV - 0.3, CSV, NUMBERS_FILE + 0.1, [-2.0, 5.0, 10.0, 14.0, 17.0], -10.0, -19.0, 0.0)
+    chord(mut band, NUMBERS_FILE - 0.3, NUMBERS_FILE, JUMP + 0.4, [-4.0, 3.0, 8.0, 12.0, 20.0], -9.0, -18.0, 0.0)
+    chord(mut band, JUMP, FUNCS - 0.015, FUNCS + 0.01, [-5.0, 7.0, 11.0, 14.0, 19.0], -7.0, -15.0, 4.0)
+    chord(mut band, FUNCS - 0.01, FUNCS + 0.10, LOOSE + 0.6, [0.0, 7.0, 12.0, 15.0, 19.0, 24.0], -8.0, -14.0, 0.0)
+    band.drum(FUNCS.to_f64(), 41.2, 1.4, -6.0)
+    chord(mut band, LOOSE - 0.1, FIT, RISE + 0.3, [-7.0, 5.0, 8.0, 12.0], -13.0, -22.0, 0.0)
+    let four: [[f64; 5]; 4] = [[-4.0, 8.0, 12.0, 15.0, 20.0], [-2.0, 10.0, 14.0, 17.0, 22.0], [0.0, 12.0, 15.0, 19.0, 24.0], [3.0, 15.0, 19.0, 22.0, 27.0]]
+    for i in 0..4u64 {
+        let to = if i == 3 { OVER + 0.3 } else { SHOWS[i + 1] + 0.05 }
+        chord(mut band, SHOWS[i] - (if i == 0 { 0.5 } else { 0.32 }), SHOWS[i] + 0.02, to, four[i], -9.0, -17.0, 0.0)
+        band.drum(SHOWS[i].to_f64(), 49.0, 0.7, -11.0)
+    }
+    chord(mut band, OVER - 0.1, MEGA - 0.02, MEGA + 0.01, [-5.0, 7.0, 11.0, 14.0, 19.0], -8.0, -16.0, 3.0)
+    chord(mut band, MEGA - 0.01, MEGA + 0.10, LINE + 0.3, [-4.0, 3.0, 8.0, 12.0, 15.0, 20.0, 27.0], -7.0, -13.0, 0.0)
+    arrive(mut band, MEGA, MEGA + 1.4, 58.27, -9.0)
+    // The agent: high and thin, then the change comes down through it.
+    chord(mut band, LINE - 0.3, LINE + 0.4, SEND + 0.4, [12.0, 19.0, 27.0], -14.0, -22.0, 0.0)
+    chord(mut band, SEND, LANDS - 0.015, LANDS + 0.02, [-5.0, 7.0, 14.0, 19.0, 23.0], -8.0, -16.0, 3.0)
+    chord(mut band, LANDS - 0.01, LANDS + 0.12, NATIVE + 0.02, [0.0, 12.0, 19.0, 24.0], -12.0, -20.0, 0.0)
+    band.drum(LANDS.to_f64(), 49.0, 0.9, -9.0)
+    chord(mut band, NATIVE - 0.01, NATIVE + 0.10, FALL + 0.5, [-12.0, 0.0, 7.0, 12.0, 15.0, 19.0, 24.0, 27.0], -6.0, -12.0, 0.0)
+    arrive(mut band, NATIVE, NATIVE + 1.5, 73.42, -8.0)
+    // What comes next is still far away.
+    chord(mut band, FALL, COMING[0], COMING[2], [3.0, 15.0, 22.0, 27.0], -13.0, -20.0, 0.0)
+    chord(mut band, COMING[1] - 0.4, COMING[1], COMING[2], [31.0, 34.0], -19.0, -22.0, 0.0)
+    chord(mut band, COMING[2] - 0.5, COMING[2], LEAVE + 0.3, [5.0, 12.0, 17.0, 20.0], -14.0, -21.0, 0.0)
+    // Everything climbs, and then a breath of nothing.
+    chord(mut band, LEAVE, FINAL - 0.40, FINAL - 0.34, [-5.0, 7.0, 11.0, 14.0, 19.0, 23.0], -7.0, -14.0, 5.0)
+    chord(mut band, FINAL - 0.01, FINAL + 0.10, 67.4, [-12.0, 0.0, 7.0, 12.0, 16.0, 19.0, 24.0, 28.0, 31.0], -4.0, -10.0, 0.0)
+    arrive(mut band, FINAL, FINAL + 2.4, 73.42, -5.0)
+    chord(mut band, 66.4, FREE, BUTTON, [-7.0, 5.0, 9.0, 12.0, 17.0], -12.0, -20.0, 0.0)
+    chord(mut band, 68.2, BUTTON - 0.02, BUTTON + 0.2, [-5.0, 7.0, 11.0, 14.0, 19.0], -12.0, -20.0, 0.0)
+    chord(mut band, BUTTON - 0.02, BUTTON + 0.4, END, [0.0, 7.0, 12.0, 16.0, 19.0, 24.0, 28.0], -8.0, -15.0, 0.0)
+}
+
+/// An original score in D for strings, choir, horns and drums. Its swells crest on the landings.
+fn music() -> audio.sfx.Track {
+    let band = bloodshot.Ensemble.new(at(END))
+    race_music(mut band)
+    million_music(mut band)
+    tour_music(mut band)
+    strokes(mut band)
+    band.hall(3.2, -11.0)
+}
+
+fn soundtrack() -> audio.Buffer needs { std.sys.Fs } fails { bloodshot.Error } {
+    let mix = bloodshot.MixGraph.new(at(END), 48000u32)
+    mix.target_lufs = -16.0
+    mix.duck = bloodshot.DuckConfig { depth_db: -4.0, release_ms: 160.0 }
+    mix.music_duck = bloodshot.DuckConfig { depth_db: -9.0, lookahead_ms: 40.0, attack_ms: 60.0, release_ms: 260.0 }
+    let score = music()
+    let whole = at(END)
+    let played = score.to_buffer()
+    // Just before the blow the hall falls silent too.
+    for i in 0..played.samples.len() / 2 {
+        let t = i.to_f32() / 48000.0
+        let hold = 1.0
+        let silences: [(f32, f32, f32); 3] = [(HUSH, SLAM, 0.97), (GATE, RACED, 0.90), (FINAL - 0.34, FINAL, 0.97)]
+        for quiet in silences { hold *= 1.0 - quiet.2 * part(t, quiet.0, 0.06) * (1.0 - part(t, quiet.1 - 0.004, 0.004)) }
+        let still = 1.0 - 0.45 * part(t, STILL - 0.02, 0.08) * (1.0 - part(t, STILL + 0.5, 1.0))
+        let g = hold * still * (1.0 - part(t, END - 1.6, 1.5))
+        played.samples[i * 2] *= g
+        played.samples[i * 2 + 1] *= g
+    }
+    mix.add_music(played, 0, 0, whole, MUSIC_DB)
+    let air = audio.sfx.Track.new(whole, 48000u32)
+    rush(mut air)
+    mix.foley.mix_buffer(air.to_buffer(), 0, RUSH_DB)
+    let hits = audio.sfx.Track.new(whole, 48000u32)
+    blows(mut hits)
+    mix.foley.mix_buffer(hits.to_buffer(), 0, HITS_DB)
+    mix.set_reverb_sends(0.03, 0.0, 0.22)
+    for i in 0..LINES.len {
+        let line = bloodshot.read_wav("assets/redcell/voice/$i.wav")?
+        let len = line.frames() * 1_000_000_000 / line.sample_rate.to_u64()
+        mix.add_voice(line, at(LINES[i]), 0, len, 0.0)
+    }
+    mix.bounce_report().buffer
+}
+
+const MUSIC_DB: f32 = -2.0
+const RUSH_DB: f32 = -3.0
+const HITS_DB: f32 = 1.5

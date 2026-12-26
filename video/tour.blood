@@ -1,0 +1,436 @@
+/// What Redcell is like to live with: your files, its features, your agent, what comes next, and
+/// where to get it. The window is always the real app, drawn from `assets/app*.png`.
+namespace bloodshot.redcell
+
+/// "Your files don't have to change." The sheet closes into a file.
+const FOLD: f32 = 33.0
+const EXCEL: f32 = 35.0
+const CSV: f32 = 36.85
+const NUMBERS_FILE: f32 = 37.70
+/// "The functions are the ones you know."
+const JUMP: f32 = 38.45
+const FUNCS: f32 = 40.70
+/// "And if something won't fit, it says so."
+const LOOSE: f32 = 41.85
+const KNOCK: f32 = 42.42
+const FIT: f32 = 43.05
+/// "Charts. Pivot tables. Filters. Highlights."
+const RISE: f32 = 43.0
+const SHOWS: [f32; 4] = [44.55, 45.50, 46.45, 47.40]
+/// "All in four megabytes."
+const OVER: f32 = 48.05
+const PACK: f32 = 48.72
+const MEGA: f32 = 49.35
+/// "And your agent can skip the window."
+const STEP: f32 = 50.45
+const LINE: f32 = 51.10
+const SEND: f32 = 52.75
+const LANDS: f32 = 54.22
+const NATIVE: f32 = 55.60
+/// "Next ... Later ..."
+const FALL: f32 = 57.10
+const COMING: [f32; 4] = [57.75, 58.85, 60.90, 61.75]
+/// The logo comes together. "Redcell."
+const LEAVE: f32 = 62.50
+const FINAL: f32 = 63.90
+const FAST: f32 = 65.05
+const AGENTS: f32 = 66.05
+const FREE: f32 = 67.60
+const BUTTON: f32 = 69.35
+
+const SHOT: u32 = 100u32
+const TILE: u32 = 110u32
+const PALE: ui.Color = ui.Color.srgb(236u8, 200u8, 176u8, 1.0)
+const SOFT: ui.Color = ui.Color.srgb(214u8, 72u8, 54u8, 1.0)
+
+const CARD_W: f32 = 200.0
+const CARD_H: f32 = 236.0
+const CARD_GAP: f32 = 400.0
+const FN_ROW: f32 = 46.0
+const FN_FAR: f32 = 1978.0
+const PILL_H: f32 = 64.0
+/// The real window, and the wall of four of them.
+const WALL_TOP: f32 = 58.0
+const WALL_S: f32 = 0.80
+const WALL_X: f32 = 880.0
+const WALL_Y: f32 = 560.0
+/// The window that the agent's change lands in.
+const WIN_X: f32 = 44.0
+const WIN_Y: f32 = 71.0
+const WIN_S: f32 = 0.95
+const NEXT_GAP: f32 = 176.0
+const LOGO_X: f32 = 480.0
+const LOGO_Y: f32 = 138.0
+const LOGO_D: f32 = 200.0
+
+/// How far the camera has moved along the three files.
+fn card_at(t: f32) -> f32 { CARD_GAP * (swing(t, CSV - 0.62, 0.62) + swing(t, NUMBERS_FILE - 0.62, 0.62)) }
+
+/// And down the list of functions.
+fn fallen(t: f32) -> f32 { FN_FAR * plunge(t, JUMP, FUNCS - JUMP) }
+
+/// Where the camera is over the wall of windows, in windows.
+fn wall_x(t: f32) -> f32 { swing(t, SHOWS[1] - 0.45, 0.45) - swing(t, SHOWS[3] - 0.45, 0.45) + 0.5 * swing(t, OVER, 0.6) }
+fn wall_y(t: f32) -> f32 { swing(t, SHOWS[2] - 0.45, 0.45) - 0.5 * swing(t, OVER, 0.6) }
+fn wall_zoom(t: f32) -> f32 { (1.0 - 0.56 * swing(t, OVER, 0.6)) * (1.0 - plunge(t, PACK, MEGA - PACK)) }
+
+/// How far the camera has moved down past what comes next, in steps.
+fn coming_at(t: f32) -> f32 {
+    let u = -swing_out(t, FALL, COMING[0] - FALL)
+    for i in 1..4u64 { u += swing(t, COMING[i] - 0.55, 0.55) }
+    u + 0.10 * part(t, COMING[1], COMING[2] - 0.55 - COMING[1])
+        - 0.10 * swing(t, COMING[2] - 0.55, 0.55)
+}
+
+/// 1 before `from`, 0 after: what still has to come into the picture.
+fn swing_out(t: f32, from: f32, len: f32) -> f32 { 1.0 - swing(t, from, len) }
+
+/// The cell in this part of the film.
+fn tour_hero(t: f32) -> Hero {
+    if t < EXCEL {
+        let e = sheet_eye(t)
+        let u = swing(t, FOLD + 0.25, 1.15)
+        let up = 110.0
+        let fall = part(t, EXCEL - 0.42, 0.42)
+        let x = e.x_of(PERCH)
+        let y = e.y_of(-BOX_H * 0.5) - e.drop
+        let size = 56.0 * e.zoom / 1.55
+        return Hero { x: x + (480.0 - x) * u, y: y + (up - y) * u + (REST - up) * fall * fall, size: size + (56.0 - size) * u, turn: 2.0 * u + fall }
+    }
+    if t < JUMP { return Hero { x: 480.0, y: REST - hop(t, CSV - 0.62, CSV, 92.0) - hop(t, NUMBERS_FILE - 0.62, NUMBERS_FILE, 92.0), size: 56.0, turn: part(t, CSV - 0.62, 0.62) + part(t, NUMBERS_FILE - 0.62, 0.62) } }
+    if t < LOOSE {
+        // Down past the functions: it runs ahead of the camera, which catches up as they stop.
+        let u = part(t, JUMP, FUNCS - JUMP)
+        return Hero { x: 480.0, y: REST - hop(t, JUMP, JUMP + 0.45, 40.0) - 30.0 * std.f32.sin(3.1415927 * u) * part(t, JUMP + 0.3, 0.4), size: 56.0, turn: 5.0 * u }
+    }
+    if t < RISE {
+        let sunk = PILL_H * settle(t, FIT, 0.22)
+        return Hero { x: 480.0, y: REST - hop(t, LOOSE, KNOCK, 74.0) - hop(t, KNOCK + 0.12, FIT, 84.0) + sunk, size: 56.0, turn: part(t, LOOSE, KNOCK - LOOSE) + part(t, KNOCK + 0.12, FIT - KNOCK - 0.12) }
+    }
+    if t < OVER {
+        let u = part(t, RISE, SHOWS[0] - RISE)
+        let hops: f32 = 0.0
+        for i in 1..4u64 { hops += hop(t, SHOWS[i] - 0.45, SHOWS[i], 26.0) }
+        let turn = u
+        for i in 1..4u64 { turn += part(t, SHOWS[i] - 0.45, 0.45) }
+        let from = REST + PILL_H
+        return Hero { x: 480.0, y: from + (WALL_TOP - from) * u - hop(t, RISE, SHOWS[0], 40.0) + hops * 0.4, size: 56.0 - 12.0 * u, turn }
+    }
+    if t < STEP {
+        let up = 24.0 * swing(t, OVER, 0.6)
+        let fall = part(t, MEGA - 0.42, 0.42)
+        return Hero { x: 480.0, y: WALL_TOP + up + (REST - WALL_TOP - up) * fall * fall, size: 44.0 + 14.0 * swing(t, OVER, 1.2), turn: 2.0 * swing(t, OVER, 0.8) + fall }
+    }
+    if t < SEND + 0.25 { return Hero { x: 480.0, y: REST - hop(t, STEP, LINE, 96.0), size: 58.0, turn: part(t, STEP, LINE - STEP) } }
+    let cx = WIN_X + 301.0 * WIN_S
+    let cy = WIN_Y + 199.0 * WIN_S
+    if t < LANDS + 0.5 {
+        let u = part(t, SEND + 0.25, LANDS - SEND - 0.25)
+        return Hero { x: 480.0 + (cx - 480.0) * u, y: REST + (cy - REST) * u - hop(t, SEND + 0.25, LANDS, 150.0), size: 58.0 - 36.0 * u, turn: 4.0 * u }
+    }
+    if t < FALL {
+        // Out of the cell it changed, and up on the words.
+        let u = part(t, NATIVE - 0.7, 0.7)
+        return Hero { x: cx + (480.0 - cx) * u, y: cy + (REST - cy) * u - hop(t, NATIVE - 0.7, NATIVE, 120.0), size: 22.0 + 34.0 * u, turn: 2.0 * u }
+    }
+    if t < LEAVE {
+        let y = REST - hop(t, FALL, COMING[0], 70.0)
+        let turn = part(t, FALL, COMING[0] - FALL)
+        for i in 1..4u64 {
+            y -= hop(t, COMING[i] - 0.55, COMING[i], 46.0)
+            turn += part(t, COMING[i] - 0.55, 0.55)
+        }
+        return Hero { x: 480.0, y: y - 0.10 * NEXT_GAP * (part(t, COMING[1], COMING[2] - 0.55 - COMING[1]) - swing(t, COMING[2] - 0.55, 0.55)), size: 56.0, turn }
+    }
+    // Up, a long moment in the dark, and down into the middle of its own logo.
+    let home = LOGO_Y + LOGO_D * 0.1385
+    let size = LOGO_D * 0.277
+    let up = settle(t, LEAVE, 0.75)
+    let fall = part(t, FINAL - 0.34, 0.34)
+    let y = REST + (10.0 - REST) * up
+    Hero { x: 480.0, y: y + (home - y) * fall * fall, size: 56.0 + (size - 56.0) * up, turn: 3.0 * settle(t, LEAVE, 1.0) + fall }
+}
+
+/// The three files, side by side.
+fn Film.files(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let shown = part(t, FOLD + 0.25, 0.5)
+    let names: [str; 3] = [".xlsx", ".csv", ".numbers"]
+    let does: [str; 3] = ["Open and save", "Open and save", "Open"]
+    let lands: [f32; 3] = [EXCEL, CSV, NUMBERS_FILE]
+    let leaves: [f32; 3] = [CSV - 0.62, NUMBERS_FILE - 0.62, JUMP]
+    for i in 0..3u64 {
+        let x = 480.0 + i.to_f32() * CARD_GAP - card_at(t)
+        let hit = fading(t, lands[i], 0.7)
+        let lit = part(t, lands[i], 0.05)
+        let y = REST + shake(t) - fallen(t) + dent(t, lands[i], leaves[i], 14.0, 0.0)
+        // The first one closes around the sheet: it starts as big as the picture.
+        let big = if i == 0 { 1.0 + 3.6 * (1.0 - swing(t, FOLD + 0.1, 1.2)) } else { 1.0 }
+        let w = CARD_W * big
+        let h = CARD_H * big
+        let top = if i == 0 { y - (h - CARD_H) * 0.42 } else { y }
+        page(mut stage, x, top, w, h, bloodshot.mix_color(bloodshot.mix_color(WIRE, BLOOD, lit), HOT, hit), 0.12 + 0.12 * lit + 0.3 * hit, shown * (0.7 + 0.3 * lit))
+        f.title_mid(mut stage, mut v, "n$i", names[i], x, y + 112.0, if i == 2 { 46.0 } else { 58.0 }, faded(bloodshot.mix_color(bloodshot.mix_color(ASH, BONE, lit), PALE, hit), if i == 0 { part(t, EXCEL - 0.35, 0.3) } else { shown }))
+        f.note(mut stage, mut v, "d$i", does[i], x, y + 172.0, 18.0, faded(SOFT, lit))
+        crumbs(mut stage, t, lands[i], x, REST, 24, 280.0)
+    }
+}
+
+/// Names of functions, passing on both sides of the falling cell.
+fn Film.names(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let shown = part(t, JUMP + 0.1, 0.4) * (1.0 - part(t, LOOSE - 0.05, 0.25))
+    if shown < 0.01 { return }
+    let at_x: [f32; 4] = [350.0, 610.0, 130.0, 830.0]
+    let calm = part(t, FUNCS - 0.34, 0.16)
+    for k in 0..49u64 {
+        let y = 560.0 + k.to_f32() * FN_ROW - fallen(t) + shake(t)
+        if y < -30.0 || y > 570.0 { continue }
+        // They keep clear of the words.
+        let inside = ui.clamp01((y - 130.0) / 40.0) * ui.clamp01((440.0 - y) / 40.0)
+        // Those below are gone while the words come up through them.
+        let under = if y > 270.0 { calm * (1.0 - part(t, FUNCS + 0.05, 0.3)) } else { 0.0 }
+        for c in 0..4u64 {
+            let near = if c < 2 { 1.0 } else { 0.55 }
+            let a = shown * near * (1.0 - inside * calm) * (1.0 - under) * (1.0 - 0.45 * calm)
+            let s = NAMES[k * 4 + c]
+            f.code(mut stage, mut v, "q$k-$c", s, at_x[c] - f.width(MONO, s, 25.0) * 0.5, y, 25.0, faded(if c < 2 { BLOOD } else { ASH }, a))
+        }
+    }
+    crumbs(mut stage, t, FUNCS, 480.0, REST, 50, 400.0)
+}
+
+/// A formula over the slot of a CSV file, which holds only values. The sentence is Redcell's own.
+fn Film.fit(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let away = 640.0 * swing(t, RISE, SHOWS[0] - RISE)
+    let rise = 420.0 * (1.0 - settle(t, LOOSE, 0.5))
+    let y = REST + shake(t) + rise + away
+    let through = settle(t, FIT, 0.22)
+    let knock = fading(t, KNOCK, 0.5)
+    let hit = fading(t, FIT, 0.6)
+    page(mut stage, 480.0, y + PILL_H, 190.0, 210.0, bloodshot.mix_color(BLOOD, HOT, 0.6 * knock + hit), 0.14 + 0.3 * hit, 1.0)
+    f.title_mid(mut stage, mut v, "cs", ".csv", 480.0, y + PILL_H + 116.0, 58.0, BONE)
+    let w = 330.0 - 200.0 * through
+    let py = y + PILL_H * through + 6.0 * dent(t, KNOCK, FIT, 1.0, 0.0)
+    let a = 1.0 - part(t, FIT + 0.05, 0.2)
+    block(mut stage, 480.0 - w * 0.5, py, w, PILL_H - 6.0, bloodshot.mix_color(BLOOD, HOT, knock), a * 0.35)
+    outline(mut stage, 480.0 - w * 0.5, py, w, PILL_H - 6.0, 2.0, bloodshot.mix_color(BLOOD, HOT, knock), a)
+    let s = if t < FIT { "=SUM(C2:C5)" } else { "207" }
+    f.code(mut stage, mut v, "pi", s, 480.0 - f.width(MONO, s, 30.0) * 0.5, py + 29.0, 30.0, faded(BONE, a))
+    let said = part(t, FIT, 0.10)
+    f.title_mid(mut stage, mut v, "sy", "Formulas are saved as their values.", 480.0, 140.0 + away + 10.0 * (1.0 - settle(t, FIT, 0.3)), 44.0, faded(BONE, said))
+    f.note(mut stage, mut v, "sz", "What Redcell tells you before it saves this file", 480.0, 184.0 + away, 17.0, faded(SOFT, part(t, FIT + 0.2, 0.2)))
+    crumbs(mut stage, t, KNOCK, 480.0, REST, 16, 240.0)
+    crumbs(mut stage, t, FIT, 480.0, REST + PILL_H, 24, 260.0)
+}
+
+/// Four real windows on one wall.
+fn Film.wall(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let q = wall_zoom(t)
+    if q < 0.004 { return }
+    let labels: [str; 4] = ["Charts", "Pivot tables", "Filters", "Highlights"]
+    let drop = -640.0 * (1.0 - swing(t, RISE, SHOWS[0] - RISE)) + shake(t) * 0.7
+    let mid = WALL_TOP + 270.0 * WALL_S
+    for i in 0..4u64 {
+        // The others wait until the first one is here.
+        if i > 0 && t < SHOWS[0] { continue }
+        let col: f32 = if i == 1 || i == 2 { 1.0 } else { 0.0 }
+        let row: f32 = if i >= 2 { 1.0 } else { 0.0 }
+        let cx = 480.0 + (col - wall_x(t)) * WALL_X * q
+        let cy = mid + (row - wall_y(t)) * WALL_Y * q + drop
+        let w = 960.0 * WALL_S * q
+        let h = 540.0 * WALL_S * q
+        if cx - w > 960.0 || cx + w < 0.0 || cy - h > 560.0 || cy + h < -20.0 { continue }
+        let hit = fading(t, SHOWS[i], 0.6)
+        let far = part(t, OVER, 0.3)
+        outline(mut stage, cx - w * 0.5, cy - h * 0.5, w, h, 1.5 + 1.5 * hit, bloodshot.mix_color(WIRE, HOT, 0.35 + 0.65 * hit), 1.0)
+        stage.image(SHOT + 2u32 + i.to_u32(), ui.Rect.new(cx - w * 0.5, cy - h * 0.5, w, h), 1.0)
+        f.title_mid(mut stage, mut v, "w$i", labels[i], cx, cy + h * 0.5 + 24.0, 30.0, faded(BONE, 1.0 - far))
+    }
+    if t < SHOWS[0] + 1.0 { crumbs(mut stage, t, SHOWS[0], 480.0, WALL_TOP, 18, 220.0) }
+}
+
+/// The cell stretches into one line that an agent sends. It is what `redcell edit` takes.
+fn Film.command(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    if t < LINE || t > SEND + 0.4 { return }
+    let open = settle(t, LINE, 0.75) * (1.0 - swing(t, SEND, 0.32))
+    let w = 56.0 + 700.0 * open
+    let hit = fading(t, LINE, 0.6)
+    let y = REST + shake(t)
+    block(mut stage, 480.0 - w * 0.5, y, w, 66.0, bloodshot.mix_color(PALE, ui.Color.srgb(255u8, 240u8, 228u8, 1.0), hit), if t < SEND + 0.3 { 1.0 } else { 0.0 })
+    let s = "{\"op\": \"set\", \"cell\": \"C3\", \"value\": 82}"
+    let pt: f32 = 27.0
+    let one = f.width(MONO, "0", pt)
+    let left = 480.0 - one * s.len.to_f32() * 0.5
+    for i in 0..s.len {
+        let x = left + one * i.to_f32()
+        if x < 480.0 - w * 0.5 + 10.0 || x + one > 480.0 + w * 0.5 - 10.0 { continue }
+        f.code(mut stage, mut v, "j$i", s[i..i + 1], x, y + 33.0, pt, ui.Color.srgb(70u8, 8u8, 8u8, 1.0))
+    }
+    f.note(mut stage, mut v, "jn", "One line from your agent, straight to the file", 480.0, y + 100.0, 21.0, faded(SOFT, part(t, LINE + 0.45, 0.3) * (1.0 - part(t, SEND - 0.05, 0.2))))
+    crumbs(mut stage, t, LINE, 480.0, REST, 24, 280.0)
+}
+
+/// The change arrives in the open window. Before and after are two real pictures of it.
+fn Film.arrives(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let y = WIN_Y + 560.0 * (1.0 - settle(t, SEND + 0.15, 0.75)) + 640.0 * plunge(t, NATIVE - 0.65, 0.6) + shake(t) * 0.8
+    if y > 545.0 { return }
+    let w = 960.0 * WIN_S
+    let h = 540.0 * WIN_S
+    outline(mut stage, WIN_X, y, w, h, 1.5, bloodshot.mix_color(WIRE, HOT, 0.4 + 0.6 * fading(t, LANDS, 0.6)), 1.0)
+    let after = part(t, LANDS, 0.10)
+    stage.image(SHOT, ui.Rect.new(WIN_X, y, w, h), 1.0)
+    if after > 0.0 { stage.image(SHOT + 1u32, ui.Rect.new(WIN_X, y, w, h), after) }
+}
+
+/// Rings around what the change touched: the cell, its share and status, and the total.
+fn Film.touched(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    if t < LANDS || t > NATIVE - 0.4 { return }
+    let spots: [(f32, f32, f32, f32, f32); 4] = [(251.0, 176.0, 100.0, 24.0, 0.0), (451.0, 176.0, 100.0, 24.0, 0.22), (251.0, 272.0, 100.0, 24.0, 0.38), (733.0, 220.0, 34.0, 172.0, 0.38)]
+    let gone = 1.0 - part(t, NATIVE - 0.7, 0.2)
+    for s in spots {
+        let hit = fading(t, LANDS + s.4, 0.8)
+        let a = part(t, LANDS + s.4, 0.04) * gone
+        let grow = 10.0 * hit
+        outline(mut stage, WIN_X + s.0 * WIN_S - grow, WIN_Y + s.1 * WIN_S - grow + shake(t) * 0.8, s.2 * WIN_S + 2.0 * grow, s.3 * WIN_S + 2.0 * grow, 2.0, bloodshot.mix_color(BONE, HOT, hit), a)
+    }
+    crumbs(mut stage, t, LANDS, WIN_X + 301.0 * WIN_S, WIN_Y + 188.0 * WIN_S, 26, 260.0)
+}
+
+/// What comes next, as cells that are still empty.
+fn Film.coming(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let shown = part(t, FALL, 0.3) * (1.0 - part(t, LEAVE, 0.28))
+    let what: [str; 4] = ["Filters with rules", "Charts you can style", "Collaboration", "Macros"]
+    let away = 420.0 * plunge(t, LEAVE, 0.6)
+    for i in 0..4u64 {
+        let k = i.to_f32() - coming_at(t)
+        let y = REST + k * NEXT_GAP + shake(t) + away
+        if y > 560.0 || y < -90.0 { continue }
+        let hit = fading(t, COMING[i], 0.7)
+        let lit = part(t, COMING[i], 0.05)
+        let far: f32 = if i < 2 { 1.0 } else { 0.72 }
+        let a = shown * far * (0.35 + 0.65 * lit) * ui.clamp01((y + 90.0) / 90.0)
+        let w: f32 = 470.0
+        // Hollow, with a broken edge: these are not in the app yet.
+        let ink = bloodshot.mix_color(BLOOD, HOT, hit)
+        block(mut stage, 480.0 - w * 0.5, y, w, 82.0, BLOOD, a * 0.35 * hit)
+        for d in 0..24u64 {
+            let x = 480.0 - w * 0.5 + d.to_f32() * w / 24.0
+            block(mut stage, x, y, w / 48.0 + 2.0, 2.0, ink, a)
+            block(mut stage, x, y + 80.0, w / 48.0 + 2.0, 2.0, ink, a)
+        }
+        for d in 0..5u64 {
+            let q = y + d.to_f32() * 17.0
+            block(mut stage, 480.0 - w * 0.5, q, 2.0, 10.0, ink, a)
+            block(mut stage, 478.0 + w * 0.5, q, 2.0, 10.0, ink, a)
+        }
+        f.title_mid(mut stage, mut v, "u$i", what[i], 480.0, y + 41.0, 44.0, faded(BONE, a))
+        if i == 0 || i == 2 { f.title(mut stage, mut v, "uh$i", if i == 0 { "Next" } else { "Later" }, 120.0, y + 41.0, 44.0, faded(ASH, a * 1.2)) }
+        crumbs(mut stage, t, COMING[i], 480.0, REST, if i < 2 { 18 } else { 10 }, 220.0)
+    }
+}
+
+/// Eight red cells fly in around the pale one, and the logo is whole.
+fn Film.ending(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let sides: [(f32, f32); 8] = [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)]
+    let order: [f32; 8] = [0.0, 3.0, 6.0, 5.0, 2.0, 4.0, 7.0, 1.0]
+    let blow = fading(t, FINAL, 0.5)
+    for i in 0..8u64 {
+        let from = LEAVE + 0.42 + 0.075 * order[i]
+        let u = 1.0 - settle(t, from, 0.42)
+        if t < from { continue }
+        let gap = 10.0 * (1.0 - part(t, FINAL - 0.02, 0.05)) + 9.0 * blow
+        let x = LOGO_X + sides[i].0 * (u * 560.0 + gap)
+        let y = LOGO_Y + sides[i].1 * (u * 420.0 + gap) + shake(t)
+        stage.image(TILE + i.to_u32(), ui.Rect.new(x - LOGO_D * 0.5, y - LOGO_D * 0.5, LOGO_D, LOGO_D), 1.0)
+    }
+}
+
+/// The last words, and the one thing to do.
+fn Film.goodbye(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let y = shake(t) * 0.5
+    let one = "Fast for you."
+    let two = "Native to your agent."
+    let space = f.width(SERIF, " ", 36.0)
+    let whole = f.width(SERIF, one, 36.0) + space + f.width(SERIF, two, 36.0)
+    let left = 480.0 - whole * 0.5
+    f.title(mut stage, mut v, "t1", one, left, 388.0 + y + 14.0 * (1.0 - settle(t, FAST, 0.35)), 36.0, faded(BONE, part(t, FAST, 0.12)))
+    f.title(mut stage, mut v, "t2", two, left + f.width(SERIF, one, 36.0) + space, 388.0 + y + 14.0 * (1.0 - settle(t, AGENTS, 0.35)), 36.0, faded(BONE, part(t, AGENTS, 0.12)))
+    let hit = fading(t, BUTTON, 0.7)
+    let shown = part(t, BUTTON - 0.12, 0.12)
+    if shown > 0.0 {
+        let w: f32 = 300.0
+        let top = 424.0 + y - 60.0 * (1.0 - plunge(t, BUTTON - 0.12, 0.12)) * 0.4
+        block(mut stage, 480.0 - w * 0.5, top, w, 58.0, bloodshot.mix_color(BONE, HOT, 0.6 * hit + 0.10 * std.f32.sin((t - BUTTON) * 2.2)), shown)
+        f.note(mut stage, mut v, "bt", "Download for Mac", 480.0, top + 29.0, 24.0, faded(NIGHT, shown))
+    }
+    f.note(mut stage, mut v, "fr", "Free and open source", 480.0, 508.0, 18.0, faded(SOFT, part(t, FREE, 0.3) * (1.0 - part(t, BUTTON + 0.55, 0.2))))
+    f.note(mut stage, mut v, "ur", "redcell.gadgetfather.in", 480.0, 508.0, 20.0, faded(bloodshot.mix_color(ASH, BONE, 0.7), part(t, BUTTON + 0.75, 0.3)))
+}
+
+fn Film.tour(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+    stage.bleed_begin(v)
+    if t < FUNCS { f.files(mut stage, mut v, t) }
+    if t >= JUMP && t < LOOSE + 0.3 { f.names(mut stage, mut v, t) }
+    if t >= LOOSE && t < SHOWS[0] { f.fit(mut stage, mut v, t) }
+    if t >= RISE && t < MEGA { f.wall(mut stage, mut v, t) }
+    if t >= STEP && t < SEND + 0.5 { f.command(mut stage, mut v, t) }
+    if t >= SEND && t < NATIVE { f.arrives(mut stage, mut v, t) }
+    if t >= FALL && t < LEAVE + 0.8 { f.coming(mut stage, mut v, t) }
+    if t >= LEAVE { f.ending(mut stage, mut v, t) }
+    if t >= FINAL { f.goodbye(mut stage, mut v, t) }
+    crumbs(mut stage, t, MEGA, 480.0, REST, 60, 430.0)
+    crumbs(mut stage, t, NATIVE, 480.0, REST, 50, 400.0)
+    crumbs(mut stage, t, FINAL, LOGO_X, LOGO_Y + 40.0, 110, 560.0)
+    if t >= MEGA { f.note(mut stage, mut v, "mb", "The whole app. Apple Numbers takes 442 MB on the same Mac.", 480.0, 420.0, 21.0, faded(SOFT, part(t, MEGA + 0.3, 0.25) * (1.0 - part(t, STEP, 0.2)))) }
+    if t >= NATIVE { f.note(mut stage, mut v, "na", "Over MCP, or from the command line", 480.0, 408.0, 22.0, faded(SOFT, part(t, NATIVE + 0.25, 0.25) * (1.0 - part(t, FALL, 0.2)))) }
+    stage.bleed_end(v)
+    let sk = bloodshot.Sketch.new()
+    let rings: [(f32, f32, f32, f32); 5] = [(FUNCS, 480.0, REST, 0.5), (MEGA, 480.0, REST, 0.5), (NATIVE, 480.0, REST, 0.5), (FINAL, LOGO_X, LOGO_Y, 0.7), (LANDS, WIN_X + 301.0 * WIN_S, WIN_Y + 188.0 * WIN_S, 0.5)]
+    for r in rings { ring(mut sk, t, r.0, r.1, r.2, r.3) }
+    v.canvas("rings2", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
+    stage.layer_end(v)
+
+    let words: [(f32, f32, str, f32); 4] = [(FUNCS, LOOSE, "374 FUNCTIONS", 132.0), (MEGA, STEP, "4.3 MB", 200.0), (NATIVE, FALL, "AGENT NATIVE", 146.0), (FINAL, 99.0, "REDCELL", 104.0)]
+    for i in 0..4u64 {
+        let w = words[i]
+        if t < w.0 - 0.24 || t > w.1 + 0.5 { continue }
+        let y = if i == 3 { 302.0 } else { REST + f.cap * w.3 * 0.5 }
+        f.word(mut stage, mut v, t, "z$i", w.2, Word { y, pt: w.3, rise: if i == 3 { 9.0 } else { t - w.0 + 0.24 }, hit: w.0, gone: if i == 3 { FINAL + 0.35 } else { w.1 }, drop: w.1, shown: if i == 3 { part(t, FINAL, 0.04) } else { 1.0 }, scale: 1.0 + 0.004 * ui.nonneg_f32(t - w.0) })
+    }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+    f.touched(mut stage, mut v, t)
+    let sunk = if t >= EXCEL && t < CSV { dent(t, EXCEL, 99.0, 14.0, 0.0) * (1.0 - part(t, CSV - 0.62, 0.3)) } else if t >= CSV && t < NUMBERS_FILE { dent(t, CSV, 99.0, 14.0, 0.0) * (1.0 - part(t, NUMBERS_FILE - 0.62, 0.3)) } else if t >= NUMBERS_FILE && t < JUMP + 0.4 { dent(t, NUMBERS_FILE, 99.0, 14.0, 0.0) * (1.0 - part(t, JUMP, 0.3)) } else if t >= FUNCS && t < LOOSE { dent(t, FUNCS, 99.0, 24.0, 0.0) } else if t >= LOOSE && t < KNOCK { 24.0 * (1.0 - part(t, LOOSE, 0.3)) } else if t >= MEGA && t < STEP { dent(t, MEGA, 99.0, 24.0, 0.0) } else if t >= STEP && t < LINE { 24.0 * (1.0 - part(t, STEP, 0.3)) } else if t >= NATIVE && t < FALL { dent(t, NATIVE, 99.0, 24.0, 0.0) } else if t >= FALL && t < COMING[0] { 24.0 * (1.0 - part(t, FALL, 0.3)) } else { 0.0 }
+    let h = tour_hero(t)
+    let hidden = part(t, LANDS + 0.06, 0.12) * (1.0 - part(t, NATIVE - 0.72, 0.06))
+    draw_hero(mut stage, Hero { y: h.y + sunk, ..h }, t, 1.0 - hidden)
+    stage.layer_end(v)
+}
+
+/// Some of the functions, the everyday ones first. All of them are in docs/functions.md.
+const NAMES: [str; 196] = [
+    "SUM", "AVERAGE", "IF", "XLOOKUP", "COUNTIF", "SUMIFS", "VLOOKUP", "INDEX"
+    "MATCH", "ROUND", "MAX", "MIN", "TODAY", "LEFT", "IFERROR", "FILTER"
+    "SORT", "UNIQUE", "TEXT", "PMT", "DATE", "SUMIF", "CONCAT", "TRIM"
+    "T.INV.2T", "TEXTAFTER", "VDB", "UNICHAR", "HOUR", "CHIDIST", "RANK.EQ", "ISODD"
+    "PERCENTILE", "ISERROR", "RANDBETWEEN", "ISFORMULA", "TRANSPOSE", "ATAN2", "MODE", "LOWER"
+    "FIXED", "DECIMAL", "ISEVEN", "NPER", "NA", "ROWS", "COLUMN", "ERROR.TYPE"
+    "SIGN", "FIND", "BIN2DEC", "RSQ", "DEC2HEX", "NOW", "NPV", "ISBLANK"
+    "STANDARDIZE", "CONFIDENCE", "NORMSDIST", "TEXTSPLIT", "ATANH", "SERIESSUM", "ASINH", "BINOMDIST"
+    "TEXTJOIN", "GAMMA.INV", "PI", "COTH", "ISPMT", "ERFC", "HEX2OCT", "AVERAGEA"
+    "SYD", "ISLOGICAL", "TOCOL", "INTRATE", "F.INV.RT", "GAMMAINV", "DELTA", "HEX2BIN"
+    "BINOM.INV", "MMULT", "SEARCH", "FLOOR", "NETWORKDAYS", "TAN", "IPMT", "MONTH"
+    "NOMINAL", "TAKE", "HARMEAN", "CHISQ.DIST", "DEC2BIN", "SUMX2MY2", "TDIST", "GEOMEAN"
+    "DAYS360", "LOG", "ODD", "FORECAST", "SUMSQ", "STDEV", "NUMBERVALUE", "SUMPRODUCT"
+    "FACT", "RAND", "TOROW", "OCT2BIN", "T.DIST.RT", "XMATCH", "F.DIST", "BITLSHIFT"
+    "COUNTBLANK", "BINOM.DIST", "CUMIPMT", "RANK", "CODE", "EXPON.DIST", "COUNT", "SEC"
+    "FINV", "BIN2HEX", "MINA", "SQRT", "MULTINOMIAL", "BIN2OCT", "TRUE", "TANH"
+    "INT", "GAMMADIST", "SWITCH", "TYPE", "VAR.P", "LOGNORM.INV", "PPMT", "EXPAND"
+    "ATAN", "LET", "WEIBULL", "DB", "ACOS", "VARA", "EVEN", "COMBINA"
+    "OR", "HYPERLINK", "CHOOSE", "ACOTH", "CHITEST", "MIRR", "VARP", "F.TEST"
+    "DDB", "DATEVALUE", "MINUTE", "GAMMALN", "TIME", "GCD", "CHIINV", "RIGHT"
+    "CSC", "STDEVA", "LOGINV", "T.TEST", "NORMDIST", "SUBSTITUTE", "LEN", "NORMSINV"
+    "COSH", "NORM.INV", "TEXTBEFORE", "COUNTIFS", "PEARSON", "DAYS", "FISHER", "MID"
+    "ABS", "DEGREES", "ZTEST", "FISHERINV", "MINVERSE", "BASE", "UNICODE", "PERMUT"
+    "LOGNORMDIST", "WRAPCOLS", "FALSE", "PERCENTRANK", "PROB", "WORKDAY", "T", "BITAND"
+    "MINIFS", "ACOT", "NORM.S.INV", "BITRSHIFT"
+]
