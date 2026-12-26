@@ -506,7 +506,7 @@ pub fn names_given(src: str) -> Vec<str> {
     if !std.text.ascii_upper_str(src).contains("LET(") { return [] }
     let p = Parser { s: std.bytes.of_str(src), at: 1, tabs: [], home: 0 }
     // A formula that does not parse has none worth marking.
-    try { parse_compare(mut p)? } catch { Error.Syntax => return [] }
+    if try_parse(mut p) is .Err(_) { return [] }
     p.given.clone()
 }
 
@@ -521,6 +521,8 @@ priv fn peek(mut p: Parser) -> u8 {
 }
 
 priv fn byte_after(p: Parser) -> u8 { if p.at + 1 < p.s.len() { p.s[p.at + 1] } else { 0 } }
+
+priv fn try_parse(mut p: Parser) -> Result<(), Error> { try parse_compare(mut p) }
 
 priv fn parse_compare(mut p: Parser) fails { Error } {
     p.depth += 1
