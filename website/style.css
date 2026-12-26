@@ -46,6 +46,15 @@ section.wrap{padding-block:clamp(64px,8vw,104px)}
 .stat{display:flex;align-items:center;gap:8px 16px;padding-left:14px;font-size:14px;color:var(--soft)}
 .one .stat p{margin:0;flex:1}.stat button{height:44px;padding:0 14px;border:0;background:none;color:var(--ink);font:500 14px "Instrument Sans",system-ui,sans-serif;cursor:pointer}.stat button:hover{text-decoration:underline}
 
+.speed{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:28px clamp(32px,6vw,80px);align-items:center}
+.speed p{color:var(--soft)}.speed h2+p{margin-top:16px}.speed th{padding:0}.speed .note{margin-top:20px}
+.speed table{display:block;font-variant-numeric:tabular-nums}.speed tbody{display:block}
+.speed thead{display:block}.speed thead tr{display:flex;gap:20px;font-size:14px;color:var(--soft)}.speed thead th{font-weight:400}.speed thead th:first-child{margin-right:auto}
+.speed thead th+th::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--red);margin-right:8px}.speed thead th:last-child::before{background:var(--soft)}
+.speed tbody tr{display:grid;gap:6px;padding-top:20px}.speed tbody th{font-weight:600;text-align:left}
+.speed td{display:flex;align-items:center;gap:10px;padding:0;font-size:15px;line-height:1}
+.speed td::before{content:"";height:14px;border-radius:4px;background:var(--red);width:calc((100% - 64px)*var(--n)/9.65)}.speed td:last-child::before{background:var(--soft)}
+
 /* The logo at the size of a page: eight red cells around a cream one, cut from one round shape. */
 .nine{list-style:none;margin:clamp(32px,4vw,56px) 0 24px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;--round:clamp(80px,13vw,160px)}
 .nine li{min-height:clamp(180px,19vw,224px);padding:30px;border-radius:14px;background:var(--red);color:var(--ground);display:flex;flex-direction:column;justify-content:center;line-height:1.45}
@@ -71,7 +80,7 @@ footer>p{margin-top:clamp(48px,6vw,80px);font-size:14px;color:var(--soft)}
 @media(max-width:860px){
 .links{display:none}.coffee{margin-left:auto}
 .hero{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}.nine{--round:64px}.nine li{padding:22px}.nine h3{font-size:23px}
-.one,.cream .wrap,.qs{grid-template-columns:minmax(0,1fr)}.one .note{grid-column:1}.one .win{margin-top:20px}}
+.one,.speed,.cream .wrap,.qs{grid-template-columns:minmax(0,1fr)}.one .note{grid-column:1}.one .win{margin-top:20px}}
 @media(max-width:640px){
 body{font-size:16px}.hero p{font-size:17px}
 .hero{grid-template-columns:minmax(0,1fr);padding-top:16px}.hero>img{order:-1;justify-self:start;width:min(200px,52%)}
