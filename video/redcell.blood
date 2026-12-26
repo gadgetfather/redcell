@@ -289,7 +289,7 @@ priv fn vessel(mut sk: bloodshot.Sketch, a: ui.canvas.Pt, bend: ui.canvas.Pt, b:
 /// The benchmark's own sheet around row 500,001: column A holds numbers, column B doubles them, and
 /// C1 adds up a million cells. Changing one number runs exactly two formulas.
 priv fn Film.edit(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
-    f.headline(mut stage, mut v, t, "chg", "CHANGE ONE CELL", Line { y: 270.0, pt: 150.0, from: EDIT, to: 26.0, ink: BONE })
+    f.headline(mut stage, mut v, t, "chg", "CHANGE ONE CELL", Line { y: 270.0, pt: 116.0, from: EDIT, to: 26.0, ink: BONE })
     if t < at(26.0) { return }
     let come = arrive(t, 26.0, 700)
     let mid = ROW_TOP + 2.0 * (BOX_H + 4.0)
