@@ -83,7 +83,7 @@ pub enum Value {
 }
 
 /// How a number is written out.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, Hash)
 pub enum Format {
     General
     Number
@@ -96,45 +96,33 @@ pub enum Format {
     DateTime
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, Hash)
 pub enum Align { Auto, Left, Center, Right }
 
-/// A cell's look. It packs into the spare bits of a stored cell.
-@derive(Copy, Eq, Show)
+/// A cell's look. A book keeps each distinct style once, and its cells point at it.
+@derive(Copy, Eq, Show, Hash)
 pub struct Style {
     pub bold: bool = false
+    pub italic: bool = false
+    pub underline: bool = false
+    pub strike: bool = false
+    pub wrap: bool = false
+    /// Text size in points; 0 is the app's normal size.
+    pub size: u32 = 0
     pub align: Align = .Auto
     pub format: Format = .General
     /// Digits after the point, 0 to 9. `General` ignores it.
     pub decimals: u32 = 2
-    /// Slot in the book's colors; 0 is none.
-    pub fill: u32 = 0
-    /// Slot in the book's colors; 0 is the theme's text color.
-    pub ink: u32 = 0
-}
-
-/// Packs a style into 26 bits. The plain style packs to zero, so an untouched cell is all zeros.
-pub fn Style.pack(s: Style) -> u32 {
-    let bold: u32 = if s.bold { 1 } else { 0 }
-    let align: u32 = match s.align { .Auto => 0, .Left => 1, .Center => 2, .Right => 3 }
-    let format: u32 = match s.format {
-        .General => 0, .Number => 1, .Currency => 2, .Percent => 3, .Date => 4, .Time => 5, .DateTime => 6
-    }
-    let decimals = (std.num.min(s.decimals, 9) ^ 2) & 15
-    bold | (align << 1) | (format << 3) | (decimals << 6) | ((s.fill & 255) << 10) | ((s.ink & 255) << 18)
-}
-
-pub fn Style.unpack(b: u32) -> Style {
-    Style {
-        bold: b & 1 == 1
-        align: match (b >> 1) & 3 { 0 => .Auto, 1 => .Left, 2 => .Center, _ => .Right }
-        format: match (b >> 3) & 7 {
-            0 => .General, 1 => .Number, 2 => .Currency, 3 => .Percent, 4 => .Date, 5 => .Time, _ => .DateTime
-        }
-        decimals: ((b >> 6) & 15) ^ 2
-        fill: (b >> 10) & 255
-        ink: (b >> 18) & 255
-    }
+    /// The symbol `Currency` puts in front, as a character.
+    pub currency: u32 = '$'
+    /// Colors are 0xRRGGBB. None leaves it to the theme.
+    pub fill: Option<u32> = .None
+    pub ink: Option<u32> = .None
+    /// Border colors.
+    pub top: Option<u32> = .None
+    pub right: Option<u32> = .None
+    pub bottom: Option<u32> = .None
+    pub left: Option<u32> = .None
 }
 
 /// What someone put in a cell, before any formula runs.

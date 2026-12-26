@@ -22,7 +22,7 @@ priv struct Cell {
     formula: u32 = 0
     /// First edge to a formula that reads just this cell's row; 0 is none.
     readers: u32 = 0
-    /// Kind in the low 3 bits, packed style above.
+    /// Kind in the low 3 bits, slot in `Book.looks` above.
     meta: u32 = 0
 }
 
@@ -83,8 +83,9 @@ pub struct Book {
     priv tabs: Vec<str> = []
     /// The slots of the live tabs, in the order they show.
     priv order: Vec<u32> = []
-    /// Colors that styles use, as 0xRRGGBB. Slot 0 stands for none.
-    priv colors: Vec<u32> = [0]
+    /// Every distinct style in use. Slot 0 is the plain one.
+    priv looks: Vec<Style> = [Style {}]
+    priv look_slots: Map<Style, u32> = Map.new()
     /// The time `NOW` and `TODAY` answer, as a serial number. The engine has no clock of its own.
     pub now: f64 = 0.0
 }
@@ -193,27 +194,22 @@ priv fn recompile_qualified(mut s: Book) {
     if !touched.is_empty() { let _ = s.recalc(touched) }
 }
 
-/// The slot for a color, given as 0xRRGGBB. Past 255 colors, the nearest one there is.
-pub fn Book.color(mut s: Book, rgb: u32) -> u32 {
-    let best: u64 = 0
-    let gap: i64 = std.i64.MAX
-    for i in 1..s.colors.len() {
-        let c = s.colors[i]
-        let d: i64 = 0
-        for shift in [0u32, 8, 16] {
-            let e = ((c >> shift) & 255).to_i64() - ((rgb >> shift) & 255).to_i64()
-            d += e * e
-        }
-        if d < gap { gap = d; best = i }
-    }
-    if gap == 0 || s.colors.len() > 255 { return best.to_u32() }
-    s.colors.push(rgb)
-    (s.colors.len() - 1).to_u32()
+/// Puts a deleted tab back in its slot, empty, at `at` in the order shown.
+pub fn Book.restore_tab(mut s: Book, slot: u32, name: str, at: u64) {
+    s.tabs[slot.to_u64()] = name.clone()
+    s.order.push(slot)
+    s.move_tab(slot, at)
+    recompile_qualified(mut s)
 }
 
-/// The color in a slot as 0xRRGGBB, or none for slot 0.
-pub fn Book.rgb(s: Book, slot: u32) -> Option<u32> {
-    if slot == 0 || slot.to_u64() >= s.colors.len() { .None } else { .Some(s.colors[slot.to_u64()]) }
+priv fn look_slot(mut s: Book, style: Style) -> u32 {
+    if style == (Style {}) { return 0 }
+    let known = s.look_slots.get(style) ?? 0
+    if known != 0 { return known }
+    let slot = s.looks.len().to_u32()
+    s.looks.push(style)
+    s.look_slots.insert(style, slot)
+    slot
 }
 
 @inline
@@ -272,7 +268,7 @@ priv fn cell_value(s: Book, cell: Cell) -> Value {
 /// What a cell shows: a formula's result, or the content itself.
 pub fn Book.value(s: Book, p: Pos) -> Value { cell_value(s, read_cell(s, p)) }
 
-pub fn Book.style(s: Book, p: Pos) -> Style { Style.unpack(read_cell(s, p).meta >> 3) }
+pub fn Book.style(s: Book, p: Pos) -> Style { s.looks[(read_cell(s, p).meta >> 3).to_u64()] }
 
 /// What was put in a cell.
 pub fn Book.content(s: Book, p: Pos) -> Content {
@@ -290,12 +286,12 @@ pub fn Book.content(s: Book, p: Pos) -> Content {
 pub fn Book.shown(s: Book, p: Pos) -> str {
     let cell = read_cell(s, p)
     if cell.meta & 7 == KIND_EMPTY { return "" }
-    cell_value(s, cell).show_as(Style.unpack(cell.meta >> 3))
+    cell_value(s, cell).show_as(s.looks[(cell.meta >> 3).to_u64()])
 }
 
 pub fn Book.set_style(mut s: Book, p: Pos, style: Style) {
     let cell = read_cell(s, p)
-    let meta = (cell.meta & 7) | (style.pack() << 3)
+    let meta = (cell.meta & 7) | (look_slot(mut s, style) << 3)
     if meta != cell.meta { write_cell(mut s, p, Cell { meta, ..cell }) }
 }
 
@@ -706,6 +702,15 @@ pub fn Book.recalc_all(mut s: Book) -> u64 {
 pub fn Book.set(mut s: Book, p: Pos, content: Content) -> u64 {
     s.put(p, content)
     s.recalc([p])
+}
+
+/// Calls `f` with the place and source of every formula.
+@inline
+pub fn Book.each_formula(s: Book, f: (Pos, str) -> ()) {
+    for i in 1..s.formulas.len() {
+        let p = s.formulas[i].pos
+        if read_cell(s, p).formula.to_u64() == i { f(p, s.formulas[i].src) }
+    }
 }
 
 /// Calls `f` with the place of every cell that has content or a style, column by column.

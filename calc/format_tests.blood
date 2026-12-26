@@ -34,13 +34,16 @@ test "shown numbers" {
     assert show(0.125, .Percent, 1) == "12.5%"
 }
 
-test "styles pack without loss" {
-    assert Style {}.pack() == 0
-    for bits in 0u32..1048576 {
-        let bits = bits * 61
-        let s = Style.unpack(bits)
-        if s.decimals <= 9 && bits < 67108864 && (bits >> 3) & 7 != 7 { assert s.pack() == bits }
-    }
+test "typing money and percentages sets the format" {
+    let t = parse_input("\u{20B9}1,250.5")
+    assert t.content == .Num(1250.5)
+    assert t.restyle(Style {}) == Style { format: .Currency, currency: '\u{20B9}' }
+    assert t.content.input() == "1250.5"
+    assert Value.Num(-3.0).show_as(t.restyle(Style {})) == "-\u{20B9}3.00"
+    let p = parse_input("12.5%")
+    assert Value.Num(0.125).show_as(p.restyle(Style {})) == "12.5%"
+    assert p.restyle(Style { format: .Number }).format == .Number
+    assert parse_input("\u{20AC}").content == .Text("\u{20AC}")
 }
 
 test "dates" {

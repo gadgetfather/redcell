@@ -2,7 +2,33 @@
 namespace calc
 
 /// What typing some text means: the content, and the format it asks for (`$5` or `12%`).
-pub struct Typed { pub content: Content, pub format: Option<Format> = .None }
+pub struct Typed {
+    pub content: Content
+    pub format: Option<Format> = .None
+    /// The currency symbol typed, if there was one.
+    pub currency: Option<u32> = .None
+    /// The decimals typed, for a currency or percentage.
+    pub decimals: u32 = 2
+}
+
+/// The style for a cell someone typed this into: its own, unless they typed a kind of number and
+/// the cell had no number format yet.
+pub fn Typed.restyle(t: Typed, style: Style) -> Style {
+    let .Some(format) = t.format else { return style }
+    if !(style.format is .General) { return style }
+    Style { format, currency: t.currency ?? style.currency, decimals: t.decimals, ..style }
+}
+
+/// The currency symbols typing recognizes.
+pub const CURRENCIES: [u32; 6] = ['$', '\u{20AC}', '\u{A3}', '\u{A5}', '\u{20B9}', '\u{20A9}']
+
+/// The currency symbol text starts with, and its length in bytes.
+priv fn leading_currency(s: str) -> Option<(u32, u64)> {
+    if s.is_empty() { return .None }
+    let c = std.text.decode_char(s, 0)
+    for symbol in CURRENCIES { if c.c == symbol { return .Some((symbol, c.len)) } }
+    .None
+}
 
 /// Reads a plain number, with no format marks. Only decimal numbers count: not `inf` or `nan`.
 priv fn read_number(s: str) -> Option<f64> {
@@ -114,23 +140,30 @@ pub fn parse_input(input: str) -> Typed {
     if read_number(s) is .Some(x) { return Typed { content: .Num(x) } }
     // Most text gives itself away in its first byte, which keeps large imports quick.
     let first: u8 = if s.is_empty() { 0 } else { s.byte(0) }
-    if is_digit(first) || first == '$' || first == '-' || first == '+' || first == '.' {
+    if is_digit(first) || first == '-' || first == '+' || first == '.' || first == '$' || first >= 128 {
         let format: Option<Format> = .None
-        let from: u64 = 0
+        let currency: Option<u32> = .None
+        let negative = first == '-'
+        let from: u64 = if negative { 1 } else { 0 }
         let end = s.len()
-        let negative = s.starts_with("-$$")
-        if negative || s.starts_with("$$") {
-            from = if negative { 2 } else { 1 }
+        if leading_currency(s[from..]) is .Some((symbol, len)) {
+            from += len
+            currency = .Some(symbol)
             format = .Some(.Currency)
-        } else if s.ends_with("%") {
-            end -= 1
-            format = .Some(.Percent)
+        } else {
+            from = 0
+            negative = false
+            if s.ends_with("%") { end -= 1; format = .Some(.Percent) }
         }
         let digits: str = s[from..end].clone()
         let body: str = if digits.contains(",") { drop_commas(digits) ?? "" } else { digits }
         if read_number(body) is .Some(x) {
             let n = if format is .Some(.Percent) { x / 100.0 } else if negative { -x } else { x }
-            return Typed { content: .Num(n), format }
+            let point = body.find(".") ?? (body.len() - 1)
+            let places = std.num.min(body.len() - 1 - point, 9).to_u32()
+            // Money keeps two decimals unless more were typed.
+            let decimals = if format is .Some(.Percent) { places } else { std.num.max(places, 2) }
+            return Typed { content: .Num(n), format, currency, decimals }
         }
     }
     if is_digit(first) {
@@ -182,7 +215,7 @@ pub fn push_number(mut s: str, x: f64, style: Style) {
     if style.format is .Date | .Time | .DateTime { push_date(mut s, x, style.format); return }
     let shown = if style.format is .Percent { x * 100.0 } else { x }
     if shows_negative(shown, style.decimals) { s.push_byte('-') }
-    if style.format is .Currency { s.push_byte('$') }
+    if style.format is .Currency { s.push_scalar(style.currency) }
     push_grouped(mut s, shown, style.decimals)
     if style.format is .Percent { s.push_byte('%') }
 }
