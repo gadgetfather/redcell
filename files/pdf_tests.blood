@@ -74,9 +74,12 @@ priv fn lines_on(p: calc.Page) -> u64 {
 test "lines wrap by the widths of their own font" {
     let d = calc.Doc.new()
     let _ = d.type_in(calc.Pos.new(0, 0), "aaa aaa aaa aaa")
+    let sheet = d.layout(0)
+    sheet.rows.resize(0, 0, 200.0)
+    let _ = d.set_sheet(0, sheet, calc.Area.all(0))
     let _ = d.style_area(calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), calc.Patch { font: .Some(1), wrap: .Some(true) })
     let wide = calc.Meter {}
-    wide.add(calc.face_key(1, false, false), Vec.filled(200, 1000.0f32))
+    wide.add(calc.face_key(1, false, false), Vec.filled(200, 2000.0f32))
     assert lines_on(d.pages_in(calc.Paper {}, .None, wide)[0]) > lines_on(d.pages(calc.Paper {}, .None)[0])
 }
 
