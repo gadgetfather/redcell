@@ -228,8 +228,10 @@ fn read_xls(data: [u8]) -> calc.Doc fails { Error } {
     read_globals(mut d, mut p, mut old, all[..])?
     let tabs: Vec<(u32, u64)> = []
     let hidden: Vec<u32> = []
+    let places: Vec<Option<u32>> = []
     for s in old.sheets {
-        if s.2 != 0 { p.lose("Chart, dialog or macro sheets"); continue }
+        if s.2 != 0 { p.lose("Chart, dialog or macro sheets"); places.push(.None); continue }
+        places.push(.Some(tabs.len().to_u32()))
         if s.3 { hidden.push(tabs.len().to_u32()) }
         let tab = tabs.len().to_u32()
         if tab == 0 { d.book.rename_tab(0, s.0) } else if d.book.add_tab(s.0).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} sheets") }
@@ -237,6 +239,7 @@ fn read_xls(data: [u8]) -> calc.Doc fails { Error } {
     }
     if tabs.is_empty() { fail Error.Broken("it has no sheets") }
     for t in tabs { d.load_sheet(t.0, calc.Sheet {}) }
+    d.load_words(old.words(places))
     let seen: u32 = 0
     for i in 0..old.sheets.len() {
         if old.sheets[i].2 != 0 { continue }
@@ -487,7 +490,7 @@ priv fn Old.formula(o: Old, mut s: Steps, depth: u32) -> Option<str> {
                 let link: Option<u64> = if step == 0x39 { .Some(s.take(2)) } else { .None }
                 let i = s.take(2)
                 s.at += 2
-                stack.push(o.name(link, i, depth))
+                stack.push(o.name(link, i))
             }
             0x24 => stack.push(s.cell(false))
             0x25 => stack.push(s.area(false))
@@ -531,8 +534,8 @@ priv fn Steps.table(mut s: Steps) -> str {
     out
 }
 
-/// What a name in a formula stands for: the cells or number behind it where that is plain, or the name.
-priv fn Old.name(o: Old, link: Option<u64>, i: u64, depth: u32) -> str {
+/// The name a formula uses, by its number.
+priv fn Old.name(o: Old, link: Option<u64>, i: u64) -> str {
     if i == 0 { return "#NAME?" }
     if link is .Some(l) {
         if l >= o.links.len() || o.links[l].0 >= o.books.len() { return "#NAME?" }
@@ -540,13 +543,22 @@ priv fn Old.name(o: Old, link: Option<u64>, i: u64, depth: u32) -> str {
         if book.0 != 0 { return if i - 1 < book.1.len() { book.1[i - 1].clone() } else { "#NAME?" } }
     }
     if i - 1 >= o.names.len() { return "#NAME?" }
-    let (name, made, _, body) = o.names[i - 1].clone()
-    if made || depth > 3 || body.is_empty() { return name }
-    let n = body.len()
-    let s = Steps { data: body, extra: n }
-    let Some(t) = o.formula(mut s, depth + 1) else { return name }
-    let plain = number_of(t).is_some() || (t.contains("!") && !t.contains("(") && !t.contains(",") && !t.contains("[") && !t.contains("#"))
-    if plain && !s.moves { t } else { name }
+    o.names[i - 1].0.clone()
+}
+
+/// What people call cells, numbers and formulas in the file. `places` are the tabs its sheets became.
+priv fn Old.words(o: Old, places: Vec<Option<u32>>) -> calc.Words {
+    let out = calc.Words {}
+    for n in o.names {
+        let (name, made, sheet, body) = n.clone()
+        if made || body.is_empty() || calc.name_trouble(name).is_some() || std.text.lower(name).starts_with("_xl") { continue }
+        let tab: Option<u32> = if sheet > 0 && sheet <= places.len() { places[sheet - 1] } else { .None }
+        if sheet > 0 && tab.is_none() { continue }
+        let size = body.len()
+        let s = Steps { data: body, extra: size }
+        if o.formula(mut s, 0) is .Some(t) { if !calc.reads_other_files(t) { out.names.push(calc.Name { name, means: from_file(t)[1..].clone(), tab }) } }
+    }
+    out
 }
 
 /// The formula in `size` bytes at `from`, for the cell at `row` and `col`.
@@ -822,7 +834,7 @@ priv fn Pack.dated_number(p: Pack, look: u64, x: f64) -> f64 { if p.since_1904 &
 priv fn put_old(mut d: calc.Doc, mut p: Pack, tab: u32, row: u64, col: u64, look: u64, formula: Option<str>, value: calc.Value) {
     let pos = calc.Pos.on(tab, row.to_u32(), std.num.min(col, 255).to_u32())
     if p.old_look(look) != 0 { d.book.set_look(pos, p.old_look(look)) }
-    let src: Option<str> = if formula is .Some(f) { .Some(from_file(f, p.names)) } else { .None }
+    let src: Option<str> = if formula is .Some(f) { .Some(from_file(f)) } else { .None }
     put_value(mut d, mut p, pos, src, value)
 }
 

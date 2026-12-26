@@ -4,7 +4,7 @@ namespace redcell
 
 /// One line of the list, and what choosing it puts in the cell.
 @derive(Eq)
-pub struct Offer { pub label: str, pub note: str = "", pub put: str, pub function: bool = false }
+pub struct Offer { pub label: str, pub note: str = "", pub put: str, pub function: bool = false, from: Option<u64> = .None }
 
 priv const MOST_OFFERS: u64 = 7
 priv const ASSIST_W: f32 = 400.0
@@ -17,8 +17,18 @@ fn State.refresh_offers(mut s: State) {
     let at = s.field.selection.end()
     if !s.is_editing() || s.field.selection.start() != at { return }
     if text.starts_with("=") {
+        if s.doc.columns_typed(text, at, s.cursor) is .Some(x) {
+            for c in x.1 { if s.offers.len() < MOST_OFFERS { s.offers.push(Offer { label: c.0.clone(), note: "Column", put: c.1.clone(), function: true, from: .Some(x.0) }) } }
+            return
+        }
         let Some(from) = calc.name_start(text, at) else { return }
-        for h in calc.helps_for(text[from..at], MOST_OFFERS) { s.offers.push(Offer { label: h.name.clone(), note: h.what.clone(), put: h.put(), function: true }) }
+        // The document's own names come first.
+        let want = std.text.lower(text[from..at])
+        for n in s.doc.names() {
+            if s.offers.len() < MOST_OFFERS && (n.tab.is_none() || n.tab == .Some(s.cursor.tab())) && std.text.lower(n.name).starts_with(want) { s.offers.push(Offer { label: n.name.clone(), note: n.means.replace("$$", ""), put: n.name.clone(), function: true }) }
+        }
+        for t in s.doc.tables() { if s.offers.len() < MOST_OFFERS && std.text.lower(t.name).starts_with(want) { s.offers.push(Offer { label: t.name.clone(), note: "Table, such as =SUM(${t.name}[${t.columns[t.columns.len() - 1]}])", put: t.name.clone(), function: true }) } }
+        for h in calc.helps_for(text[from..at], MOST_OFFERS) { if s.offers.len() < MOST_OFFERS { s.offers.push(Offer { label: h.name.clone(), note: h.what.clone(), put: h.put(), function: true }) } }
         return
     }
     if at != text.len() { return }
@@ -33,7 +43,7 @@ fn State.take_offer(mut s: State, i: u64) {
     let o = s.offers[i].clone()
     if o.function {
         let at = s.field.selection.end()
-        s.field.select(calc.name_start(s.field.value, at) ?? at, at)
+        s.field.select(o.from ?? calc.name_start(s.field.value, at) ?? at, at)
         let _ = s.field.paste(o.put)
     } else { s.field.set(o.put) }
     s.offers = []

@@ -57,3 +57,15 @@ test "OpenDocument files that can't be opened say why" {
     assert (try open(ods_of([("content.xml", "<office:document-content SPACES><office:body>")])?, "a.ods")) is .Err(.Broken(_))
     assert (try save(calc.Doc.new(), .Ods, 0)) is .Err(.OnlyOpens)
 }
+
+test "LibreOffice files keep their names" {
+    let d = open(ods_of([("content.xml", r##"<?xml version="1.0"?><office:document-content SPACES><office:body><office:spreadsheet>
+<table:table table:name="One"><table:table-row><table:table-cell office:value-type="float" office:value="4"/><table:table-cell table:formula="of:=SUM(Costs)*Tax" office:value-type="float" office:value="0"/></table:table-row>
+<table:named-expressions><table:named-range table:name="Mine" table:base-cell-address="$One.$A$1" table:cell-range-address="$One.$A$1"/></table:named-expressions></table:table>
+<table:named-expressions><table:named-range table:name="Costs" table:base-cell-address="$One.$A$1" table:cell-range-address="$One.$A$1:.$A$3"/><table:named-expression table:name="Tax" table:base-cell-address="$One.$A$1" table:expression="1+[$One.$A$1]"/></table:named-expressions>
+</office:spreadsheet></office:body></office:document-content>"##)])?, "a.ods")?
+    assert d.shown(calc.Pos.new(0, 1)) == "20" && d.losses.is_empty()
+    let means: Vec<str> = []
+    for n in d.names() { means.push("${n.name} ${n.means} ${n.tab.is_some()}") }
+    assert means == ["Costs One!$$A$$1:$$A$$3 false", "Mine One!$$A$$1 true", "Tax 1+One!$$A$$1 false"]
+}

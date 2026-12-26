@@ -18,9 +18,12 @@ struct Pack {
     /// Highlight styles by number.
     marks: Vec<calc.Style> = []
     theme: Vec<u32> = []
-    names: Map<str, str> = Map.new()
+    /// Names from a file that says them after its cells: the name, what it means, and the tab it is for.
+    names: Vec<(str, str, Option<u32>)> = []
     /// The cells to print and the lines that repeat, as references, and which of the two they are.
     prints: Vec<(bool, str)> = []
+    /// Filters of tables, with their sheet.
+    sieves: Vec<(u32, Node)> = []
     since_1904: bool = false
     /// Cells that show results of the formula in the first of them, on the sheet being read.
     filled: Vec<calc.Area> = []
@@ -123,17 +126,24 @@ priv fn read_xlsx(mut p: Pack) -> calc.Doc fails { Error } {
     // Tabs first: formulas may name any of them.
     let parts: Vec<str> = []
     let hidden: Vec<u32> = []
+    // The tab each of the file's sheets became. Names count all the sheets.
+    let places: Vec<Option<u32>> = []
     for n in book.at("sheets").kids {
         let path: str = ""
         let sheet = false
         for l in links { if l.id == n.attr("id") { path = l.path.clone(); sheet = l.kind == "worksheet" } }
-        if !sheet { p.lose(if path.is_empty() { "Sheets whose contents are missing" } else { "Chart, dialog or macro sheets" }); continue }
+        if !sheet { p.lose(if path.is_empty() { "Sheets whose contents are missing" } else { "Chart, dialog or macro sheets" }); places.push(.None); continue }
+        places.push(.Some(parts.len().to_u32()))
         if n.attr("state") == "hidden" || n.attr("state") == "veryHidden" { hidden.push(parts.len().to_u32()) }
         if parts.is_empty() { d.book.rename_tab(0, n.attr("name")) } else if d.book.add_tab(n.attr("name")).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} sheets") }
         parts.push(path)
     }
     if parts.is_empty() { fail Error.Broken("it has no sheets") }
-    read_names(mut p, book)
+    let tables: Vec<calc.Table> = []
+    for i in 0..parts.len() {
+        for l in p.links(parts[i])? { if l.kind == "table" && p.find(l.path).is_some() { let n = p.tree(l.path)?; if read_xlsx_table(d, mut p, n, i.to_u32()) is .Some(t) { tables.push(t) } } }
+    }
+    read_names(mut d, mut p, book, places, tables)
     for tab in 0..parts.len() { d.load_sheet(tab.to_u32(), calc.Sheet {}) }
     for tab in 0..parts.len() { read_sheet_part(mut d, mut p, parts[tab].clone(), tab.to_u32())? }
     for x in p.prints.clone() { read_print(mut d, mut p, x.0, x.1) }
@@ -165,21 +175,27 @@ fn finish(mut d: calc.Doc, p: Pack) {
     for item in p.lost { d.losses.push(if item.1 == 1 { "${item.0}." } else { "${item.0} (${item.1})." }) }
 }
 
-/// Names that stand for cells or a number are put into formulas directly. Others stay, and the
-/// formulas that use them keep their values.
-priv fn read_names(mut p: Pack, book: Node) {
+/// What people call cells, numbers and formulas in the file.
+priv fn read_names(mut d: calc.Doc, mut p: Pack, book: Node, places: Vec<Option<u32>>, tables: Vec<calc.Table>) {
+    let words = calc.Words { tables: tables.clone() }
     for n in book.at("definedNames").kids {
-        let name = std.text.lower(n.attr("name"))
-        if name == "_xlnm.print_area" || name == "_xlnm.print_titles" { p.prints.push((name.ends_with("titles"), n.text.trim().clone())) }
-        if name.starts_with("_xlnm.") || name.is_empty() || n.has("localSheetId") { continue }
-        let body = n.text.trim()
-        let plain = number_of(body).is_some()
-        if !plain {
-            let area = body.rfind("!") ?? body.len()
-            plain = area < body.len() && !body[0..area].contains(",") && !body.contains("(") && !body.contains("#") && !body.contains("[")
+        let name = n.attr("name")
+        let low = std.text.lower(name)
+        if low == "_xlnm.print_area" || low == "_xlnm.print_titles" { p.prints.push((low.ends_with("titles"), n.text.trim().clone())) }
+        // The others that begin so are Excel's own, and macros are left out as a whole.
+        if low.starts_with("_xl") || n.flag("vbProcedure", false) || n.flag("function", false) { continue }
+        let tab: Option<u32> = .None
+        if n.num("localSheetId") is .Some(x) {
+            let i = x.max(0.0).to_u64()
+            if i < places.len() { tab = places[i] }
+            if tab.is_none() { continue }
         }
-        if plain { p.names.insert(name, body.clone()) }
+        let means = from_file(n.text)[1..].clone()
+        if means.contains("[") && calc.reads_other_files(means) { p.lose("Names for cells in other workbooks"); continue }
+        if means.is_empty() || calc.name_trouble(name).is_some() { continue }
+        words.names.push(calc.Name { name, means, tab, hidden: n.flag("hidden", false) })
     }
+    d.load_words(words)
 }
 
 priv fn read_strings(mut p: Pack, path: str) fails { Error } {
@@ -497,14 +513,13 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     for l in links {
         match l.kind {
             "comments" => if s.comments.is_empty() { read_notes(mut s, p.tree(l.path)?, tab) }
-            "table" => p.lose("Excel tables, which become plain cells")
             "pivotTable" => p.lose("Pivot tables, which keep their values")
             "threadedComment" => {
                 let people: Option<Node> = .None
                 for path in ["xl/persons/person.xml", "xl/persons/person1.xml", "xl/persons/person0.xml"] { if people.is_none() && p.find(path).is_some() { people = .Some(p.tree(path)?) } }
                 read_threads(mut s, p.tree(l.path)?, people, tab)
             }
-            "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
+            "table" | "drawing" | "vmlDrawing" | "hyperlink" | "printerSettings" | "person" | "customProperty" => {}
             _ => p.lose("Embedded objects")
         }
     }
@@ -516,7 +531,9 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
     for m in marks { read_mark(d, mut p, mut s, m.1, tab) }
     d.load_sheet(tab, s)
     fill_rows(mut d, rows.looks, tab)
-    if filter is .Some(f) { read_filter(mut d, f, tab); d.refilter(tab) }
+    if filter is .Some(f) { read_filter(mut d, f, tab) }
+    read_table_filters(mut d, mut p, tab)
+    d.refilter(tab)
     for path in drawings { read_drawing(mut d, mut p, path, tab)? }
 }
 
@@ -613,7 +630,7 @@ priv fn read_cell(
             if how == "dataTable" {
                 p.lose("What-if tables, which keep their values")
             } else if !src.trim().is_empty() {
-                let full = from_file(src, p.names)
+                let full = from_file(src)
                 if how == "shared" { shared.insert(group, (pos, full.clone())) }
                 formula = .Some(full)
             } else if how == "shared" && shared.lookup(group) is .Some(first) {
@@ -663,7 +680,7 @@ fn put_value(mut d: calc.Doc, mut p: Pack, pos: calc.Pos, formula: Option<str>, 
 }
 
 fn error_named(t: str) -> calc.Error {
-    match t { "#DIV/0!" => .Div0, "#REF!" => .Ref, "#NAME?" => .Name, "#NUM!" => .Num, "#N/A" => .NotAvailable, "#NULL!" => .Value, _ => .Value }
+    match t { "#DIV/0!" => .Div0, "#REF!" => .Ref, "#NAME?" => .Name, "#NUM!" => .Num, "#N/A" => .NotAvailable, "#NULL!" => .Null, _ => .Value }
 }
 
 /// Remembers the functions in a formula that this engine lacks.
@@ -763,7 +780,7 @@ priv fn condition(mut p: Pack, n: Node, args: Vec<str>, at: calc.Pos) -> Option<
     }
 }
 
-priv fn formula_when(mut p: Pack, src: str) -> Option<calc.When> { .Some(.Formula(from_file(src, p.names))) }
+priv fn formula_when(mut p: Pack, src: str) -> Option<calc.When> { .Some(.Formula(from_file(src))) }
 
 fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
     // Newer files wrap the formula and the places in elements of their own.
@@ -780,7 +797,7 @@ fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u3
                     for t in list.split(",") { items.push(t.trim().clone()) }
                     .Some(.OneOf(items))
                 }
-            } else if d.area_from(p.names.lookup(std.text.lower(a.trim())) ?? a.trim().clone(), tab) is .Some(from) { .Some(.OneIn(from)) } else { .None }
+            } else if d.cells_named(a.trim(), tab) is .Some(from) { .Some(.OneIn(from)) } else if d.area_from(a, tab) is .Some(from) { .Some(.OneIn(from)) } else { .None }
         }
         "whole" | "decimal" => {
             let whole = n.attr("type") == "whole"

@@ -1,0 +1,226 @@
+/// Functions that other spreadsheets have and that fit no larger group: weekends of your own, small databases, straight lines
+/// through several columns, and a few for money and rounding.
+namespace calc
+
+priv fn call_standard(s: Book, func: Func, args: [Value], at: Pos) -> Value fails { Error } {
+    let n = args.len
+    match func {
+        .NetworkDaysIntl | .WorkdayIntl => {
+            let from = to_day(s, args[0])?
+            let free = weekend_of(s, if n > 2 { args[2] } else { .Empty })?
+            let off: Vec<i64> = []
+            if n > 3 { for x in numbers(s, args[3..])? { let d = x.to_i64(); if !off.contains(d) { off.push(d) } } }
+            if func is .NetworkDaysIntl {
+                let to = to_day(s, args[1])?
+                let k: f64 = 0.0
+                for day in std.num.min(from, to)..std.num.max(from, to) + 1 { if !free[(day % 7).to_u64()] && !off.contains(day) { k += 1.0 } }
+                return .Num(if from <= to { k } else { 0.0 - k })
+            }
+            let left = to_num(s, args[1])?.trunc()
+            let open = false
+            for f in free { if !f { open = true } }
+            if left.abs() > LAST_DATE || !open { fail .Num }
+            let day = from
+            let todo = left.abs().to_u64()
+            while todo > 0 {
+                day += if left < 0.0 { -1 } else { 1 }
+                if day < 0 || day.to_f64() > LAST_DATE { fail .Num }
+                if !free[(day % 7).to_u64()] && !off.contains(day) { todo -= 1 }
+            }
+            day_value(day)?
+        }
+        .DSum | .DAverage | .DCount | .DCountA | .DGet | .DMax | .DMin | .DProduct | .DStdev | .DStdevP | .DVar | .DVarP => database(s, func, args)?
+        .SheetNo => {
+            let tab = at.tab()
+            if n > 0 { match args[0] { .Area(a) => tab = a.tab(), .Text(t) => tab = s.tab_named(t) ?? fail .NotAvailable, .Err(e) => fail e, _ => fail .NotAvailable } }
+            .Num((s.tabs().index_of(tab) ?? 0).to_f64() + 1.0)
+        }
+        .SheetCount => .Num(s.tabs().len().to_f64())
+        .IsRef => .Bool(args[0] is .Area(a) && a.r0.to_u64() < MAX_ROWS)
+        .CeilingMath | .FloorMath | .CeilingPrecise | .FloorPrecise => {
+            let x = to_num(s, args[0])?
+            let step = arg(s, args, 1, 1.0)?.abs()
+            if step == 0.0 { return .Num(0.0) }
+            // With a third argument, negative numbers go away from 0 instead of up, or towards it instead of down.
+            let turned = x < 0.0 && func is .CeilingMath | .FloorMath && arg(s, args, 2, 0.0)? != 0.0
+            let up = func is .CeilingMath | .CeilingPrecise != turned
+            let q = steady(x / step)
+            finite((if up { q.ceil() } else { q.floor() }) * step)?
+        }
+        .Rri => {
+            let (k, now, later) = (to_num(s, args[0])?, to_num(s, args[1])?, to_num(s, args[2])?)
+            if k <= 0.0 || now == 0.0 || later / now < 0.0 { fail .Num }
+            finite(std.f64.pow(later / now, 1.0 / k) - 1.0)?
+        }
+        .PDuration => {
+            let (rate, now, later) = (to_num(s, args[0])?, to_num(s, args[1])?, to_num(s, args[2])?)
+            if rate <= 0.0 || now <= 0.0 || later <= 0.0 { fail .Num }
+            finite((std.f64.ln(later) - std.f64.ln(now)) / std.f64.ln(1.0 + rate))?
+        }
+        .FvSchedule => { let x = to_num(s, args[0])?; for r in numbers(s, args[1..])? { x *= 1.0 + r }; finite(x)? }
+        .DollarDe | .DollarFr => {
+            let (x, part) = (to_num(s, args[0])?, to_num(s, args[1])?.trunc())
+            if part < 0.0 { fail .Num }
+            if part == 0.0 { fail .Div0 }
+            let places = std.f64.pow(10.0, std.f64.log10(part).ceil())
+            let rest = x - x.trunc()
+            finite(x.trunc() + (if func is .DollarDe { rest * places / part } else { rest * part / places }))?
+        }
+        .Gauss => .Num(std.f64.erf(to_num(s, args[0])? / 1.4142135623730951) / 2.0)
+        .Phi => { let x = to_num(s, args[0])?; .Num(std.f64.exp(0.0 - x * x / 2.0) / 2.5066282746310002) }
+        .PercentOf => {
+            let all = total(numbers(s, args[1..2])?.view_of())
+            if all == 0.0 { fail .Div0 }
+            finite(total(numbers(s, args[0..1])?.view_of()) / all)?
+        }
+        _ => {
+            let out = std.bytes.Bytes.new()
+            for b in std.bytes.of_str(to_text(s, args[0])?) {
+                if is_letter(b) || is_digit(b) || b == '-' || b == '_' || b == '.' || b == '~' { out.push_byte(b); continue }
+                out.push_byte('%')
+                for h in [b >> 4, b & 15] { out.push_byte(if h < 10 { '0' + h } else { 'A' + h - 10 }) }
+            }
+            .Text(out.to_str() ?? "")
+        }
+    }
+}
+
+/// A number without the rest that sums such as 0.1+0.2 leave in the 16th digit.
+priv fn steady(x: f64) -> f64 { if alike(x, x.round()) { x.round() } else { x } }
+
+/// Which days are free, from Saturday as 0. A number stands for one or two days, and `0000011` has a digit for each day from Monday.
+priv fn weekend_of(s: Book, v: Value) -> [bool; 7] fails { Error } {
+    let out: [bool; 7] = [false; 7]
+    let one = scalar(s, v)
+    if one is .Text(t) && t.len() == 7 {
+        for i in 0..7u64 { if t.byte(i) == '1' { out[(i + 2) % 7] = true } else if t.byte(i) != '0' { fail .Value } }
+        return out
+    }
+    let k = if one is .Empty { 1.0 } else { to_num(s, one)?.trunc() }
+    if k >= 1.0 && k <= 7.0 { let i = k.to_u64() - 1; out[i] = true; out[(i + 1) % 7] = true; return out }
+    if k >= 11.0 && k <= 17.0 { out[(k.to_u64() - 10) % 7] = true; return out }
+    fail .Num
+}
+
+priv fn title_of(s: Book, a: Area, i: u32) -> str { s.value(Pos.new(a.r0, a.c0 + i)).show_as(Style {}) }
+
+/// Which column of an area has this title.
+priv fn titled(s: Book, a: Area, name: str) -> Option<u32> {
+    if name.is_empty() { return .None }
+    for i in 0..a.cols().to_u32() { if std.text.lower(title_of(s, a, i)) == std.text.lower(name) { return .Some(i) } }
+    .None
+}
+
+/// `DSUM` and its kin: a column of a table, for the rows that fit one of the rows of a second table.
+priv fn database(s: Book, func: Func, args: [Value]) -> Value fails { Error } {
+    let a = need_area(args[0])?
+    let c = need_area(args[2])?
+    let field: Option<u32> = match scalar(s, args[1]) {
+        .Empty => if func is .DCount | .DCountA { .None } else { fail .Value }
+        .Text(t) => .Some(titled(s, a, t) ?? fail .Value)
+        .Err(e) => fail e
+        v => { let x = to_num(s, v)?.trunc(); if x < 1.0 || x > a.cols().to_f64() { fail .Value }; .Some(x.to_u32() - 1) }
+    }
+    // Each row of tests: a column and what it has to say.
+    let tests: Vec<Vec<(u32, Criterion)>> = []
+    for r in c.r0 + 1..c.r1 + 1 {
+        let row: Vec<(u32, Criterion)> = []
+        for i in 0..c.cols().to_u32() {
+            let v = s.value(Pos.new(r, c.c0 + i))
+            if v is .Empty { continue }
+            let Some(col) = titled(s, a, title_of(s, c, i)) else { continue }
+            let rule = criterion(s, v)?
+            // A plain text also fits longer ones that begin with it.
+            if v is .Text(t) && !(t.starts_with("=") || t.starts_with("<") || t.starts_with(">")) && rule.want is .Text(_) { rule.pattern = .Some("${std.text.lower(t)}*") }
+            row.push((col, rule))
+        }
+        tests.push(row)
+    }
+    let (rows, _) = filled(s, a)
+    let hits: Vec<Value> = []
+    for r in 1..rows {
+        let at = a.r0 + r.to_u32()
+        if !tests.any({ row => row.all({ t => t.1.passes(s.value(Pos.new(at, a.c0 + t.0))) }) }) { continue }
+        hits.push(if field is .Some(i) { s.value(Pos.new(at, a.c0 + i)) } else { .Num(1.0) })
+    }
+    if func is .DGet { if hits.is_empty() { fail .Value }; if hits.len() > 1 { fail .Num }; return hits[0].clone() }
+    if func is .DCountA { return .Num(hits.count({ v => !(v is .Empty) }).to_f64()) }
+    let xs: Vec<f64> = []
+    for v in hits { match v { .Num(x) => xs.push(x), .Err(e) => if !(func is .DCount) { fail e }, _ => {} } }
+    let k = xs.len().to_f64()
+    let sum = total(xs.view_of())
+    match func {
+        .DCount => .Num(k)
+        .DSum => finite(sum)?
+        .DProduct => { let t = if xs.is_empty() { 0.0 } else { 1.0 }; for x in xs { t *= x }; finite(t)? }
+        .DAverage => if k == 0.0 { fail .Div0 } else { finite(sum / k)? }
+        .DMax | .DMin => {
+            if xs.is_empty() { return .Num(0.0) }
+            let t = xs[0]
+            for x in xs { if (func is .DMax && x > t) || (func is .DMin && x < t) { t = x } }
+            .Num(t)
+        }
+        _ => {
+            let whole = func is .DStdevP | .DVarP
+            if k < (if whole { 1.0 } else { 2.0 }) { fail .Div0 }
+            let far: f64 = 0.0
+            for x in xs { far += (x - sum / k) * (x - sum / k) }
+            let var = far / (if whole { k } else { k - 1.0 })
+            finite(if func is .DStdev | .DStdevP { std.f64.sqrt(var) } else { var })?
+        }
+    }
+}
+
+/// `TREND` and `GROWTH`: the line, or the curve that grows by a rate, nearest to some points, read at other places.
+priv fn trend(s: Book, func: Func, args: [Value]) -> Grid fails { Error } {
+    let (ycols, ys) = matrix(s, args[0])?
+    let across = ycols > 1 && ys.len() == ycols
+    let k = ys.len()
+    let counted = Grid { cols: if across { k } else { 1 }, cells: [] }
+    for i in 0..k { counted.cells.push(.Num(i.to_f64() + 1.0)) }
+    let given_x = args.len > 1 && !(args[1] is .Empty)
+    let old = if given_x { grid_of(s, args[1])? } else { counted }
+    let new = if args.len > 2 && !(args[2] is .Empty) { grid_of(s, args[2])? } else { old.clone() }
+    // A column for each thing the points depend on. With several, the points run along the other way.
+    if old.cells.len() == k { if old.cols > 1 && old.rows() > 1 { fail .Ref } } else if across { if old.cols != k { fail .Ref } } else if old.rows() != k || ycols > 1 { fail .Ref }
+    let single = old.cells.len() == k
+    let wide = if single { 1u64 } else if across { old.rows() } else { old.cols }
+    let base = args.len < 4 || args[3] is .Empty || to_bool(s, args[3])?
+    let size = wide + (if base { 1u64 } else { 0 })
+    // The normal equations, solved by elimination.
+    let m: Vec<Vec<f64>> = []
+    for _i in 0..size { let row: Vec<f64> = []; for _j in 0..size + 1 { row.push(0.0) }; m.push(row) }
+    for i in 0..k {
+        let y = ys[i]
+        if func is .Growth { if y <= 0.0 { fail .Num }; y = std.f64.ln(y) }
+        let xs: Vec<f64> = []
+        for j in 0..wide { xs.push(x_at(old, i, j, single, across)?) }
+        if base { xs.push(1.0) }
+        for p in 0..size { for q in 0..size { m[p][q] += xs[p] * xs[q] }; m[p][size] += xs[p] * y }
+    }
+    for p in 0..size {
+        let best = p
+        for q in p + 1..size { if m[q][p].abs() > m[best][p].abs() { best = q } }
+        if m[best][p].abs() < 1e-12 { fail .Num }
+        m.swap(p, best)
+        for q in 0..size {
+            if q == p { continue }
+            let f = m[q][p] / m[p][p]
+            for c in p..size + 1 { m[q][c] = m[q][c] - f * m[p][c] }
+        }
+    }
+    let count = if single { new.cells.len() } else if across { new.cols } else { new.rows() }
+    if !single && (if across { new.rows() } else { new.cols }) != wide { fail .Ref }
+    let out = Grid { cols: if single { new.cols } else if across { count } else { 1 }, cells: [] }
+    for i in 0..count {
+        let y = if base { m[wide][size] / m[wide][wide] } else { 0.0 }
+        for j in 0..wide { y += m[j][size] / m[j][j] * x_at(new, i, j, single, across)? }
+        out.cells.push(finite(if func is .Growth { std.f64.exp(y) } else { y })?)
+    }
+    out
+}
+
+/// The `j`th value that point `i` depends on.
+priv fn x_at(g: Grid, i: u64, j: u64, single: bool, across: bool) -> f64 fails { Error } {
+    match g.cells[if single { i } else if across { j * g.cols + i } else { i * g.cols + j }] { .Num(x) => x, .Err(e) => fail e, _ => fail .Value }
+}

@@ -1,10 +1,10 @@
 /// Saves Excel workbooks (Office Open XML).
 namespace files
 
-priv const MAIN: str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+const MAIN: str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 priv const REL: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 priv const PACK_REL: str = "http://schemas.openxmlformats.org/package/2006/relationships"
-priv const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
 
 /// What saving as Excel leaves out, in words.
 pub fn xlsx_losses(d: calc.Doc) -> Vec<str> {
@@ -12,6 +12,9 @@ pub fn xlsx_losses(d: calc.Doc) -> Vec<str> {
     for tab in d.book.tabs() {
         if d.sheet(tab).pivot.is_some() { out.push("The pivot table on ${d.book.tab_name(tab)} is saved as plain values.") }
         if d.sheet(tab).filter is .Some(f) && is_loose(f) { out.push("The filter on ${d.book.tab_name(tab)} matches any of its rules, which Excel can only do in one column. The rows it hides stay hidden.") }
+    }
+    for t in d.tables() {
+        if t.header { for c in t.area.c0..=t.area.c1 { if d.book.content(calc.Pos.new(t.area.r0, c)) is .Formula(_) { out.push("Formulas in the names of ${t.name}'s columns are saved as their text."); break } } }
     }
     let broken: u64 = 0
     d.book.each_formula { p, _src => if d.book.refused(p) == .Some(.Syntax) && !d.book.is_imported(p) { broken += 1 } }
@@ -62,6 +65,7 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
     rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
     let names = std.bytes.Bytes.new()
     let charts: u64 = 0
+    let tables: u64 = 0
     for i in 0..tabs.len() {
         let n = i + 1
         let tab = tabs[i]
@@ -74,7 +78,7 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
         if !d.visible_tabs().contains(tab) { book.push_str(" state=\"hidden\"") }
         book.push_str(" sheetId=\"$n\" r:id=\"rId$n\"/>")
         rels.push_str("<Relationship Id=\"rId$n\" Type=\"$REL/worksheet\" Target=\"worksheets/sheet$n.xml\"/>")
-        if d.sheet(tab).filter is .Some(f) {
+        if d.sheet(tab).filter is .Some(f) && filtered_table(d, tab).is_none() {
             names.push_str("<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"$i\" hidden=\"1\">")
             xml.escape_text(mut names, fixed(d, f.area))
             names.push_str("</definedName>")
@@ -94,7 +98,7 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
             xml.escape_text(mut names, lines)
             names.push_str("</definedName>")
         }
-        if s.charts.is_empty() && s.comments.is_empty() && !s.links.any({ l => !l.to.starts_with("#") }) { continue }
+        if s.charts.is_empty() && s.comments.is_empty() && !d.has_tables(tab) && !s.links.any({ l => !l.to.starts_with("#") }) { continue }
         let sheet_rels = std.bytes.Bytes.new()
         sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
         if !d.sheet(tab).charts.is_empty() { sheet_rels.push_str("<Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/>") }
@@ -103,6 +107,14 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
             put_part(mut z, "xl/comments$n.xml", write_notes(d.layout(tab)))?
             put_part(mut z, "xl/drawings/notes$n.vml", write_note_boxes(d.layout(tab)))?
             types.push_str("<Override PartName=\"/xl/comments$n.xml\" ContentType=\"$spread.comments+xml\"/>")
+        }
+        let first = tables
+        for t in d.tables() {
+            if t.area.tab() != tab { continue }
+            tables += 1
+            sheet_rels.push_str("<Relationship Id=\"table${tables - first}\" Type=\"$REL/table\" Target=\"../tables/table$tables.xml\"/>")
+            types.push_str("<Override PartName=\"/xl/tables/table$tables.xml\" ContentType=\"$spread.table+xml\"/>")
+            put_part(mut z, "xl/tables/table$tables.xml", write_xlsx_table(d, t, tables))?
         }
         for k in 0..s.links.len() {
             if s.links[k].to.starts_with("#") { continue }
@@ -127,6 +139,14 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
         links.push_str("</Relationships>")
         put_part(mut z, "xl/drawings/_rels/drawing$n.xml.rels", links)?
     }
+    for w in d.book.words().names {
+        names.push_str("<definedName")
+        put_attr(mut names, "name", w.name)
+        if w.tab is .Some(t) { names.push_str(" localSheetId=\"${tabs.index_of(t) ?? 0}\"") }
+        names.push_str(if w.hidden { " hidden=\"1\">" } else { ">" })
+        xml.escape_text(mut names, file_formula(d, "=${w.means}"))
+        names.push_str("</definedName>")
+    }
     let n = tabs.len()
     book.push_str("</sheets>")
     if !names.is_empty() { book.push_str("<definedNames>"); book.push_bytes(names.view_of()); book.push_str("</definedNames>") }
@@ -141,6 +161,11 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
         let about = std.bytes.Bytes.new()
         about.push_str("$HEAD<metadata xmlns=\"$MAIN\" xmlns:xda=\"http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray\"><metadataTypes count=\"1\"><metadataType name=\"XLDAPR\" minSupportedVersion=\"120000\" copy=\"1\" pasteAll=\"1\" pasteValues=\"1\" merge=\"1\" splitFirst=\"1\" rowColShift=\"1\" clearFormats=\"1\" clearComments=\"1\" assign=\"1\" coerce=\"1\" cellMeta=\"1\"/></metadataTypes><futureMetadata name=\"XLDAPR\" count=\"1\"><bk><extLst><ext uri=\"{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}\"><xda:dynamicArrayProperties fDynamic=\"1\" fCollapsed=\"0\"/></ext></extLst></bk></futureMetadata><cellMetadata count=\"1\"><bk><rc t=\"1\" v=\"0\"/></bk></cellMetadata></metadata>")
         put_part(mut z, "xl/metadata.xml", about)?
+    }
+    if !d.tables().is_empty() {
+        rels.push_str("<Relationship Id=\"rId${n + 4}\" Type=\"$REL/theme\" Target=\"theme/theme1.xml\"/>")
+        types.push_str("<Override PartName=\"/xl/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>")
+        put_part(mut z, "xl/theme/theme1.xml", write_theme(d))?
     }
     rels.push_str("</Relationships>")
     types.push_str("</Types>")
@@ -167,7 +192,7 @@ priv fn file_name(d: calc.Doc, tab: u32) -> str {
 }
 
 /// A formula as this file writes it, naming tabs as the file does.
-priv fn file_formula(d: calc.Doc, src: str) -> str {
+fn file_formula(d: calc.Doc, src: str) -> str {
     let out = src.clone()
     if out.contains("!") {
         for tab in d.book.tabs() {
@@ -327,8 +352,9 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
     let s = d.layout(tab)
     let o = std.bytes.Bytes.new()
     o.push_str("$HEAD<worksheet xmlns=\"$MAIN\" xmlns:r=\"$REL\">")
-    if s.filter.is_some() || s.page.fit || s.color.is_some() {
-        o.push_str("<sheetPr${if s.filter.is_some() { " filterMode=\"1\"" } else { "" }}>")
+    let own = s.filter.is_some() && filtered_table(d, tab).is_none()
+    if own || s.page.fit || s.color.is_some() {
+        o.push_str("<sheetPr${if own { " filterMode=\"1\"" } else { "" }}>")
         if s.color is .Some(rgb) { put_color(mut o, "tabColor", rgb) }
         if s.page.fit { o.push_str("<pageSetUpPr fitToPage=\"1\"/>") }
         o.push_str("</sheetPr>")
@@ -347,7 +373,7 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
     o.push_str(" customHeight=\"1\"/>")
     write_cols(mut o, s, mut styles)
     write_rows(mut o, d, s, tab, mut styles, mut strings)
-    if s.filter is .Some(f) { write_filter(mut o, d, f, tab) }
+    if s.filter is .Some(f) && own { write_filter(mut o, d, f, tab) }
     if !s.merges.is_empty() {
         o.push_str("<mergeCells count=\"${s.merges.len()}\">")
         for m in s.merges { o.push_str("<mergeCell ref=\"${d.area_text(m, tab)}\"/>") }
@@ -390,6 +416,12 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
     }
     if !s.charts.is_empty() { o.push_str("<drawing r:id=\"rId1\"/>") }
     if !s.comments.is_empty() { o.push_str("<legacyDrawing r:id=\"rId2\"/>") }
+    if d.has_tables(tab) {
+        o.push_str("<tableParts>")
+        let k: u64 = 0
+        for t in d.tables() { if t.area.tab() == tab { k += 1; o.push_str("<tablePart r:id=\"table$k\"/>") } }
+        o.push_str("</tableParts>")
+    }
     o.push_str("</worksheet>")
     o
 }
@@ -467,6 +499,7 @@ priv fn put_cell(mut o: std.bytes.Bytes, d: calc.Doc, p: calc.Pos, mut styles: S
     let content = d.book.content(p)
     let value = d.book.value(p)
     let formula: Option<str> = .None
+    if title_in(d, p) is .Some(t) { content = .Empty; value = .Text(t) }
     if content is .Formula(src) {
         if d.book.refused(p) == .Some(.Syntax) && !d.book.is_imported(p) { value = .Text(src.clone()) } else { formula = .Some(file_formula(d, src)) }
     }
@@ -498,7 +531,7 @@ priv fn put_cell(mut o: std.bytes.Bytes, d: calc.Doc, p: calc.Pos, mut styles: S
     o.push_str("</c>")
 }
 
-priv fn write_filter(mut o: std.bytes.Bytes, d: calc.Doc, f: calc.Filter, tab: u32) {
+fn write_filter(mut o: std.bytes.Bytes, d: calc.Doc, f: calc.Filter, tab: u32) {
     let a = d.used(f.area) ?? f.area
     o.push_str("<autoFilter ref=\"${d.area_text(calc.Area { r1: std.num.max(a.r1, f.area.r0), ..f.area }, tab)}\">")
     for col in f.area.c0..=a.c1 {
@@ -715,7 +748,7 @@ priv fn put_title(mut o: std.bytes.Bytes, t: str) {
     o.push_str("</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>")
 }
 
-priv fn rgb_hex(rgb: u32) -> str { hex(rgb)[1..].clone() }
+fn rgb_hex(rgb: u32) -> str { hex(rgb)[1..].clone() }
 
 priv const GRID: str = "<c:majorGridlines><c:spPr><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"E1E1E1\"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"
 

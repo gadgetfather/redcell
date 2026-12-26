@@ -244,6 +244,9 @@ test "random numbers stay in range, differ by cell and change when recalculated"
     assert s.shown(at("C1")) == "TRUE"
     assert s.shown(at("A1")) != s.shown(at("A2"))
     let before = s.shown(at("A1"))
-    let _ = s.recalc_all()
-    assert s.shown(at("A1")) != before
+    let _ = s.set(at("Z9"), .Num(1.0))
+    assert s.shown(at("A1")) != before && s.shown(at("C1")) == "TRUE"
+    let _ = s.set(at("A1"), .Num(0.5))
+    let _ = s.set(at("Z9"), .Num(2.0))
+    assert s.shown(at("A1")) == "0.5"
 }

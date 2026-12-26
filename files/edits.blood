@@ -3,7 +3,7 @@
 namespace files
 
 /// The edits, in a few lines, for an agent that has not read `docs/agents.md`.
-pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range or everySheet: true}. freeze {rows, columns}. size {row or column, to, size, hidden}. page {paper: A4|Letter|A3|A5|Legal|Tabloid, orientation: portrait|landscape, fitWidth, scale: percent, margins: {top, right, bottom, left} in points, header and footer: {left, middle, right} with words such as {page} {pages} {date} {sheet} {file} in braces, area: the only cells to print}. link {cell, to: a web or mail address or cells such as Sheet2!A1, text: what the cell says; an empty to removes it}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
+pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range or everySheet: true}. freeze {rows, columns}. size {row or column, to, size, hidden}. page {paper: A4|Letter|A3|A5|Legal|Tabloid, orientation: portrait|landscape, fitWidth, scale: percent, margins: {top, right, bottom, left} in points, header and footer: {left, middle, right} with words such as {page} {pages} {date} {sheet} {file} in braces, area: the only cells to print}. link {cell, to: a web or mail address or cells such as Sheet2!A1, text: what the cell says; an empty to removes it}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. table {range, name, header: false if the first row is no names, totals: true if the last row is totals}: then formulas can say Name[Column] and [@Column]. renameTable {name, to}. removeTable {name}, which keeps the cells. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
 
 /// What a document holds, in one JSON object: its sheets, how far each is used, and what it lost.
 pub fn describe(d: calc.Doc) -> str {
@@ -29,6 +29,26 @@ pub fn describe(d: calc.Doc) -> str {
         o.first = false
     }
     o.shut(']')
+    if !d.names().is_empty() {
+        o.key("names")
+        o.open('{')
+        for n in d.names() { o.str(if n.tab is .Some(t) { "${d.book.tab_name(t)}!${n.name}" } else { n.name.clone() }, "=${n.means}") }
+        o.shut('}')
+    }
+    if !d.tables().is_empty() {
+        o.key("tables")
+        o.open('[')
+        for t in d.tables() {
+            o.key("")
+            o.open('{')
+            o.str("name", t.name)
+            o.str("range", d.area_text(t.area, std.u32.MAX))
+            strings(mut o, "columns", t.columns)
+            o.yes("totals", t.totals)
+            o.shut('}')
+        }
+        o.shut(']')
+    }
     o.key("formulas")
     o.b.push_u64(d.book.formula_count())
     let errors: Vec<str> = []
@@ -104,8 +124,9 @@ pub fn find_area(d: calc.Doc, text: str, sheet: str) -> calc.Area fails { Error 
     if !sheet.is_empty() { home = d.book.tab_named(sheet) ?? fail Error.Refused("There is no sheet named \"$sheet\".") }
     if text.is_empty() { return calc.Area.all(home) }
     if d.area_from(text, home) is .Some(a) { return a }
+    if d.cells_named(text, home) is .Some(a) { return a }
     if d.book.tab_named(text) is .Some(tab) { return calc.Area.all(tab) }
-    fail Error.Refused("\"$text\" is not a range such as B2:C9 or Sheet!A1.")
+    fail Error.Refused("\"$text\" is not a range such as B2:C9 or Sheet!A1, or a name.")
 }
 
 /// Makes a list of edits, in order, and answers how many. The first one that cannot be made stops
@@ -191,6 +212,10 @@ priv fn keys_of(op: str) -> str {
         "sort" => "range! header by! descending"
         "filter" => "range! show hide rules match"
         "replace" => "find! with! range matchCase wholeCell formulas everySheet"
+        "name" => "name! range formula"
+        "removeName" | "removeTable" => "name!"
+        "table" => "range! name header totals"
+        "renameTable" => "name! to!"
         "freeze" => "rows columns"
         "tabColor" => "color"
         "gridlines" => "show"
@@ -352,6 +377,20 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
                 d.dress_tab(tab, color, s.bare)
             }
         }
+        "name" => {
+            let word = text(e, "name")
+            let formula = text(e, "formula")
+            done(formula.is_empty() != text(e, "range").is_empty(), "It needs \"range\", or \"formula\" for a number or a calculation.")?
+            let why = if formula.is_empty() { d.name_cells(word, find_area(d, text(e, "range"), sheet)?) } else { d.define(word, if formula.starts_with("=") { formula[1..].clone() } else { formula }, .None) }
+            if why is .Some(t) { fail Error.Refused(t) }
+        }
+        "table" => {
+            let header = e.get("header").is_none() || yes(e, "header")
+            if d.make_table(find_area(d, text(e, "range"), sheet)?, text(e, "name"), header, yes(e, "totals")) is .Some(t) { fail Error.Refused(t) }
+        }
+        "renameTable" => if d.rename_table(text(e, "name"), text(e, "to")) is .Some(t) { fail Error.Refused(t) }
+        "removeTable" => done(d.drop_table(text(e, "name")), "There is no table like that.")?
+        "removeName" => done(d.undefine(text(e, "name"), .None), "There is no name like that.")?
         "freeze" => {
             let tab = find_area(d, "", sheet)?.tab()
             let s = d.layout(tab)

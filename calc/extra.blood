@@ -500,7 +500,7 @@ priv fn call_wordy(s: Book, func: Func, args: [Value]) -> Value fails { Error } 
             need(digits <= 127.0)?
             let x = round_to(to_num(s, args[0])?, digits, 0)
             let decimals = std.num.clamp(digits, 0.0, 30.0).to_u32().to_u8()
-            let plain = std.text.fmt_f64_fixed(x.abs(), decimals.to_u64())
+            let plain = fixed_digits(x.abs(), decimals.to_u64())
             if !(func is .Fixed && flag(s, args, 2, false)?) { plain = grouped(plain) }
             if func is .Dollar { if x < 0.0 { "($$$plain)" } else { "$$$plain" } } else if x < 0.0 { "-$plain" } else { plain }
         }

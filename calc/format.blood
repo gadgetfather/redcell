@@ -79,8 +79,14 @@ priv fn drop_commas(s: str) -> Option<str> {
 priv fn floor_div(a: i64, b: i64) -> i64 { let q = a / b; if a % b < 0 { q - 1 } else { q } }
 
 /// The serial number of a date: days since 1899-12-30. Months and days may run over, as in
-/// `DATE(2026, 14, 1)`. Matches Excel from 1900-03-01 on; Excel itself miscounts the days before.
+/// `DATE(2026, 14, 1)`. As in Excel and its files, 1900 has a 29 February that never was, so day 1 is 1 January 1900.
 pub fn date_serial(year: i64, month: i64, day: i64) -> i64 {
+    if year == 1900 && month == 2 && day == 29 { return 60 }
+    let serial = real_serial(year, month, day)
+    if serial < 61 { serial - 1 } else { serial }
+}
+
+priv fn real_serial(year: i64, month: i64, day: i64) -> i64 {
     let m0 = month - 1
     let y = year + floor_div(m0, 12)
     let m = (m0 - floor_div(m0, 12) * 12) + 1
@@ -96,7 +102,9 @@ pub fn date_serial(year: i64, month: i64, day: i64) -> i64 {
 
 /// The year, month and day of a serial number.
 pub fn serial_date(serial: i64) -> (i64, i64, i64) {
-    let z = serial - 25569 + 719468
+    if serial == 0 { return (1900, 1, 0) }
+    if serial == 60 { return (1900, 2, 29) }
+    let z = (if serial < 60 { serial + 1 } else { serial }) - 25569 + 719468
     let era = floor_div(z, 146097)
     let doe = z - era * 146097
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
@@ -269,6 +277,22 @@ priv fn push_date(mut s: str, x: f64, format: Format) {
 /// The same on every computer, so files and formulas use this one.
 pub fn parse_input(input: str) -> Typed { parse_input_as(input, DateWay {}) }
 
+/// Reads a whole number and a fraction, such as `1 1/2`, and answers how to show it.
+priv fn parse_mixed(s: str) -> Option<(f64, str)> {
+    if s.len() > 20 || !s.contains("/") || !s.contains(" ") { return .None }
+    let parts = s.replace("/", " ").split(" ")
+    if parts.len() != 3 || s.split("/").len() != 2 || s.split(" ").len() != 2 { return .None }
+    let n: [f64; 3] = [0.0; 3]
+    for i in 0..3u64 {
+        let p = if i == 0 && parts[0].starts_with("-") { parts[0][1..].clone() } else { parts[i].clone() }
+        if p.is_empty() || !std.bytes.of_str(p).view_of().all({ b => is_digit(b) }) { return .None }
+        n[i] = std.num.parse_f64(p) ?? 0.0
+    }
+    if n[2] == 0.0 { return .None }
+    let x = n[0] + n[1] / n[2]
+    .Some((if parts[0].starts_with("-") { 0.0 - x } else { x }, if n[2] < 10.0 { "# ?/?" } else { "# ??/??" }))
+}
+
 /// Reads what someone types, who writes dates in their own way.
 pub fn parse_input_as(input: str, way: DateWay) -> Typed {
     if input.is_empty() { return Typed { content: .Empty } }
@@ -304,6 +328,12 @@ pub fn parse_input_as(input: str, way: DateWay) -> Typed {
             return Typed { content: .Num(n), format, currency, decimals }
         }
     }
+    // `(5)` is less than nothing, as bookkeepers write it, and `1 1/2` is one and a half.
+    if first == '(' && s.len() > 2 && s.byte(s.len() - 1) == ')' && (is_digit(s.byte(1)) || s.byte(1) == '$' || s.byte(1) == '.' || s.byte(1) >= 128) {
+        let inner = parse_input_as(s[1..s.len() - 1].clone(), way)
+        if inner.content is .Num(x) && x >= 0.0 && inner.code.is_empty() { inner.content = .Num(0.0 - x); return inner }
+    }
+    if (is_digit(first) || first == '-') && parse_mixed(s) is .Some((x, code)) { return Typed { content: .Num(x), format: .Some(.Code), code } }
     if parse_moment(s, way) is .Some((x, format, code)) { return Typed { content: .Num(x), format: .Some(format), code } }
     let up = if s.len() == 4 || s.len() == 5 { std.text.ascii_upper_str(s) } else { "" }
     if up == "TRUE" || up == "FALSE" { return Typed { content: .Bool(up == "TRUE") } }
@@ -346,13 +376,62 @@ pub fn Doc.edit_text(d: Doc, p: Pos) -> str {
 /// Appends a number the short way: 15 significant digits, so 0.1+0.2 reads 0.3.
 pub fn push_general(mut s: str, x: f64) {
     if x == 0.0 { s.push("0"); return }
+    push_exact(mut s, x, 15)
+}
+
+/// Appends a number with up to 15 digits: written out if that takes at most `most` characters, and else as `1.5E+20`.
+pub fn push_exact(mut s: str, x: f64, most: u64) {
     if x == x.trunc() && x.abs() < 1e15 { s.push_i64(x.to_i64()); return }
-    s.push_f64_shortest_compact(std.num.parse_f64(std.text.fmt_f64_sci(x, 14)) ?? x)
+    // Most numbers have a few decimals, and don't need the long way.
+    let scaled = (x.abs() * 10000.0).round()
+    if scaled < 1e13 && scaled >= 1.0 && scaled / 10000.0 == x.abs() {
+        let n = scaled.to_u64()
+        if x < 0.0 { s.push_byte('-') }
+        s.push_u64(n / 10000)
+        s.push_byte('.')
+        let rest = n % 10000
+        let unit: u64 = 1000
+        while rest > 0 { s.push_byte((48 + rest / unit).to_u8() & 127); rest %= unit; unit /= 10 }
+        return
+    }
+    let sci = std.text.fmt_f64_sci(x.abs(), 14)
+    let cut = sci.find("e") ?? sci.len()
+    let power = if cut < sci.len() { std.num.parse_i64(sci[cut + 1..].clone().replace("+", "")) ?? 0 } else { 0 }
+    let end = cut
+    while end > 1 && (sci.byte(end - 1) == '0' || sci.byte(end - 1) == '.') { end -= 1 }
+    let digits = sci[..end].clone().replace(".", "")
+    let n = digits.len().to_i64()
+    if x < 0.0 { s.push_byte('-') }
+    let long = if power < 0 { n + 1 - power } else if n > power + 1 { n + 1 } else { power + 1 }
+    if long > most.to_i64() && !(power >= -4 && power < 15) {
+        s.push(digits[..1])
+        if n > 1 { s.push_byte('.'); s.push(digits[1..]) }
+        s.push(if power < 0 { "E-" } else { "E+" })
+        if power.abs() < 10 { s.push_byte('0') }
+        s.push_i64(power.abs())
+        return
+    }
+    if power < 0 {
+        s.push("0.")
+        for _i in 1..(0 - power) { s.push_byte('0') }
+        s.push(digits)
+        return
+    }
+    for i in 0..std.num.max(n, power + 1) {
+        if i == power + 1 { s.push_byte('.') }
+        s.push_byte(if i < n { digits.byte(i.to_u64()) & 127 } else { '0' })
+    }
+}
+
+/// A positive number with a fixed count of decimals. It rounds what people see, as Excel does: 1.005, which is a hair less inside, is 1.01.
+fn fixed_digits(x: f64, decimals: u64) -> str {
+    let near = decimals < 10 && x.abs() < 1e4 || x.abs() < 1e14 && decimals < 15 && x.abs() * std.f64.pow(10.0, decimals.to_f64()) < 1e14
+    std.text.fmt_f64_fixed(if near { x * 1.0000000000000004 } else { x }, decimals)
 }
 
 /// Appends a number with thousands separated and a fixed count of decimals.
 priv fn push_grouped(mut s: str, x: f64, decimals: u32) {
-    let digits = std.text.fmt_f64_fixed(x.abs(), decimals.to_u64())
+    let digits = fixed_digits(x.abs(), decimals.to_u64())
     let whole = digits.find(".") ?? digits.len()
     for i in 0..digits.len() {
         if i > 0 && i < whole && (whole - i) % 3 == 0 { s.push_byte(',') }
@@ -363,7 +442,7 @@ priv fn push_grouped(mut s: str, x: f64, decimals: u32) {
 /// Whether a number shows as anything but zero at this many decimals, which decides its sign.
 priv fn shows_negative(x: f64, decimals: u32) -> bool {
     if !(x < 0.0) { return false }
-    let digits = std.text.fmt_f64_fixed(x.abs(), decimals.to_u64())
+    let digits = fixed_digits(x.abs(), decimals.to_u64())
     for i in 0..digits.len() { if digits.byte(i) != '0' && digits.byte(i) != '.' { return true } }
     false
 }
@@ -374,7 +453,7 @@ pub fn push_number(mut s: str, x: f64, style: Style) {
     let shown = if style.format is .Percent { x * 100.0 } else { x }
     if shows_negative(shown, style.decimals) { s.push_byte('-') }
     if style.format is .Currency { s.push_scalar(style.currency) }
-    if style.format is .Percent { s.push(std.text.fmt_f64_fixed(shown.abs(), style.decimals.to_u64())); s.push_byte('%'); return }
+    if style.format is .Percent { s.push(fixed_digits(shown.abs(), style.decimals.to_u64())); s.push_byte('%'); return }
     push_grouped(mut s, shown, style.decimals)
 }
 

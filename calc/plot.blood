@@ -110,13 +110,13 @@ pub fn Doc.chart_names(d: Doc, c: Chart) -> Vec<str> {
 }
 
 /// A chart's numbers, read from the document.
-struct Table { names: Vec<str>, labels: Vec<str>, values: Vec<Vec<Option<f64>>>, along: Vec<Option<f64>>, style: Style }
+struct Numbers { names: Vec<str>, labels: Vec<str>, values: Vec<Vec<Option<f64>>>, along: Vec<Option<f64>>, style: Style }
 
 /// More points than this can't be told apart, so the rest are left out evenly.
 priv const MAX_POINTS: u64 = 2_000
 
-priv fn read_table(d: Doc, c: Chart) -> Table {
-    let out = Table { names: [], labels: [], values: [], along: [], style: Style {} }
+priv fn read_table(d: Doc, c: Chart) -> Numbers {
+    let out = Numbers { names: [], labels: [], values: [], along: [], style: Style {} }
     // The places along the first series that hold anything and are not hidden.
     let count: u64 = 0
     for s in c.series { if d.used(s.values) is .Some(u) { count = std.num.max(count, (u.r1 - s.values.r0).to_u64() + 1 + (u.c1 - s.values.c0).to_u64()) } }
@@ -206,7 +206,7 @@ priv fn Chart.own(c: Chart, p: Paint) -> Paint { if p is .Series(i) && c.ink_at(
 priv fn Chart.on_series(c: Chart, i: u32) -> Paint { .Ink(ink_on(c.ink_at(i) ?? series_ink(i.to_u64(), false))) }
 
 /// Values become shares of their stack.
-priv fn Table.share_out(mut t: Table) {
+priv fn Numbers.share_out(mut t: Numbers) {
     for i in 0..t.labels.len() {
         let whole: f64 = 0.0
         for s in t.values { if i < s.len() && s[i] is .Some(x) { whole += x.abs() } }
@@ -295,7 +295,7 @@ priv fn draw_legend(mut out: Vec<Shape>, names: Vec<str>, left: f32, right: f32,
 }
 
 /// The lowest and highest value, with series added up where they stack.
-priv fn reach(c: Chart, t: Table) -> (f64, f64) {
+priv fn reach(c: Chart, t: Numbers) -> (f64, f64) {
     let (lo, hi) = (1e308f64, -1e308f64)
     for i in 0..t.labels.len() {
         let (up, down) = (0.0f64, 0.0f64)
@@ -314,7 +314,7 @@ priv fn reach(c: Chart, t: Table) -> (f64, f64) {
 }
 
 /// The scale of the values, with the ends that someone chose.
-priv fn Chart.scale(c: Chart, t: Table, want: u64) -> Scale {
+priv fn Chart.scale(c: Chart, t: Numbers, want: u64) -> Scale {
     let (lo, hi) = reach(c, t)
     if c.shares && c.stacked { return Scale { lo: if lo < 0.0 { -1.0 } else { 0.0 }, hi: if hi > 0.0 { 1.0 } else { 0.0 }, step: 0.25 } }
     let (a, b) = (c.low ?? lo, c.high ?? hi)
@@ -329,7 +329,7 @@ priv fn Chart.scale(c: Chart, t: Table, want: u64) -> Scale {
 priv fn value_text(d: Doc, x: f64, style: Style) -> str { d.book.show(.Num(x), style) }
 
 /// Columns, lines, areas and scatter charts: values go up.
-priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
+priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Numbers, left: f32, right: f32, top: f32, bottom: f32) {
     let top = if c.numbers { top + 13.0 } else { top }
     let floor = bottom - LINE_H - 5.0
     let k = c.scale(t, std.num.clamp(((floor - top) / 40.0).to_u64(), 2, 8))
@@ -431,7 +431,7 @@ priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32,
     }
 }
 
-priv fn draw_dots(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, k: Scale, x0: f32, right: f32, floor: f32, rise: f64) {
+priv fn draw_dots(mut out: Vec<Shape>, d: Doc, c: Chart, t: Numbers, k: Scale, x0: f32, right: f32, floor: f32, rise: f64) {
     let (lo, hi) = (1e308f64, -1e308f64)
     for x in t.along { if x is .Some(v) { lo = std.num.min(lo, v); hi = std.num.max(hi, v) } }
     if lo > hi { return }
@@ -462,7 +462,7 @@ priv fn draw_dots(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, k: Scale, x0:
 }
 
 /// A bar chart: values go to the right, and names stand at the left.
-priv fn draw_bars_across(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
+priv fn draw_bars_across(mut out: Vec<Shape>, d: Doc, c: Chart, t: Numbers, left: f32, right: f32, top: f32, bottom: f32) {
     let right = right
     if c.numbers && !c.stacked {
         let widest: f32 = 0.0
@@ -513,7 +513,7 @@ priv fn draw_bars_across(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: 
 }
 
 /// Slices from the top, clockwise, with each share written beside its name.
-priv fn draw_pie(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
+priv fn draw_pie(mut out: Vec<Shape>, d: Doc, c: Chart, t: Numbers, left: f32, right: f32, top: f32, bottom: f32) {
     let whole: f64 = 0.0
     let slices: Vec<(str, f64)> = []
     for i in 0..t.values[0].len() { if t.values[0][i] is .Some(x) && x > 0.0 { slices.push((t.labels[i].clone(), x)); whole += x } }

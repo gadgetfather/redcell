@@ -10,7 +10,9 @@ priv fn report(name: str, from: u64) needs { std.sys.Stdio } fails { std.sys.IoE
     std.sys.Stdio.write_out("$name\t$line ms\n")?
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if !args.is_empty() { return if work(args[0]) ?? false { 0 } else { 2 } }
     let b = calc.Book.new()
     let t = std.perf.now_ns()
     for r in 0..ROWS { b.put(calc.Pos.new(r.to_u32(), 0), .Num(r.to_f64())) }

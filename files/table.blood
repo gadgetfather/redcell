@@ -20,6 +20,8 @@ pub fn read_table(data: [u8], delimiter: u8) -> calc.Doc fails { Error } {
             let p = calc.Pos.new(row.to_u32(), i.to_u32())
             let text = std.text.from_utf8_lossy(field)
             let t = calc.parse_input(text)
+            // `(5)` and `1 1/2` are as often words, and a table goes back the way it came.
+            if t.content is .Num(_) && (!t.code.is_empty() && t.code.starts_with("#") || text.byte(0) == '(' || text.byte(0) == ' ' && text.trim().starts_with("(")) { t = calc.Typed { content: .Text(text.clone()) } }
             // Which number is the month shows further down, or never.
             if t.content is .Text(_) && (read_as(text, 'd').content is .Num(_) || read_as(text, 'm').content is .Num(_)) { later.push((p, text.clone())) }
             // A time or date that would read back in another way stays as it is.

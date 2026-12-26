@@ -83,11 +83,14 @@ cells, the others have a `filledBy` with the name of that cell.
 | `replace` | `find`, `with` | `range` `everySheet` `matchCase` `wholeCell` `formulas` |
 | `tabColor` | | `color`, or none to take it off |
 | `gridlines` | `show`: `true` `false` | |
+| `name` | `name`, and `range` or `formula` | Names cells, a number or a calculation, for formulas to use: `=SUM(Costs)` |
+| `removeName` | `name` | |
 | `freeze` | | `rows` `columns` |
 | `comment` | `cell`, `text` (empty takes it away) | `author` |
 | `link` | `cell`, `to`: a web or mail address or cells such as `Sheet2!A1`, empty to remove | `text` (what the cell says) |
 | `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth` `scale` (percent) `margins` (`{"top": 72, "right": 36, "bottom": 72, "left": 36}` in points) `header` `footer` (`{"left": "", "middle": "{page} of {pages}", "right": "{date}"}`, also `{sheet}` `{file}` `{time}`) `area` (the only cells to print), for PDFs and printing. What you leave out stays |
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
+| `table` | `range`, `name`, `header` (false if the first row is no names), `totals` (true if the last row is totals) | Makes cells a table: formulas say `Sales[Price]`, or `[@Price]` for the same row. `renameTable` takes `name` and `to`; `removeTable` takes `name` and keeps the cells. Ranges in other edits can be `Sales[Price]` too |
 | `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `shares` (100%) `labelAxis` `valueAxis` (names) `min` `max` `gridlines` `values` (write each number) `legend`: `none` `top` `right` `bottom` `colors` `x` `y` `width` `height` |
 | `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |
 | `highlight` | `range`, `when` | as in [the format](format.md#highlights) |

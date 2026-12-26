@@ -34,6 +34,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The speed check below needs the last release.
+          fetch-depth: 0
       - *install
       - run: blood test calc files
       - run: blood run --release bench.main
+      - run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - run: sh bench/guard.sh

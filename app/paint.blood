@@ -115,10 +115,11 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
         let shown = m.r1 >= p.r0 && m.r0 <= p.r1 && calc.Pos.new(0, m.c1).local_col() >= p.c0 && calc.Pos.new(0, m.c0).local_col() <= p.c1
         if shown { merges.push(m) }
     }
+    let striped = s.doc.has_tables(s.tab)
     for y in ys {
         for x in xs {
             let pos = calc.Pos.on(s.tab, y.0, x.0)
-            if s.doc.look(pos) == 0 && facts.is_empty() { continue }
+            if s.doc.look(pos) == 0 && facts.is_empty() && !striped { continue }
             if merges.any({ m => m.contains(pos) }) { continue }
             let look = s.doc.style_shown(pos, s.sheet().highlights, facts)
             if look.fill is .Some(rgb) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, x.2 + 1.0, y.2 + 1.0, ui.Color.from_rgb(rgb, 1.0)) }

@@ -223,3 +223,61 @@ test "a chart's panel" {
     h.form(.Color(.None))
     assert h.s.sheet().charts[0].inks.is_empty()
 }
+
+test "names from the panel and from the box beside the formula" {
+    let h = Hand.new([("A1", "4"), ("A2", "6"), ("C1", "x")])
+    h.drag(h.place("A1"), h.place("A2"))
+    h.panel(.Names)
+    h.form(.A("two words")); h.form(.SetName)
+    assert h.s.doc.names().is_empty() && h.s.note.contains("spaces")
+    h.form(.A("Costs")); h.form(.SetName)
+    h.form(.A("Tax")); h.form(.B("=0.5")); h.form(.SetName)
+    assert h.s.doc.names().len() == 2 && h.s.form.a.is_empty()
+    h.click("B2")
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Jump("costs"), mut cmds)
+    update(mut h.s, .JumpGo, mut cmds)
+    assert h.s.area == calc.Area.of(at("A1"), at("A2")) && h.s.doc.names().len() == 2
+    h.click("C1")
+    h.text("=SUM(Co")
+    assert h.s.offers[0].label == "Costs"
+    h.key(.Tab)
+    h.text(")*Tax")
+    h.key(.Enter)
+    assert h.shown("C1") == "5"
+    h.form(.DropName("Tax", .None))
+    assert h.shown("C1") == "#NAME?"
+    h.click("A2")
+    update(mut h.s, .Jump("Last"), mut cmds)
+    update(mut h.s, .JumpGo, mut cmds)
+    assert h.s.doc.name_of(h.s.area) == .Some("Last")
+}
+
+test "a table from the menu, its name, and its columns while typing" {
+    let h = Hand.new([("A1", "Item"), ("B1", "Unit price"), ("A2", "Tea"), ("B2", "4"), ("A3", "Milk"), ("B3", "6")])
+    h.click("A2")
+    let first: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Table), mut first)
+    assert h.s.doc.tables()[0].name == "Table1" && h.s.sheet().filter.is_some()
+    let _ = h.s.doc.undo()
+    assert h.s.doc.tables().is_empty() && h.s.sheet().filter.is_none()
+    let _ = h.s.doc.redo()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    h.drag(h.place("A1"), h.place("B3"))
+    update(mut h.s, .Jump("Shop"), mut cmds)
+    update(mut h.s, .JumpGo, mut cmds)
+    assert h.s.doc.tables()[0].name == "Shop" && h.s.doc.names().is_empty()
+    h.click("D5")
+    h.text("=SUM(Sho")
+    assert h.s.offers[0].label == "Shop"
+    h.key(.Tab)
+    h.text("[u")
+    assert h.s.offers[0].label == "Unit price"
+    h.key(.Tab)
+    h.text(")")
+    h.key(.Enter)
+    assert h.shown("D5") == "10"
+    h.panel(.Names)
+    h.form(.DropTable("Shop"))
+    assert h.s.doc.tables().is_empty() && h.shown("D5") == "10"
+}

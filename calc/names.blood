@@ -1,0 +1,375 @@
+/// Words that formulas use for something else: names for cells, numbers and formulas, and tables with their columns.
+namespace calc
+
+/// A word that stands for cells, a number or a formula.
+@derive(Eq, Show)
+pub struct Name {
+    pub name: str
+    /// What it stands for, as a formula without its `=`. Cells carry their tab: `Costs!$$A$$1`.
+    pub means: str
+    /// Set on a name that only its own tab knows. Other tabs write `Costs!Rate`.
+    pub tab: Option<u32> = .None
+    /// Other apps keep notes to themselves in names that no person sees.
+    pub hidden: bool = false
+}
+
+/// Everything besides tabs that a formula can call by a word.
+@derive(Eq)
+pub struct Words { pub names: Vec<Name> = [], pub tables: Vec<Table> = [] }
+
+/// Cells that belong together under names for their columns, as Excel's tables do. Formulas write `Sales[Price]`.
+@derive(Eq, Show)
+pub struct Table {
+    pub name: str
+    /// All of it, with the row of names and the row of totals.
+    pub area: Area
+    pub header: bool = true
+    pub totals: bool = false
+    pub columns: Vec<str> = []
+    /// The look, by the name Excel gives it, and the color it is made of.
+    pub style: str = ""
+    pub tint: u32 = 0x4472C4
+    /// Every other row a little darker.
+    pub bands: bool = true
+    /// Whether the first and the last column stand out, and every other column.
+    pub first: bool = false
+    pub last: bool = false
+    pub stripes: bool = false
+    /// Whether other apps show filter buttons on its names.
+    pub buttons: bool = false
+}
+
+/// The rows of a table that are neither names nor totals.
+pub fn Table.body(t: Table) -> Area {
+    let a = t.area
+    if t.header { a.r0 += 1 }
+    if t.totals { a.r1 -= 1 }
+    a
+}
+
+/// Which part of a table a formula means, from its brackets: `[Price]`, `[@Price]`, `[[#Totals],[Price]]`.
+@derive(Eq, Show)
+pub struct TablePart { pub end: u64, pub from: str = "", pub to: str = "", pub head: bool = false, pub rows: bool = false, pub foot: bool = false, pub here: bool = false }
+
+pub fn Words.is_empty(w: Words) -> bool { w.names.is_empty() && w.tables.is_empty() }
+
+/// The name that `word` is on a tab. Its own come before those that every tab knows.
+pub fn Words.name(w: Words, word: str, tab: u32) -> Option<Name> {
+    let want = std.text.lower(word)
+    let out: Option<Name> = .None
+    for n in w.names {
+        if std.text.lower(n.name) != want { continue }
+        if n.tab == .Some(tab) { return .Some(n.clone()) }
+        if n.tab.is_none() { out = .Some(n.clone()) }
+    }
+    out
+}
+
+pub fn Words.table(w: Words, word: str) -> Option<Table> {
+    let want = std.text.lower(word)
+    for t in w.tables { if std.text.lower(t.name) == want { return .Some(t.clone()) } }
+    .None
+}
+
+/// Bytes that a name can be made of.
+fn is_name_part(b: u8) -> bool { is_word(b) || b >= 128 || b == '\\' || b == '?' }
+
+/// Why a word can't be a name, for a person, or nothing if it can.
+pub fn name_trouble(name: str) -> Option<str> {
+    let s = std.bytes.of_str(name)
+    if s.is_empty() { return .Some("A name needs at least one letter.") }
+    if s.len() > 255 { return .Some("A name can have up to 255 letters.") }
+    if !(is_letter(s[0]) || s[0] == '_' || s[0] == '\\' || s[0] >= 128) { return .Some("A name starts with a letter.") }
+    for b in s { if !is_name_part(b) { return .Some("A name can't have spaces or marks in it. An underscore works, as in Tax_rate.") } }
+    let up = std.text.ascii_upper_str(name)
+    if scan_ref(s, 0, false).is_some() || up == "R" || up == "C" { return .Some("\u{201C}$name\u{201D} already means a cell.") }
+    if up == "TRUE" || up == "FALSE" { return .Some("\u{201C}$name\u{201D} already means something.") }
+    .None
+}
+
+/// Calls `f` with each word of a formula that could be a name, and the byte after it. Text in quotes, tabs' names and
+/// what is in a table's brackets are left out.
+fn each_word(src: str, f: (str, u8) -> ()) {
+    let s = std.bytes.of_str(src)
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if b == '"' || b == '\'' {
+            i += 1
+            while i < s.len() && s[i] != b { i += 1 }
+            i += 1
+        } else if b == '[' {
+            i = skip_part(s, i)
+        } else if is_name_part(b) {
+            let from = i
+            while i < s.len() && is_name_part(s[i]) { i += 1 }
+            if !is_digit(b) && b != '.' { f(std.bytes.to_str(s.view_of()[from..i]) ?? "", if i < s.len() { s[i] } else { 0 }) }
+        } else { i += 1 }
+    }
+}
+
+/// The place after the bracket that closes the one at `at`. A `'` takes away what the next byte means.
+fn skip_part(s: [u8], at: u64) -> u64 {
+    let depth: u64 = 0
+    let i = at
+    while i < s.len {
+        if s[i] == '\'' { i += 1 } else if s[i] == '[' { depth += 1 } else if s[i] == ']' { depth -= 1; if depth == 0 { return i + 1 } }
+        i += 1
+    }
+    s.len
+}
+
+/// Whether a formula names another file, as in `[1]Costs!A1` or `[Book.xlsx]Costs!A1`. A table's brackets come after its name.
+pub fn reads_other_files(src: str) -> bool {
+    let s = std.bytes.of_str(src)
+    let i: u64 = 0
+    while i < s.len() {
+        if s[i] == '"' { i += 1; while i < s.len() && s[i] != '"' { i += 1 } }
+        else if s[i] == '\'' { i += 1; while i < s.len() && s[i] != '\'' { if s[i] == '[' { return true }; i += 1 } }
+        else if s[i] == '[' { if i == 0 || !is_name_part(s[i - 1]) { return true }; i = skip_part(s, i); continue }
+        i += 1
+    }
+    false
+}
+
+/// Only the words that a formula needs, also through names that use other names, so compiling one stays quick.
+/// `slots` knows where each word is: tables count on from the names.
+fn Words.pick(w: Words, slots: Map<str, Vec<u32>>, src: str) -> Words {
+    let out = Words {}
+    let todo: Vec<str> = [src.clone()]
+    let seen: Set<u32> = Set.new()
+    while todo.try_pop() is .Some(text) {
+        each_word(text) { word, _next =>
+            let Some(found) = slots.lookup(std.text.lower(word)) else { return }
+            for i in found {
+                if !seen.insert(i) { continue }
+                if i.to_u64() >= w.names.len() { out.tables.push(w.tables[i.to_u64() - w.names.len()].clone()); continue }
+                out.names.push(w.names[i.to_u64()].clone())
+                todo.push(w.names[i.to_u64()].means.clone())
+            }
+        }
+    }
+    out
+}
+
+fn Words.slots(w: Words) -> Map<str, Vec<u32>> {
+    let out: Map<str, Vec<u32>> = Map.new()
+    let all: Vec<str> = []
+    for n in w.names { all.push(std.text.lower(n.name)) }
+    for t in w.tables { all.push(std.text.lower(t.name)) }
+    for i in 0..all.len() {
+        let list = out.get_cloned(all[i]) ?? []
+        list.push(i.to_u32())
+        out.insert(all[i].clone(), list)
+    }
+    out
+}
+
+/// Reads the brackets after a table's name, or nothing if they make no sense.
+pub fn scan_part(s: [u8], at: u64) -> Option<TablePart> {
+    if at >= s.len || s[at] != '[' { return .None }
+    let out = TablePart { end: skip_part(s, at) }
+    if s[out.end - 1] != ']' || out.end == at + 1 { return .None }
+    let i = at + 1
+    let end = out.end - 1
+    // Without brackets inside, all of it is one thing: a column, or rows such as `#All`.
+    let inner = false
+    let k = i
+    while k < end { if s[k] == '\'' { k += 1 } else if s[k] == '[' { inner = true; break }; k += 1 }
+    while i < end && s[i] == ' ' { i += 1 }
+    if i < end && s[i] == '@' { out.here = true; i += 1 }
+    if !inner {
+        if i < end && !add_item(mut out, plain_item(s, i, end)) { return .None }
+        return .Some(out)
+    }
+    let to = false
+    while i < end {
+        if s[i] == ' ' || s[i] == '\n' { i += 1; continue }
+        if s[i] == ',' { if to { return .None }; i += 1; continue }
+        if s[i] == ':' { if to || out.from.is_empty() { return .None }; to = true; i += 1; continue }
+        if s[i] != '[' { return .None }
+        let close = skip_part(s, i)
+        let (item, mark) = plain_item(s, i + 1, close - 1)
+        if to { if mark { return .None }; out.to = item } else if !add_item(mut out, (item, mark)) { return .None }
+        i = close
+    }
+    .Some(out)
+}
+
+/// The words between two places, and whether they begin with a mark such as `#`.
+priv fn plain_item(s: [u8], from: u64, to: u64) -> (str, bool) {
+    let out = std.bytes.Bytes.new()
+    let i = from
+    while i < to {
+        if s[i] == '\'' && i + 1 < to { i += 1 }
+        out.push_byte(s[i])
+        i += 1
+    }
+    (out.to_str() ?? "", from < to && s[from] == '#')
+}
+
+priv fn add_item(mut p: TablePart, item: (str, bool)) -> bool {
+    if !item.1 {
+        if !p.from.is_empty() || item.0.is_empty() { return false }
+        p.from = item.0.clone()
+        return true
+    }
+    match std.text.lower(item.0) {
+        "#all" => { p.head = true; p.rows = true; p.foot = true }
+        "#data" => { p.rows = true }
+        "#headers" => { p.head = true }
+        "#totals" => { p.foot = true }
+        "#this row" => { p.here = true }
+        _ => return false
+    }
+    true
+}
+
+/// The cells that part of a table is, for a formula at `at`.
+pub fn Table.area_of(t: Table, p: TablePart, at: Pos) -> Result<Area, Error> {
+    let body = t.body()
+    let a = body
+    if p.here {
+        if at.tab() != t.area.tab() || at.row < body.r0 || at.row > body.r1 { return .Err(.Value) }
+        a.r0 = at.row
+        a.r1 = at.row
+    } else if p.head || p.rows || p.foot {
+        if !p.rows && ((p.head && !t.header) || (p.foot && !t.totals)) { return .Err(.Ref) }
+        a.r0 = if p.head { t.area.r0 } else if p.rows { body.r0 } else { t.area.r1 }
+        a.r1 = if p.foot { t.area.r1 } else if p.rows { body.r1 } else { t.area.r0 }
+    }
+    if !p.from.is_empty() {
+        let Some(from) = t.column(p.from) else { return .Err(.Ref) }
+        let to = from
+        if !p.to.is_empty() { let Some(other) = t.column(p.to) else { return .Err(.Ref) }; to = other }
+        a.c0 = t.area.c0 + std.num.min(from, to)
+        a.c1 = t.area.c0 + std.num.max(from, to)
+    }
+    .Ok(a)
+}
+
+/// Which column of a table has a name, counting from 0.
+pub fn Table.column(t: Table, name: str) -> Option<u32> {
+    let want = std.text.lower(name)
+    for i in 0..t.columns.len() { if std.text.lower(t.columns[i]) == want { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// The table after a change to the shape of `tab`, or nothing if its rows or columns are gone.
+fn Table.after(t: Table, m: Move, tab: u32) -> Option<Table> {
+    if t.area.tab() != tab { return .Some(t.clone()) }
+    let out = Table { area: t.area.after(m)?, ..t.clone() }
+    let c0 = t.area.first().local_col()
+    match m {
+        .InsertCols { at, count } => if at > c0 && at < c0 + t.columns.len().to_u32() {
+            let names: Vec<str> = []
+            for i in 0..t.columns.len() {
+                if i.to_u32() == at - c0 { for _ in 0..count { names.push("") } }
+                names.push(t.columns[i].clone())
+            }
+            out.columns = distinct(names)
+        }
+        .DeleteCols { at, count } => {
+            out.columns = []
+            for i in 0..t.columns.len() { let c = c0 + i.to_u32(); if c < at || c >= at + count { out.columns.push(t.columns[i].clone()) } }
+        }
+        .DeleteRows { at, count } => {
+            // Names or totals that were among the rows are gone.
+            if t.header && t.area.r0 >= at && t.area.r0 < at + count { out.header = false }
+            if t.totals && t.area.r1 >= at && t.area.r1 < at + count { out.totals = false }
+            if out.area.rows() < 1 + (if out.header { 1u64 } else { 0 }) + (if out.totals { 1u64 } else { 0 }) { return .None }
+        }
+        _ => {}
+    }
+    .Some(out)
+}
+
+/// Names for columns, each there once and none empty.
+pub fn distinct(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let used: Set<str> = Set.new()
+    for i in 0..names.len() {
+        let base = if names[i].is_empty() { "Column${i + 1}" } else { names[i].clone() }
+        let name = base.clone()
+        let n: u64 = 2
+        while !used.insert(std.text.lower(name)) { name = "$base$n"; n += 1 }
+        out.push(name)
+    }
+    out
+}
+
+/// Whether it is this very name, and not one of another tab.
+fn Name.is(n: Name, word: str, tab: Option<u32>) -> bool { n.tab == tab && std.text.lower(n.name) == std.text.lower(word) }
+
+/// Gives cells, a number or a formula a name. `means` has no `=`, and names cells with their tab. Answers why not, if not.
+pub fn Doc.define(mut d: Doc, name: str, means: str, tab: Option<u32>) -> Option<str> {
+    let word = name.trim().clone()
+    if name_trouble(word) is .Some(why) { return .Some(why) }
+    let words = d.book.words()
+    if words.table(word).is_some() { return .Some("A table is called \u{201C}$word\u{201D} already.") }
+    let rest = words.clone()
+    rest.names.retain { n => !n.is(word, tab) }
+    let at = Pos.on(tab ?? d.book.tabs()[0], 0, 0)
+    if trouble("=$means", d.tab_names(), at, rest) is .Some(why) { return .Some(why) }
+    let new = Name { name: word.clone(), means: means.clone(), tab }
+    let there = false
+    for i in 0..words.names.len() { if words.names[i].is(word, tab) { words.names[i] = new.clone(); there = true } }
+    if !there { words.names.push(new) }
+    if words != d.book.words() { let _ = d.apply([.Words(words)], Area.of(at, at)) }
+    .None
+}
+
+/// Names cells for every tab to use.
+pub fn Doc.name_cells(mut d: Doc, name: str, a: Area) -> Option<str> { let means = d.fixed_text(a); d.define(name, means, .None) }
+
+/// Takes a name away. Formulas that use it show `#NAME?` until it is back.
+pub fn Doc.undefine(mut d: Doc, name: str, tab: Option<u32>) -> bool {
+    let words = d.book.words()
+    words.names.retain { n => !n.is(name, tab) }
+    if words == d.book.words() { return false }
+    let at = Pos.on(d.book.tabs()[0], 0, 0)
+    d.apply([.Words(words)], Area.of(at, at))
+}
+
+/// Puts the names and tables of a file in place, without history.
+pub fn Doc.load_words(mut d: Doc, w: Words) { d.book.set_words(w) }
+
+/// The names a person can see.
+pub fn Doc.names(d: Doc) -> Vec<Name> {
+    let out = d.book.words().names
+    out.retain { n => !n.hidden }
+    out.sort_by({ a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) })
+    out
+}
+
+/// The cells that a name or table stands for on a tab, if it stands for cells.
+pub fn Doc.cells_named(d: Doc, word: str, tab: u32) -> Option<Area> {
+    let bare = word.split("[")[0].clone()
+    if d.book.words().name(word, tab).is_none() && d.book.words().table(bare).is_none() { return .None }
+    let program = d.book.compile("=$word", Pos.on(tab, 0, 0))
+    if program.ops.len() != 1 { return .None }
+    match program.ops[0] { .Cell(p) => .Some(Area.of(p, p)), .Area(a) => .Some(a), _ => .None }
+}
+
+/// The name that stands for just these cells.
+pub fn Doc.name_of(d: Doc, a: Area) -> Option<str> {
+    for t in d.book.words.tables { if a == t.area || a == t.body() { return .Some(t.name.clone()) } }
+    let means = d.fixed_text(a)
+    for n in d.names() { if n.means == means && (n.tab.is_none() || n.tab == .Some(a.tab())) { return .Some(n.name.clone()) } }
+    .None
+}
+
+/// Cells with their tab, and marks that keep them the same wherever the formula goes: `Costs!$$A$$1:$$B$$4`.
+pub fn Doc.fixed_text(d: Doc, a: Area) -> str {
+    let out = "${quote_tab(d.book.tab_name(a.tab()))}!"
+    let last = Pos.new(a.r1, a.c1)
+    let whole = (a.is_cols(), a.is_rows())
+    let first = true
+    for p in [a.first(), last] {
+        if !first { if a.first() == last { break }; out.push(":") }
+        first = false
+        if !whole.1 { out.push("$$"); push_col(mut out, p.local_col()) }
+        if !whole.0 { out.push("$$"); out.push_u64(p.row.to_u64() + 1) }
+    }
+    out
+}

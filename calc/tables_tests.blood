@@ -1,0 +1,100 @@
+namespace calc
+
+priv fn sales() -> Doc {
+    let d = Doc.new()
+    for c in [("A1", "Item"), ("B1", "Qty"), ("C1", "Unit price"), ("A2", "Tea"), ("B2", "2"), ("C2", "3"), ("A3", "Milk"), ("B3", "4"), ("C3", "5")] { let _ = d.type_in(tcell(c.0), c.1) }
+    assert d.make_table(Area.of(tcell("A1"), tcell("C3")), "Sales", true, false).is_none()
+    d
+}
+
+priv fn tcell(name: str) -> Pos { parse_pos(name) ?? Pos.new(0, 0) }
+priv fn seen(d: Doc, name: str) -> str { d.shown(tcell(name)) }
+priv fn source(d: Doc, name: str) -> str { if d.book.content(tcell(name)) is .Formula(s) { s[1..].clone() } else { "" } }
+
+test "formulas can name a table and its columns" {
+    let d = sales()
+    for c in [("F1", "=SUM(Sales[Qty])"), ("F2", "=SUM(sales[[Qty]:[Unit price]])"), ("F3", "=Sales[[#Headers],[Unit price]]"), ("F4", "=ROWS(Sales)"), ("F5", "=ROWS(Sales[#All])"), ("F6", "=SUM(Sales[Nope])"), ("F7", "=SUMPRODUCT(Sales[Qty],Sales[Unit price])"), ("F8", "=VLOOKUP(\"Milk\",Sales,3,FALSE)")] { let _ = d.type_in(tcell(c.0), c.1) }
+    assert seen(d, "F1") == "6" && seen(d, "F2") == "14" && seen(d, "F3") == "Unit price"
+    assert seen(d, "F4") == "2" && seen(d, "F5") == "3" && seen(d, "F6") == "#REF!"
+    assert seen(d, "F7") == "26" && seen(d, "F8") == "5"
+    // Brackets alone mean the table that the formula is in, and the table takes a new column in.
+    let _ = d.type_in(tcell("D1"), "Total")
+    let _ = d.type_in(tcell("D2"), "=[@Qty]*[@[Unit price]]")
+    assert seen(d, "D2") == "6" && source(d, "D2") == "Sales[@Qty]*Sales[@[Unit price]]"
+    assert d.tables()[0].area == Area.of(tcell("A1"), tcell("D3"))
+}
+
+test "a new name for a column reaches the formulas" {
+    let d = sales()
+    let _ = d.type_in(tcell("F1"), "=SUM(Sales[Qty])")
+    let _ = d.define("Count", "SUM(Sales[Qty])", .None)
+    let _ = d.type_in(tcell("B1"), "How many")
+    assert source(d, "F1") == "SUM(Sales[How many])" && seen(d, "F1") == "6" && d.names()[0].means == "SUM(Sales[How many])"
+    let _ = d.undo()
+    assert source(d, "F1") == "SUM(Sales[Qty])" && seen(d, "F1") == "6" && d.tables()[0].columns[1] == "Qty"
+    let _ = d.redo()
+    assert seen(d, "F1") == "6" && d.tables()[0].columns[1] == "How many"
+    // Two columns can't be called the same.
+    let _ = d.type_in(tcell("C1"), "Item")
+    assert d.tables()[0].columns[2] == "Item2"
+    assert d.rename_table("sales", "Shop").is_none() && source(d, "F1") == "SUM(Shop[How many])" && seen(d, "F1") == "6"
+    assert d.rename_table("Shop", "A1").is_some() && d.rename_table("Shop", "Count").is_some()
+    let _ = d.undo()
+    assert source(d, "F1") == "SUM(Sales[How many])" && seen(d, "F1") == "6"
+}
+
+test "a table grows with what is typed next to it" {
+    let d = sales()
+    let _ = d.type_in(tcell("D1"), "Total")
+    for r in ["D2", "D3"] { let _ = d.type_in(tcell(r), "=[@Qty]*[@[Unit price]]") }
+    let _ = d.type_in(tcell("F1"), "=SUM(Sales[Total])")
+    assert seen(d, "F1") == "26"
+    let _ = d.type_in(tcell("A4"), "Jam")
+    assert d.tables()[0].area == Area.of(tcell("A1"), tcell("D4")) && seen(d, "D4") == "0"
+    let _ = d.type_in(tcell("B4"), "10")
+    let _ = d.type_in(tcell("C4"), "1")
+    assert seen(d, "D4") == "10" && seen(d, "F1") == "36"
+    for _i in 0..3 { let _ = d.undo() }
+    assert d.tables()[0].area == Area.of(tcell("A1"), tcell("D3")) && seen(d, "A4") == "" && seen(d, "D4") == "" && seen(d, "F1") == "26"
+    // Two rows below is somewhere else.
+    let _ = d.type_in(tcell("A5"), "Note")
+    assert d.tables()[0].area.r1 == 2
+}
+
+test "tables follow their cells" {
+    let d = sales()
+    let _ = d.type_in(tcell("F1"), "=SUM(Sales[Qty])")
+    assert d.reshape(0, .InsertRows { at: 2, count: 1 }) && d.tables()[0].area.r1 == 3
+    let _ = d.type_in(tcell("B3"), "10")
+    assert seen(d, "F1") == "16"
+    assert d.reshape(0, .InsertCols { at: 1, count: 1 })
+    assert d.tables()[0].columns == ["Item", "Column2", "Qty", "Unit price"] && seen(d, "B1") == "Column2" && seen(d, "G1") == "16"
+    let _ = d.undo()
+    assert d.tables()[0].columns == ["Item", "Qty", "Unit price"] && seen(d, "B1") == "Qty"
+    assert d.reshape(0, .DeleteCols { at: 1, count: 1 }) && seen(d, "E1") == "#REF!"
+    let _ = d.undo()
+    assert seen(d, "F1") == "16"
+    let copy = d.copy_tab(0) ?? 0
+    assert d.tables().len() == 2 && d.tables()[1].area.tab() == copy && d.tables()[1].name == "Table1"
+}
+
+test "a table can be made plain again" {
+    let d = sales()
+    let _ = d.type_in(tcell("F1"), "=SUM(Sales[Qty])")
+    let _ = d.type_in(tcell("D2"), "=[@Qty]*2")
+    assert d.dressed(tcell("A1")).bold && d.dressed(tcell("A1")).fill.is_some() && !d.style(tcell("A1")).bold
+    assert d.dressed(tcell("A2")).fill.is_some() && d.dressed(tcell("A3")).fill.is_none()
+    assert d.make_table(Area.of(tcell("B2"), tcell("H9")), "", true, false).is_some()
+    assert d.make_table(Area.of(tcell("H1"), tcell("H1")), "", true, false).is_some()
+    assert d.drop_table("SALES") && d.tables().is_empty()
+    assert source(d, "D2") == "B2*2"
+    assert seen(d, "F1") == "6" && source(d, "F1") == "SUM('Sheet 1'!$$B$$2:$$B$$3)" && seen(d, "D2") == "4"
+    let _ = d.undo()
+    assert source(d, "F1") == "SUM(Sales[Qty])" && seen(d, "F1") == "6"
+}
+
+test "structured references read and write the way files do" {
+    assert parts_as("SUM(T[@Qty],T[@[Unit price]],T[[#This Row],[a]:[b]])", true) == "SUM(T[[#This Row],[Qty]],T[[#This Row],[Unit price]],T[[#This Row],[a]:[b]])"
+    assert parts_as("SUM(T[[#This Row],[Qty]],T[[#This Row],[Unit price]],T[[#This Row],[a]:[b]])", false) == "SUM(T[@Qty],T[@[Unit price]],T[@[a]:[b]])"
+    for s in ["T[#All]", "T[[#Headers],[a]]", "T[[#Headers],[#Data],[a]:[b]]", "T[a]", "T[[a]:[b]]", "\"T[a]\"&T[it''s]", "T[#Totals]"] { assert parts_as(s, true) == s && parts_as(s, false) == s }
+}

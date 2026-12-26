@@ -191,6 +191,43 @@ pub fn write_json(d: calc.Doc) -> Vec<u8> {
     o.open('[')
     for tab in d.book.tabs() { o.key(""); write_sheet(mut o, d, tab, slots) }
     o.shut(']')
+    let names = d.book.words().names
+    if !names.is_empty() {
+        o.key("names")
+        o.open('[')
+        for n in names {
+            o.key("")
+            o.open('{')
+            o.str("name", n.name)
+            o.str("formula", "=${n.means}")
+            if n.tab is .Some(t) { o.str("sheet", d.book.tab_name(t)) }
+            o.yes("hidden", n.hidden)
+            o.shut('}')
+        }
+        o.shut(']')
+    }
+    if !d.tables().is_empty() {
+        o.key("tables")
+        o.open('[')
+        for t in d.tables() {
+            o.key("")
+            o.open('{')
+            o.str("name", t.name)
+            o.str("sheet", d.book.tab_name(t.area.tab()))
+            o.str("range", d.area_text(t.area, t.area.tab()))
+            strings(mut o, "columns", t.columns)
+            o.yes("plainFirstRow", !t.header)
+            o.yes("totals", t.totals)
+            if !t.style.is_empty() { o.str("style", t.style); o.color("tint", .Some(t.tint)) }
+            o.yes("bands", t.bands)
+            o.yes("stripes", t.stripes)
+            o.yes("boldFirstColumn", t.first)
+            o.yes("boldLastColumn", t.last)
+            o.yes("filterButtons", t.buttons)
+            o.shut('}')
+        }
+        o.shut(']')
+    }
     o.shut('}')
     o.b.push_byte('\n')
     let out = move o.b
@@ -608,6 +645,25 @@ pub fn read_json(data: [u8]) -> calc.Doc fails { Error } {
         tabs += 1
     })?
     if tabs == 0 { fail Error.Broken("it has no sheets") }
+    let words = calc.Words {}
+    each<Error>(root, "names", { n =>
+        let means = text(n, "formula")
+        if calc.name_trouble(text(n, "name")).is_some() || means.len() < 2 || !means.starts_with("=") { fail Error.Broken("it has a name that stands for nothing") }
+        let tab: Option<u32> = if text(n, "sheet").is_empty() { .None } else { d.book.tab_named(text(n, "sheet")) }
+        words.names.push(calc.Name { name: text(n, "name"), means: means[1..].clone(), tab, hidden: yes(n, "hidden") })
+    })?
+    each<Error>(root, "tables", { n =>
+        let tab = d.book.tab_named(text(n, "sheet")) ?? fail Error.Broken("a table is on a sheet that isn't there")
+        let t = calc.Table {
+            name: text(n, "name"), area: area(d, n, "range", tab)?, header: !yes(n, "plainFirstRow"), totals: yes(n, "totals"), style: text(n, "style")
+            bands: yes(n, "bands"), stripes: yes(n, "stripes"), first: yes(n, "boldFirstColumn"), last: yes(n, "boldLastColumn"), buttons: yes(n, "filterButtons")
+        }
+        if color(n, "tint") is .Some(rgb) { t.tint = rgb }
+        each<Error>(n, "columns", { c => t.columns.push(c.as_str() ?? "") })
+        if t.columns.len() != t.area.cols() || calc.name_trouble(t.name).is_some() { fail Error.Broken("its table \"${t.name}\" doesn't fit its cells") }
+        words.tables.push(t)
+    })?
+    d.load_words(words)
     let tab: u32 = 0
     each<Error>(root, "sheets", { n => read_sheet(mut d, n, tab, styles)?; tab += 1 })?
     let _ = d.book.recalc_all()

@@ -64,7 +64,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
                 if s.dialog.is_none() && s.asks.is_empty() && mac.next_file() is .Some(path) { s.coming = path; leave(mut s, .Coming); r.invalidate_all() }
             }
             if follow_mac(mut s) { r.invalidate_all() }
-            s.doc.way = way
+            s.doc.set_way(way)
             let now = clock_now()
             // Once a minute is as often as a spreadsheet shows the time change.
             if (now * 1440.0).floor() != (ticked * 1440.0).floor() { ticked = now; s.doc.tick(now); r.invalidate_all() }
@@ -173,7 +173,7 @@ fn pose(mut s: State, name: str) {
         ("Size", .Size), ("Font", .Font), ("Ink", .Ink), ("Fill", .Fill), ("Border", .Border), ("Align", .Align), ("Cell", .Cell), ("Tab", .Tab), ("Insert", .Insert), ("Data", .Data)
     ]
     for m in menus { if m.0 == name { s.menu = .Some(MenuAt { kind: m.1, x: 120.0, y: 100.0 }) } }
-    let panels: [(str, Panel); 14] = [("Link", .Link), ("Page", .Page), ("Fill color", .Fill), ("Text color", .Ink), ("Borders", .Border), ("Number", .Number), ("Filter by", .Filter), ("Sort", .Sort), ("Functions", .Functions), ("Comment", .Comment), ("Find", .Find), ("Highlight", .Highlight), ("Input", .Input), ("Pivot", .Pivot)]
+    let panels: [(str, Panel); 15] = [("Names", .Names), ("Link", .Link), ("Page", .Page), ("Fill color", .Fill), ("Text color", .Ink), ("Borders", .Border), ("Number", .Number), ("Filter by", .Filter), ("Sort", .Sort), ("Functions", .Functions), ("Comment", .Comment), ("Find", .Find), ("Highlight", .Highlight), ("Input", .Input), ("Pivot", .Pivot)]
     for p in panels { if p.0 == name { s.panel = p.1; open_form(mut s) } }
     if name == "Chart" && !s.sheet().charts.is_empty() { let id = s.sheet().charts[0].id; pick_chart(mut s, .Some(id)); s.panel = .Chart }
     if name.starts_with("Typing") { s.edit(.Some(name[6..name.len()].clone()), .Quick); return }

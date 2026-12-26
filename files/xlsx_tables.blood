@@ -1,0 +1,149 @@
+/// Tables in Excel workbooks: each has a part of its own, with its columns, its look and its filter.
+namespace files
+
+/// The colors of Office's own theme, which a workbook without one is shown in.
+priv const ACCENTS: [u32; 6] = [0x4472C4, 0xED7D31, 0xA5A5A5, 0xFFC000, 0x5B9BD5, 0x70AD47]
+
+/// Which of the theme's accents a built-in look of a table is made of: they come in sevens, a black one first, as 0.
+priv fn accent_of(style: str) -> Option<u64> {
+    let kind = ["TableStyleLight", "TableStyleMedium", "TableStyleDark"]
+    let n: u64 = 0
+    for k in kind { if style.starts_with(k) { n = small(std.bytes.of_str(style[k.len()..])) ?? 0 } }
+    if n == 0 || n > 28 { return .None }
+    .Some((n - 1) % 7)
+}
+
+fn table_tint(style: str, theme: Vec<u32>) -> Option<u32> {
+    let accent = accent_of(style)?
+    if accent == 0 { return .Some(if theme.len() > 1 { theme[1] } else { 0x000000 }) }
+    .Some(if theme.len() > accent + 3 { theme[accent + 3] } else { ACCENTS[accent - 1] })
+}
+
+/// The theme of a workbook with tables, which take their colors from its accents.
+fn write_theme(d: calc.Doc) -> std.bytes.Bytes {
+    let accents: [u32; 6] = ACCENTS
+    for t in d.tables() { if accent_of(t.style) is .Some(k) && k > 0 { accents[k - 1] = t.tint } }
+    let o = std.bytes.Bytes.new()
+    o.push_str("$HEAD<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"Redcell\"><a:themeElements><a:clrScheme name=\"Redcell\"><a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1><a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"44546A\"/></a:dk2><a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2>")
+    for i in 0..6u64 { o.push_str("<a:accent${i + 1}><a:srgbClr val=\"${rgb_hex(accents[i])}\"/></a:accent${i + 1}>") }
+    o.push_str("<a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink><a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink></a:clrScheme><a:fontScheme name=\"Redcell\">")
+    for k in ["majorFont", "minorFont"] { o.push_str("<a:$k><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:$k>") }
+    o.push_str("</a:fontScheme><a:fmtScheme name=\"Redcell\">")
+    let fill = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
+    o.push_str("<a:fillStyleLst>$fill$fill$fill</a:fillStyleLst><a:lnStyleLst>")
+    for w in ["6350", "12700", "19050"] { o.push_str("<a:ln w=\"$w\">$fill</a:ln>") }
+    o.push_str("</a:lnStyleLst><a:effectStyleLst>")
+    for _i in 0..3u64 { o.push_str("<a:effectStyle><a:effectLst/></a:effectStyle>") }
+    o.push_str("</a:effectStyleLst><a:bgFillStyleLst>$fill$fill$fill</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>")
+    o
+}
+
+/// Reads a table's part, or nothing if it makes no sense. Its filter waits until the sheet has its cells.
+fn read_xlsx_table(d: calc.Doc, mut p: Pack, n: Node, tab: u32) -> Option<calc.Table> {
+    let area = d.area_from(n.attr("ref"), tab)?
+    let name = n.attr("displayName")
+    if name.is_empty() { name = n.attr("name") }
+    let look = n.at("tableStyleInfo")
+    let t = calc.Table {
+        name, area, header: (n.num("headerRowCount") ?? 1.0) > 0.0, totals: (n.num("totalsRowCount") ?? 0.0) > 0.0, style: look.attr("name")
+        bands: look.flag("showRowStripes", false), stripes: look.flag("showColumnStripes", false), first: look.flag("showFirstColumn", false), last: look.flag("showLastColumn", false)
+        buttons: n.kid("autoFilter").is_some()
+    }
+    for c in n.at("tableColumns").kids { t.columns.push(unescape_x(c.attr("name"))) }
+    if t.columns.len() != area.cols() || calc.name_trouble(t.name).is_some() || t.body().rows() == 0 { p.lose("Tables that don't fit their cells"); return .None }
+    if n.attr("tableType") == "queryTable" { p.lose("Links from tables to outside data, which keep their last values") }
+    if table_tint(t.style, p.theme) is .Some(rgb) { t.tint = rgb } else if !t.style.is_empty() { p.lose("Table looks made by hand, which get a standard one"); t.style = "TableStyleMedium2" }
+    if n.kid("autoFilter") is .Some(f) { p.sieves.push((tab, f)) }
+    .Some(t)
+}
+
+/// A sheet here has one filter. A table's goes in if it hides something, or if there is no other.
+fn read_table_filters(mut d: calc.Doc, mut p: Pack, tab: u32) {
+    let list: Vec<Node> = []
+    for s in p.sieves { if s.0 == tab { list.push(s.1.clone()) } }
+    let active: Vec<Node> = []
+    for n in list { if n.kids.any({ k => k.name == "filterColumn" && k.kids.any({ x => !x.name.is_empty() }) }) { active.push(n.clone()) } }
+    let taken = d.sheet(tab).filter.is_some()
+    if active.len() > (if taken { 0u64 } else { 1 }) { p.lose("Filters on more than one table of a sheet, whose rows stay as they are") }
+    if taken || list.is_empty() { return }
+    read_filter(mut d, if active.is_empty() { list[0] } else { active[0] }, tab)
+}
+
+/// The cells of a table that a filter works on.
+fn sifted(t: calc.Table) -> calc.Area { if t.totals { calc.Area { r1: t.area.r1 - 1, ..t.area } } else { t.area } }
+
+/// The table that a sheet's filter belongs to, if any. The file then has the filter with the table.
+fn filtered_table(d: calc.Doc, tab: u32) -> Option<calc.Table> {
+    let Some(f) = d.layout(tab).filter else { return .None }
+    for t in d.tables() { if t.area.overlaps(f.area) { return .Some(t.clone()) } }
+    .None
+}
+
+priv const TOTALS: [(str, str); 8] = [("101", "average"), ("102", "countNums"), ("103", "count"), ("104", "max"), ("105", "min"), ("107", "stdDev"), ("109", "sum"), ("110", "var")]
+
+fn write_xlsx_table(d: calc.Doc, t: calc.Table, id: u64) -> std.bytes.Bytes {
+    let o = std.bytes.Bytes.new()
+    let tab = t.area.tab()
+    o.push_str("$HEAD<table xmlns=\"$MAIN\" id=\"$id\"")
+    put_attr(mut o, "name", t.name)
+    put_attr(mut o, "displayName", t.name)
+    put_attr(mut o, "ref", d.area_text(t.area, tab))
+    if !t.header { o.push_str(" headerRowCount=\"0\"") }
+    o.push_str(if t.totals { " totalsRowCount=\"1\">" } else { " totalsRowShown=\"0\">" })
+    if t.header {
+        let own: Option<calc.Filter> = .None
+        if d.layout(tab).filter is .Some(f) && f.area.overlaps(t.area) {
+            let all = sifted(t)
+            let x = calc.Filter { area: all, any: f.any }
+            for h in f.hidden { if h.0 >= all.c0 && h.0 <= all.c1 { x.hidden.push(h.clone()) } }
+            for r in f.rules { if r.col >= all.c0 && r.col <= all.c1 { x.rules.push(r.clone()) } }
+            own = .Some(x)
+        }
+        if own is .Some(f) { write_filter(mut o, d, f, tab) } else if t.buttons { o.push_str("<autoFilter ref=\"${d.area_text(sifted(t), tab)}\"/>") }
+    }
+    o.push_str("<tableColumns count=\"${t.columns.len()}\">")
+    let body = t.body()
+    for i in 0..t.columns.len() {
+        let col = t.area.c0 + i.to_u32()
+        o.push_str("<tableColumn id=\"${i + 1}\"")
+        put_attr(mut o, "name", t.columns[i].replace("\r", "").replace("\n", "_x000a_"))
+        let sum: Option<str> = .None
+        if t.totals {
+            match d.book.content(calc.Pos.new(t.area.r1, col)) {
+                .Text(label) => put_attr(mut o, "totalsRowLabel", label)
+                .Formula(src) => {
+                    let kind = "custom"
+                    let column = calc.TablePart { end: 0, rows: false, from: t.columns[i].clone() }
+                    let said = std.text.lower(src).replace(" ", "")
+                    let whole = std.text.lower("${t.name}${column.text(false)})").replace(" ", "")
+                    for x in TOTALS { let usual: str = "=subtotal(${x.0},$whole"; if said == usual { kind = x.1.clone() } }
+                    put_attr(mut o, "totalsRowFunction", kind)
+                    if kind == "custom" { sum = .Some(file_formula(d, src)) }
+                }
+                _ => {}
+            }
+        }
+        // A column that says the same all the way down goes on by itself when Excel adds a row.
+        let whole: Option<str> = .None
+        if d.book.content(calc.Pos.new(body.r0, col)) is .Formula(src) {
+            whole = .Some(src.clone())
+            for r in body.r0 + 1..body.r1 + 1 { if d.book.content(calc.Pos.new(r, col)) != .Formula(src.clone()) { whole = .None; break } }
+        }
+        if whole.is_none() && sum.is_none() { o.push_str("/>"); continue }
+        o.push_byte('>')
+        if whole is .Some(src) { o.push_str("<calculatedColumnFormula>"); xml.escape_text(mut o, file_formula(d, src)); o.push_str("</calculatedColumnFormula>") }
+        if sum is .Some(src) { o.push_str("<totalsRowFormula>"); xml.escape_text(mut o, src); o.push_str("</totalsRowFormula>") }
+        o.push_str("</tableColumn>")
+    }
+    o.push_str("</tableColumns><tableStyleInfo")
+    if !t.style.is_empty() { put_attr(mut o, "name", t.style) }
+    for x in [("showFirstColumn", t.first), ("showLastColumn", t.last), ("showRowStripes", t.bands), ("showColumnStripes", t.stripes)] { put_attr(mut o, x.0, if x.1 { "1" } else { "0" }) }
+    o.push_str("/></table>")
+    o
+}
+
+/// What a table's title cell says in a file, where it must be the column's name.
+fn title_in(d: calc.Doc, p: calc.Pos) -> Option<str> {
+    let t = d.table_at(p)?
+    if t.header && p.row == t.area.r0 { .Some(t.columns[(p.col - t.area.c0).to_u64()].clone()) } else { .None }
+}

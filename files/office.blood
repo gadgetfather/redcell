@@ -34,7 +34,7 @@ fn map_words(src: str, f: (str, u8) -> Option<str>) -> str {
 }
 
 /// Functions newer than the file format, which files write with a prefix.
-priv const NEWER: [str; 93] = [
+priv const NEWER: [str; 108] = [
     "STDEV.S", "VAR.S", "STDEV.P", "VAR.P", "CONCAT", "TEXTJOIN", "IFS", "SWITCH", "MAXIFS", "MINIFS", "IFNA", "XOR", "DAYS"
     "XLOOKUP", "MODE.SNGL", "PERCENTILE.INC", "QUARTILE.INC", "RANK.EQ"
     "XMATCH", "FORECAST.LINEAR", "ISOWEEKNUM", "UNICHAR", "UNICODE", "TEXTBEFORE", "TEXTAFTER"
@@ -46,7 +46,8 @@ priv const NEWER: [str; 93] = [
     "GAMMALN.PRECISE", "ACOT", "ACOTH", "COT", "COTH", "CSC", "CSCH", "SEC", "SECH"
     "COMBINA", "PERMUTATIONA", "BITAND", "BITOR", "BITXOR", "BITLSHIFT", "BITRSHIFT", "DECIMAL", "ARABIC"
     "BASE", "NUMBERVALUE"
-    "AGGREGATE", "ISFORMULA", "FORMULATEXT"
+    "AGGREGATE", "ISFORMULA", "FORMULATEXT", "MUNIT", "SHEET", "SHEETS", "CEILING.MATH", "FLOOR.MATH", "RRI", "PDURATION", "GAUSS", "PHI"
+    "ERF.PRECISE", "ERFC.PRECISE", "ENCODEURL", "PERCENTOF", "CEILING.PRECISE", "FLOOR.PRECISE"
 ]
 
 /// The same, for the ones that came with formulas that fill several cells.
@@ -58,7 +59,7 @@ priv const NEWEST: [str; 17] = [
 /// A formula as a file writes it, without its `=`.
 fn to_file(src: str) -> str {
     let given = calc.names_given(src)
-    map_words(src[1..].clone(), { word, next =>
+    map_words(calc.parts_as(src[1..].clone(), true), { word, next =>
         // The names that LET gives have a mark of their own.
         if !given.is_empty() && next != '(' && next != '!' && given.any({ g => g == std.text.ascii_upper_str(word) }) { return .Some("_xlpm.$word") }
         if next != '(' { return .None }
@@ -70,18 +71,16 @@ fn to_file(src: str) -> str {
     })
 }
 
-/// A formula from a file, with its `=`. `names` are the names it can use for cells.
-fn from_file(src: str, names: Map<str, str>) -> str {
-    let body = src.trim()
-    if names.is_empty() && !body.contains("_xl") { return "=$body" }
+/// A formula from a file, with its `=`.
+fn from_file(src: str) -> str {
+    let body = calc.parts_as(src.trim(), false)
+    if !body.contains("_xl") { return "=$body" }
     let out = map_words(body.clone(), { word, next =>
         if next == '(' {
             for prefix in ["_xlfn._xlws.", "_xlfn.", "_xlws."] { if word.starts_with(prefix) { return .Some(word[prefix.len()..].clone()) } }
             return .None
         }
-        if next == '!' || next == '[' { return .None }
-        if word.starts_with("_xlpm.") { return .Some(word[6..].clone()) }
-        names.lookup(std.text.lower(word))
+        if word.starts_with("_xlpm.") { .Some(word[6..].clone()) } else { .None }
     })
     "=$out"
 }

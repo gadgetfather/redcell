@@ -411,11 +411,12 @@ priv fn draw_part(d: Doc, s: Sheet, facts: Vec<Facts>, meter: Meter, k: Sketch, 
     }
     let texts: Vec<Mark> = []
     let edges: Vec<Mark> = []
+    let striped = d.has_tables(k.tab)
     for y in ys {
         for x in xs {
             let p = Pos.on(k.tab, y.0, x.0)
             let blank = d.book.is_blank(p)
-            if blank && d.look(p) == 0 && facts.is_empty() && s.inputs.is_empty() { continue }
+            if blank && d.look(p) == 0 && facts.is_empty() && s.inputs.is_empty() && !striped { continue }
             let (x0, y0, x1, y1) = (k.x + x.1 * z, k.y + y.1 * z, k.x + (x.1 + x.2) * z, k.y + (y.1 + y.2) * z)
             let raw = d.style(p)
             if raw.top is .Some(e) { rule(e, (x0, y0), (x1, y0), z, mut edges) }
