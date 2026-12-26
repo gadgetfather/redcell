@@ -298,7 +298,7 @@ fn Film.touched(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Pr
 /// What comes next, as cells that are still empty.
 fn Film.coming(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
     let shown = part(t, FALL, 0.3) * (1.0 - part(t, LEAVE, 0.28))
-    let what: [str; 4] = ["Filters with rules", "Charts you can style", "Collaboration", "Macros"]
+    let what: [str; 4] = ["Pivot tables by month", "More kinds of charts", "Collaboration", "Macros"]
     let away = 420.0 * plunge(t, LEAVE, 0.6)
     for i in 0..4u64 {
         let k = i.to_f32() - coming_at(t)

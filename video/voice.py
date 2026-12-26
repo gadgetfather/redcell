@@ -44,7 +44,7 @@ LINES = [
     "All in four megabytes.",
     "And your agent can skip the window.",
     "It sends the edit, and you see it land.",
-    "Next, smarter filters, and charts you can style.",
+    "Next, pivots by month, and more kinds of charts.",
     "Later, collaboration, and macros.",
     "Redcell.",
     "Fast for you.",
