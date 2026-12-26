@@ -249,13 +249,13 @@ priv fn draw_note(s: State, mut v: ui.View<Msg>, c: Colors) {
 struct Item { label: str, hint: str = "", msg: Msg = .CloseMenu, on: bool = false, swatch: Option<u32> = .None, sub: Option<MenuKind> = .None }
 
 fn act(label: str, hint: str, cmd: Cmd) -> Item { Item { label: label.clone(), hint: hint.clone(), msg: .Do(cmd) } }
-/// The button a panel or question is there for.
+/// The button a panel or question is there for. As tall as the library's own buttons beside it.
 fn main_button(mut v: ui.View<Msg>, c: Colors, key: str, label: str, w: ui.Sizing, move msg: Msg) {
     let st = v.style(ui.Style {
-        radius: 8.0, pad: ui.Insets.xy(12.0, 0.0), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ui.Color.from_rgb(0xffffff, 1.0))
+        radius: 6.0, pad: ui.Insets.xy(12.0, 6.0), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ui.Color.from_rgb(0xffffff, 1.0))
         bg: .Some(ui.Color.from_rgb(ACCENT, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0xb00e28, 1.0)), pressed_bg: .Some(ui.Color.from_rgb(0x960c22, 1.0))
     })
-    v.button_box(key, label, w, .Fixed(30.0), st, move msg)
+    v.button_box(key, label, w, .Fixed(32.0), st, move msg)
 }
 
 /// A menu inside a menu. Only the menu bar has these.

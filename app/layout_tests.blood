@@ -58,3 +58,34 @@ test "nothing overlaps, is cut off or is too small to read" {
     }
     assert std.text.join(found, "\n") == ""
 }
+
+/// Buttons whose label would not stand in the middle, from top to bottom. The library takes a label
+/// with more than 2.2 times its size to itself for a text of many lines, and starts it at the top.
+priv fn crooked(scene: ui.Scene<Msg>, mut out: Vec<str>) {
+    let d = scene.slab.v.decl
+    let shown = scene.slab.shown
+    for i in 0..d.len() {
+        if !(d.kind[i] is ui.engine.Kind.Button) || d.text_len[i] == 0 || d.msg[i].is_none() { continue }
+        let r = shown.presented[i]
+        let room = ui.engine.button_text_rect(r, shown.style[i].pad).h
+        let size = d.font[i].size_pt
+        if room > 2.2 * size { out.push("$size points in $room at ${r.x},${r.y} ${r.w}x${r.h}") }
+    }
+}
+
+test "labels stand in the middle of their buttons" {
+    let found: Vec<str> = []
+    let s = State {}
+    leave(mut s, .Quit)
+    let _ = s.doc.type_in(at("A1"), "x")
+    leave(mut s, .Quit)
+    assert s.dialog.is_some()
+    crooked(shown_at(s, 1180.0, 700.0), mut found)
+    s.dialog = .None
+    for p in [Panel.None, .Find, .Highlight, .Input, .Pivot, .Chart] {
+        s.panel = p
+        open_form(mut s)
+        crooked(shown_at(s, 1180.0, 700.0), mut found)
+    }
+    assert std.text.join(found, "\n") == ""
+}
