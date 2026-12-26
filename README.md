@@ -23,6 +23,7 @@ curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/inst
 sh install.sh --version 0.0.23
 export PATH="$HOME/.blood/bin:$PATH"
 
+blood pkg fetch                           # Blood packages, once
 blood test                                # everything
 blood run --release bench.main            # speed of the engine on this machine
 ```
