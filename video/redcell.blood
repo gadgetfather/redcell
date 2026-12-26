@@ -91,8 +91,11 @@ priv fn faded(ink: ui.Color, a: f32) -> ui.Color { bloodshot.with_alpha(ink, ink
 /// How far the camera is from a cell, in powers of ten: 0 up close, -2.55 where a million fit.
 const FAR: f32 = 2.55
 
+/// 1 while the film is about a single cell, and 0 by the time the camera leaves it.
+fn intimate(t: f32) -> f32 { 1.0 - swing(t, 3.3, 0.7) }
+
 fn height(t: f32) -> f32 {
-    let near = 0.05 * swing(t, LAND, PULL - LAND) - 0.05 * swing(t, PULL, 1.0)
+    let near = 0.13 * intimate(t) + 0.05 * swing(t, LAND, PULL - LAND) - 0.05 * swing(t, PULL, 1.0)
     let out = -FAR * swing(t, PULL, STOP - PULL)
     // It never quite rests: closer while we wait, and slowly away once everything is done.
     let wait = 0.035 * part(t, STOP, SLAM - STOP) - 0.045 * settle(t, SLAM, 0.5) - 0.012 * part(t, SLAM, DIVE - SLAM)
@@ -344,9 +347,10 @@ priv fn lattice(mut stage: bloodshot.Stage, zoom: f32, drop: f32, reach: f32, a:
 
 priv fn Film.near(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
     let zoom = std.f32.pow(10.0, height(t))
-    let e = Eye { x: 0.0, y: 0.0, zoom, drop: shake(t) }
+    // Up close, the top edge of the cell stays where things land on it.
+    let e = Eye { x: 0.0, y: 0.0, zoom, drop: shake(t) + (REST - 270.0 + CELL_H * 0.5 * zoom) * intimate(t) }
     let away = part(t, PULL, STOP - PULL)
-    lattice(mut stage, zoom, e.drop, settle(t, LAND, 0.55), 1.0 - part(away, 0.42, 0.18))
+    lattice(mut stage, zoom, e.drop, settle(t, LAND, 0.55), (1.0 + 0.3 * intimate(t)) * (1.0 - part(away, 0.42, 0.18)))
     let left = e.x_of(-CELL_W * 0.5)
     let top = e.y_of(-CELL_H * 0.5)
     let open = settle(t, LAND, 0.22)
@@ -364,7 +368,7 @@ priv fn Film.near(f: Film, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.
     let text = ui.clamp01((zoom - 0.06) / 0.10)
     stage.bleed_begin(v)
     if text > 0.0 {
-        let pt = 34.0 * zoom
+        let pt = (34.0 + 12.0 * intimate(t)) * zoom
         if t >= NUMBER && t < FORMULA { f.code(mut stage, mut v, "n", "21", e.x_of(-CELL_W * 0.5 + 24.0), e.y_of(10.0 * fading(t, NUMBER, 0.3)), pt, faded(BONE, text)) }
         if t >= FORMULA { f.code(mut stage, mut v, "n", "=C7*2", e.x_of(-CELL_W * 0.5 + 24.0), e.y_of(10.0 * fading(t, FORMULA, 0.3)), pt, faded(BONE, text)) }
         // The cells around it hold formulas too. The camera finds them as it leaves.
