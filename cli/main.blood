@@ -31,7 +31,7 @@ enum Command {
         @cli.Command(positional: true, help: "A JSON file, or - for standard input") edits: str
         @cli.Command(help: "Write here instead of over the file") out: Option<str>
     }
-    /// Converts between formats, by the names' endings: redcell, json, xlsx, csv, tsv, md.
+    /// Converts between formats, by the names' endings: redcell, json, xlsx, csv, tsv, md, pdf.
     Convert {
         @cli.Command(positional: true) from: str
         @cli.Command(positional: true) to: str
@@ -63,17 +63,30 @@ fn today() -> f64 needs { std.sys.Clock } {
 fn io_text(e: std.sys.IoError) -> str { "$e" }
 
 fn store(d: calc.Doc, path: str, sheet: str) needs { std.sys.Fs } fails { Stop } {
-    let Some(kind) = files.kind_of(path) else { fail Stop.Because("$path: name it .redcell, .json, .xlsx, .csv, .tsv or .md, so Redcell knows the format.") }
+    let Some(kind) = files.kind_of(path) else { fail Stop.Because("$path: name it .redcell, .json, .xlsx, .csv, .tsv, .md or .pdf, so Redcell knows the format.") }
     let tab = d.book.tabs()[0]
     if !sheet.is_empty() { tab = d.book.tab_named(sheet) ?? fail Stop.Because("There is no sheet named \"$sheet\".") }
-    let data = files.save(d, kind, tab) catch { e => fail Stop.Because("$path: ${e.text()}") }
+    let only: Option<u32> = if sheet.is_empty() { .None } else { .Some(tab) }
+    let data = if kind is .Pdf { files.print(d, only, files.plain_name(path), extra_fonts(d, only)) catch { e => fail Stop.Because("$path: ${e.text()}") } }
+        else { files.save(d, kind, tab) catch { e => fail Stop.Because("$path: ${e.text()}") } }
     std.sys.Fs.write_atomic(path, data) catch { e => fail Stop.Because(io_text(e)) }
 }
 
+/// Fonts of this computer for letters a PDF can't show otherwise, or none if it needs none.
+fn extra_fonts(d: calc.Doc, only: Option<u32>) -> Vec<Vec<u8>> needs { std.sys.Fs } {
+    let out: Vec<Vec<u8>> = []
+    if files.odd_letters(d.pages(calc.Paper {}, only)).is_empty() { return out }
+    for p in files.FONT_PATHS { out.push(std.sys.Fs.read(p) catch { std.sys.IoError { .. } => continue }) }
+    out
+}
+
 /// What a saved file no longer has, for the caller to pass on.
-fn dropped(d: calc.Doc, path: str) -> Vec<str> {
+fn dropped(d: calc.Doc, path: str) -> Vec<str> needs { std.sys.Fs } {
     let out = d.losses.clone()
     if files.kind_of(path) is .Some(kind) { for t in files.save_losses(d, kind) { out.push(t.clone()) } }
+    if files.kind_of(path) is .Some(.Pdf) {
+        for t in files.letter_losses(files.odd_letters(d.pages(calc.Paper {}, .None)), extra_fonts(d, .None)) { out.push(t.clone()) }
+    }
     out
 }
 

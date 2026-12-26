@@ -3,12 +3,12 @@ namespace files
 
 priv const MAX_PART: u64 = 2_000_000_000
 
-priv fn zip_options(size: u64) -> zip.Options {
+fn zip_options(size: u64) -> zip.Options {
     zip.Options { max_archive_bytes: std.num.max(size, 1), max_entry_bytes: MAX_PART, max_inflated_bytes: 2 * MAX_PART, max_inflate_bytes: MAX_PART, ..zip.Options.default() }
 }
 
 /// A workbook's archive, and what is known about it so far.
-priv struct Pack {
+struct Pack {
     zip: zip.Archive
     opts: zip.Options
     strings: Vec<str> = []
@@ -26,12 +26,12 @@ priv struct Pack {
     missing: Vec<str> = []
 }
 
-priv fn Pack.lose(mut p: Pack, what: str) {
+fn Pack.lose(mut p: Pack, what: str) {
     for i in 0..p.lost.len() { if p.lost[i].0 == what { p.lost[i].1 += 1; return } }
     p.lost.push((what.clone(), 1))
 }
 
-priv fn Pack.find(p: Pack, path: str) -> Option<u64> {
+fn Pack.find(p: Pack, path: str) -> Option<u64> {
     if p.zip.find(path) is .Some(i) { return .Some(i) }
     // Some writers disagree with themselves about upper case.
     let want = std.text.ascii_lower_str(path)
@@ -40,12 +40,12 @@ priv fn Pack.find(p: Pack, path: str) -> Option<u64> {
     .None
 }
 
-priv fn Pack.bytes(p: Pack, path: str) -> Vec<u8> fails { Error } {
+fn Pack.bytes(p: Pack, path: str) -> Vec<u8> fails { Error } {
     let Some(i) = p.find(path) else { fail Error.Broken("the part $path is missing") }
     p.zip.bytes_at(i, p.opts) catch { _ => fail Error.Broken("the part $path cannot be unpacked") }
 }
 
-priv fn Pack.tree(p: Pack, path: str) -> Node fails { Error } { read_tree(p.bytes(path)?, path)? }
+fn Pack.tree(p: Pack, path: str) -> Node fails { Error } { read_tree(p.bytes(path)?, path)? }
 
 /// Something a part points at.
 priv struct Link { id: str, kind: str, path: str, outside: bool }
@@ -89,11 +89,17 @@ priv fn link_to(links: Vec<Link>, kind: str) -> Option<str> {
     .None
 }
 
-pub fn read_xlsx(data: [u8]) -> calc.Doc fails { Error } {
+/// Opens any spreadsheet that is a zip archive inside.
+fn read_zip(data: [u8]) -> calc.Doc fails { Error } {
     let opts = zip_options(data.len)
     let archive = zip.Archive.from_bytes_with(data, opts) catch { _ => fail Error.Broken("its container cannot be read") }
     let p = Pack { zip: archive, opts }
-    if p.find("mimetype").is_some() || p.find("Index/Document.iwa").is_some() || p.find("Index.zip").is_some() { fail Error.Unknown }
+    if p.find("mimetype").is_some() { return read_ods(mut p)? }
+    if p.find("Index/Document.iwa").is_some() || p.find("Index.zip").is_some() { fail Error.Unknown }
+    read_xlsx(mut p)?
+}
+
+priv fn read_xlsx(mut p: Pack) -> calc.Doc fails { Error } {
     let main = link_to(p.links("")?, "officeDocument") ?? "xl/workbook.xml"
     if p.find(main).is_none() { fail Error.Unknown }
     if main.ends_with(".bin") { fail Error.Unknown }
@@ -121,14 +127,19 @@ pub fn read_xlsx(data: [u8]) -> calc.Doc fails { Error } {
     read_names(mut p, book)
     for tab in 0..parts.len() { d.load_sheet(tab.to_u32(), calc.Sheet {}) }
     for tab in 0..parts.len() { read_sheet_part(mut d, mut p, parts[tab].clone(), tab.to_u32())? }
+    finish(mut d, p)
+    d
+}
+
+/// Calculates a document that was just read, and lists what it could not take in.
+fn finish(mut d: calc.Doc, p: Pack) {
     let _ = d.book.recalc_all()
-    for tab in 0..parts.len() { d.refilter(tab.to_u32()) }
+    for tab in d.book.tabs() { d.refilter(tab) }
     if !p.missing.is_empty() {
         let list = joined(p.missing, ", ")
         d.losses.push("Some formulas use things Redcell can't calculate yet ($list). Those cells keep the values they came with.")
     }
     for item in p.lost { d.losses.push(if item.1 == 1 { "${item.0}." } else { "${item.0} (${item.1})." }) }
-    d
 }
 
 /// Names that stand for cells or a number are put into formulas directly. Others stay, and the
@@ -231,7 +242,7 @@ priv fn tinted(rgb: u32, tint: f64) -> u32 {
     out
 }
 
-priv fn builtin_code(id: u64) -> str {
+fn builtin_code(id: u64) -> str {
     match id {
         1 => "0", 2 => "0.00", 3 => "#,##0", 4 => "#,##0.00", 9 => "0%", 10 => "0.00%", 11 => "0.00E+00", 12 => "# ?/?", 13 => "# ??/??"
         14 => "m/d/yyyy", 15 => "d-mmm-yy", 16 => "d-mmm", 17 => "mmm-yy", 18 => "h:mm AM/PM", 19 => "h:mm:ss AM/PM", 20 => "h:mm"
@@ -239,6 +250,8 @@ priv fn builtin_code(id: u64) -> str {
         40 => "#,##0.00_);[Red](#,##0.00)", 41 => "_(* #,##0_);_(* (#,##0);_(* \"-\"_);_(@_)"
         42 => "_($$* #,##0_);_($$* (#,##0);_($$* \"-\"_);_(@_)", 43 => "_(* #,##0.00_);_(* (#,##0.00);_(* \"-\"??_);_(@_)"
         44 => "_($$* #,##0.00_);_($$* (#,##0.00);_($$* \"-\"??_);_(@_)", 45 => "mm:ss", 46 => "[h]:mm:ss", 47 => "mm:ss.0", 48 => "##0.0E+0", 49 => "@"
+        // Dates and times of East Asian versions, which look different in each.
+        32 => "h:mm", 33 => "h:mm:ss", n if (n >= 27 && n <= 36) || (n >= 50 && n <= 58) => "m/d/yyyy"
         _ => "General"
     }
 }
@@ -337,7 +350,7 @@ priv fn read_styles(mut d: calc.Doc, mut p: Pack, path: str) fails { Error } {
 
 /// Column widths count characters of the normal font, 7 points each here, and row heights count
 /// points of 1/72 inch.
-priv const CHAR_WIDTH: f64 = 7.0
+const CHAR_WIDTH: f64 = 7.0
 priv const PER_POINT: f64 = 4.0 / 3.0
 
 /// Which rows a file hides, and why is not said.
@@ -440,7 +453,7 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
 }
 
 /// Styles the blank cells of rows that have a style of their own, as far as the sheet reaches.
-priv fn fill_rows(mut d: calc.Doc, looks: Vec<(u32, u32)>, tab: u32) {
+fn fill_rows(mut d: calc.Doc, looks: Vec<(u32, u32)>, tab: u32) {
     if looks.is_empty() { return }
     let (_, cols) = d.book.extent(tab)
     for item in looks {
@@ -549,6 +562,11 @@ priv fn read_cell(
         "d" => { let t = calc.parse_input(raw.trim().replace("Z", "")); if t.content is .Num(x) { .Num(x) } else { .Text(raw.clone()) } }
         _ => if number_of(raw) is .Some(x) { .Num(if dated && p.since_1904 { x + 1462.0 } else { x }) } else { .Empty }
     }
+    put_value(mut d, mut p, pos, formula, value)
+}
+
+/// Puts what a file holds for a cell: its formula, if it has one, and its last value.
+fn put_value(mut d: calc.Doc, mut p: Pack, pos: calc.Pos, formula: Option<str>, value: calc.Value) {
     if formula is .Some(src) {
         if !d.book.put_imported(pos, src, value) { note_missing(mut p, src) }
         return
@@ -568,7 +586,7 @@ fn error_named(t: str) -> calc.Error {
 }
 
 /// Remembers the functions in a formula that this engine lacks.
-priv fn note_missing(mut p: Pack, src: str) {
+fn note_missing(mut p: Pack, src: str) {
     let found: Vec<str> = []
     let _ = map_words(src, { word, next =>
         let up = std.text.ascii_upper_str(word)
@@ -597,7 +615,7 @@ priv fn constant(s: str) -> Option<calc.Content> {
     .None
 }
 
-priv fn read_mark(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
+fn read_mark(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
     let args: Vec<str> = []
     for k in n.kids { if k.name == "formula" { args.push(k.text.clone()) } }
     let first: Option<calc.Content> = if args.is_empty() { .None } else { constant(args[0]) }
@@ -633,7 +651,7 @@ priv fn read_mark(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32
     }
 }
 
-priv fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
+fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, tab: u32) {
     // Newer files wrap the formula and the places in elements of their own.
     let one = n.at("formula1")
     let two = n.at("formula2")
@@ -676,7 +694,7 @@ priv fn read_validation(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, n: Node, ta
 }
 
 /// The file lists the texts a filter shows. Redcell keeps those it hides, so new rows show.
-priv fn read_filter(mut d: calc.Doc, n: Node, tab: u32) {
+fn read_filter(mut d: calc.Doc, n: Node, tab: u32) {
     let Some(area) = d.area_from(n.attr("ref"), tab) else { return }
     let s = d.layout(tab)
     let f = calc.Filter { area }
@@ -707,7 +725,7 @@ priv fn read_filter(mut d: calc.Doc, n: Node, tab: u32) {
     d.load_sheet(tab, s)
 }
 
-priv const EMU: f64 = 9525.0
+const EMU: f64 = 9525.0
 
 /// A corner of a drawing, in points from the first cell.
 priv fn corner_at(s: calc.Sheet, n: Node) -> (f64, f64) {

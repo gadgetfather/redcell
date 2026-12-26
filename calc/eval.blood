@@ -4,8 +4,8 @@ namespace calc
 /// Runs a program for the cell at `at`. `stack` is scratch space, reused between formulas.
 priv fn eval(s: Book, program: Program, at: Pos, mut stack: Vec<Value>) -> Value {
     stack.clear()
-    for op in program.ops {
-        match op {
+    for step in 0..program.ops.len() {
+        match program.ops[step] {
             .Num(x) => stack.push(.Num(x))
             .Text(i) => stack.push(.Text(program.texts[i.to_u64()].clone()))
             .Bool(b) => stack.push(.Bool(b))
@@ -28,7 +28,7 @@ priv fn eval(s: Book, program: Program, at: Pos, mut stack: Vec<Value>) -> Value
             }
             .Call { func, argc } => {
                 let from = stack.len() - argc.to_u64()
-                let v = settle(try call(s, func, stack.view_of()[from..], at))
+                let v = settle(try call(s, func, stack.view_of()[from..], at, step))
                 stack.truncate(from)
                 stack.push(v)
             }
@@ -235,9 +235,10 @@ priv fn char_count(t: str) -> u64 {
 }
 
 /// A `SUMIF` test such as `">5"`, `"<>done"` or a plain value to equal.
-priv struct Criterion { op: BinaryOp, want: Value }
+/// A text with `*` or `?` in it is kept as a pattern, in lower case.
+struct Criterion { op: BinaryOp, want: Value, pattern: Option<str> = .None }
 
-priv fn criterion(s: Book, v: Value) -> Criterion fails { Error } {
+fn criterion(s: Book, v: Value) -> Criterion fails { Error } {
     let one = scalar(s, v)
     match one {
         .Err(e) => fail e
@@ -254,17 +255,19 @@ priv fn criterion(s: Book, v: Value) -> Criterion fails { Error } {
                 .Num(x) => .Num(x)
                 .Bool(b) => .Bool(b)
                 .Empty => .Empty
-                _ => .Text(rest)
+                _ => .Text(rest.clone())
             }
-            Criterion { op, want }
+            let pattern: Option<str> = if want is .Text(_) && op is .Equal | .NotEqual && has_wild(rest) { .Some(std.text.lower(rest)) } else { .None }
+            Criterion { op, want, pattern }
         }
         .Empty => Criterion { op: .Equal, want: .Num(0.0) }
         _ => Criterion { op: .Equal, want: one.clone() }
     }
 }
 
-priv fn Criterion.accepts(c: Criterion, v: Value) -> bool {
+fn Criterion.passes(c: Criterion, v: Value) -> bool {
     if v is .Err(_) { return false }
+    if c.pattern is .Some(p) { return (v is .Text(t) && fits(p, std.text.lower(t))) == (c.op is .Equal) }
     let same_kind = match c.want {
         .Num(_) => v is .Num(_)
         .Text(_) => v is .Text(_)
@@ -291,12 +294,12 @@ priv fn sum_if(s: Book, args: [Value]) -> (f64, f64, f64) fails { Error } {
     let (hits, count, sum): (f64, f64, f64) = (0.0, 0.0, 0.0)
     // Only a test that empty cells pass must look past the last used row and column.
     let (rows, cols) = s.extent(a.c0 / MAX_COLS.to_u32())
-    let all_empty = rule.accepts(.Empty)
+    let all_empty = rule.passes(.Empty)
     let r1 = std.num.min(a.r1.to_u64() + 1, rows)
     let c1 = std.num.min(a.c1.to_u64() + 1, cols + (a.c0 / MAX_COLS.to_u32()).to_u64() * MAX_COLS)
     for c in a.c0.to_u64()..std.num.max(c1, a.c0.to_u64()) {
         for r in a.r0.to_u64()..std.num.max(r1, a.r0.to_u64()) {
-            if !rule.accepts(s.value(Pos.new(r.to_u32(), c.to_u32()))) { continue }
+            if !rule.passes(s.value(Pos.new(r.to_u32(), c.to_u32()))) { continue }
             hits += 1.0
             let q = Pos.new((r - a.r0.to_u64()).to_u32() + from.r0, (c - a.c0.to_u64()).to_u32() + from.c0)
             match s.value(q) {
@@ -336,15 +339,18 @@ priv fn find_in(s: Book, want: Value, a: Area, sorted: bool) -> u64 fails { Erro
         if lo == 0 { fail .NotAvailable }
         return lo - 1
     }
+    let pattern: Option<str> = if want is .Text(t) && has_wild(t) { .Some(std.text.lower(t)) } else { .None }
     for i in 0..n {
         let v = s.value(if down { Pos.new(a.r0 + i.to_u32(), a.c0) } else { Pos.new(a.r0, a.c0 + i.to_u32()) })
         if v is .Err(_) || v is .Empty || rank(v) != rank(want) { continue }
-        if compare(v, want)? is .Equal { return i }
+        if pattern is .Some(p) {
+            if v is .Text(t) && fits(p, std.text.lower(t)) { return i }
+        } else if compare(v, want)? is .Equal { return i }
     }
     fail .NotAvailable
 }
 
-priv fn call(s: Book, func: Func, args: [Value], at: Pos) -> Value fails { Error } {
+priv fn call(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fails { Error } {
     let n = args.len
     match func {
         .Sum => { let t: f64 = 0.0; each_number(s, args) { x => t += x }?; finite(t)? }
@@ -539,16 +545,9 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos) -> Value fails { Error
         .Concat => {
             let out: str = ""
             for v in args {
-                if v is .Area(a) {
-                    let bad: Option<Error> = .None
-                    each_run(s, a) { _from, run =>
-                        for c in run {
-                            if c.meta & 7 == KIND_ERR { bad = .Some(error_from(c.aux)) }
-                            if c.meta & 7 != KIND_EMPTY { out.push(cell_value(s, c).show_as(Style {})) }
-                        }
-                    }
-                    if bad is .Some(e) { fail e }
-                } else { out.push(to_text(s, v)?) }
+                let bad: Option<Error> = .None
+                each_value(s, v, true) { x => { if x is .Err(e) { bad = .Some(e) }; if out.len() <= MAX_TEXT { out.push(x.show_as(Style {})) } } }?
+                if bad is .Some(e) { fail e }
                 if out.len() > MAX_TEXT { fail .Value }
             }
             .Text(out)
@@ -573,6 +572,22 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos) -> Value fails { Error
             let t = to_text(s, args[0])?
             let old = to_text(s, args[1])?
             if old.is_empty() { return .Text(t) }
+            if n > 3 {
+                let nth = to_count(s, args[3])?
+                if nth == 0 { fail .Value }
+                let i: u64 = 0
+                while (try t.find_from(old, i)) is .Ok(hit) {
+                    nth -= 1
+                    i = hit + old.len()
+                    if nth == 0 {
+                        let one: str = t[..hit].clone()
+                        one.push(to_text(s, args[2])?)
+                        one.push(t[i..])
+                        return .Text(one)
+                    }
+                }
+                return .Text(t)
+            }
             let out = t.replace(old, to_text(s, args[2])?)
             if out.len() > MAX_TEXT { fail .Value }
             .Text(out)
@@ -613,7 +628,12 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos) -> Value fails { Error
         .Year => .Num(serial_date(to_day(s, args[0])?).0.to_f64())
         .Month => .Num(serial_date(to_day(s, args[0])?).1.to_f64())
         .Day => .Num(serial_date(to_day(s, args[0])?).2.to_f64())
-        .Weekday => .Num(((to_day(s, args[0])? + 6) % 7 + 1).to_f64())
+        .Weekday => {
+            let day = to_day(s, args[0])?
+            // From Sunday as 1, from Monday as 1, or from Monday as 0.
+            let kind = if n > 1 { to_num(s, args[1])?.trunc() } else { 1.0 }
+            .Num((if kind == 1.0 { (day + 6) % 7 + 1 } else if kind == 2.0 { (day + 5) % 7 + 1 } else if kind == 3.0 { (day + 5) % 7 } else { fail .Num }).to_f64())
+        }
         .Hour => .Num((to_second(s, args[0])? / 3600).to_f64())
         .Minute => .Num((to_second(s, args[0])? / 60 % 60).to_f64())
         .Second => .Num((to_second(s, args[0])? % 60).to_f64())
@@ -630,14 +650,20 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos) -> Value fails { Error
             let j: u64 = if n > 2 { to_count(s, args[2])? } else { 1 }
             // One index runs along a single row, as well as down a column.
             if n == 2 && a.r0 == a.r1 { j = i; i = 1 }
-            if i == 0 || j == 0 { fail .Value }
             if i > a.rows() || j > a.cols() { fail .Ref }
+            // A 0 asks for the whole row or column.
+            if i == 0 || j == 0 {
+                let row = if i == 0 { (a.r0, a.r1) } else { (a.r0 + (i - 1).to_u32(), a.r0 + (i - 1).to_u32()) }
+                let col = if j == 0 { (a.c0, a.c1) } else { (a.c0 + (j - 1).to_u32(), a.c0 + (j - 1).to_u32()) }
+                return .Area(Area { r0: row.0, r1: row.1, c0: col.0, c1: col.1 })
+            }
             s.value(Pos.new(a.r0 + (i - 1).to_u32(), a.c0 + (j - 1).to_u32()))
         }
         .Row => .Num((if n == 0 { at.row } else { need_area(args[0])?.r0 }).to_f64() + 1.0)
         .Column => .Num((if n == 0 { at.local_col() } else { need_area(args[0])?.c0 % MAX_COLS.to_u32() }).to_f64() + 1.0)
         .Rows => .Num(need_area(args[0])?.rows().to_f64())
         .Columns => .Num(need_area(args[0])?.cols().to_f64())
+        _ => call_more(s, func, args, at, step)?
     }
 }
 

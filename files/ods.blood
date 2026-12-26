@@ -1,0 +1,791 @@
+/// Opens LibreOffice and OpenOffice spreadsheets (OpenDocument).
+namespace files
+
+/// A spreadsheet's styles, and what else its parts say before the cells come.
+priv struct Kit {
+    /// Cell styles by name: their look, and whether it shows dates.
+    looks: Map<str, (u32, bool)> = Map.new()
+    styles: Map<str, calc.Style> = Map.new()
+    /// Column widths and row heights by style name, in points.
+    sizes: Map<str, f32> = Map.new()
+    /// Styles of hidden tabs.
+    hidden: Set<str> = Set.new()
+    /// Input rules by name, in the shape Excel writes them.
+    rules: Map<str, Node> = Map.new()
+    /// Highlights written into cell styles, the way older apps do it. Newer ones write them twice.
+    old_rules: bool = false
+}
+
+/// A stretch of like rows or columns.
+@derive(Copy)
+priv struct Stretch { from: u32, count: u32, size: f32, hidden: bool }
+
+fn read_ods(mut p: Pack) -> calc.Doc fails { Error } {
+    let kind = std.text.from_utf8_lossy(p.bytes("mimetype")?)
+    if !kind.starts_with("application/vnd.oasis.opendocument.spreadsheet") { fail Error.Unknown }
+    if p.find("META-INF/manifest.xml").is_some() {
+        for f in p.tree("META-INF/manifest.xml")?.kids { if f.kid("encryption-data").is_some() { fail Error.Locked } }
+    }
+    if p.find("Basic/script-lc.xml").is_some() { p.lose("Macros") }
+    let d = calc.Doc.new()
+    let kit = Kit {}
+    let named: Map<str, Node> = Map.new()
+    let codes: Map<str, Node> = Map.new()
+    if p.find("styles.xml").is_some() {
+        let root = p.tree("styles.xml")?
+        for part in ["styles", "automatic-styles"] { sort_styles(root.at(part), mut named, mut codes) }
+    }
+    let r = Reader.new(p.bytes("content.xml")?, "content.xml")
+    let tabs: u32 = 0
+    let filters: Vec<Node> = []
+    // Formulas and rules name tabs that come later, so the names are read before the cells.
+    for name in tab_names(p.bytes("content.xml")?, mut p.names)? {
+        if tabs == 0 { d.book.rename_tab(0, name) } else if d.book.add_tab(name).is_none() { fail Error.Broken("it has more than ${calc.MAX_TABS} sheets") }
+        d.load_sheet(tabs, calc.Sheet {})
+        tabs += 1
+    }
+    if tabs == 0 { fail Error.Broken("it has no sheets") }
+    let tab: u32 = 0
+    while r.next()? is .Some(t) {
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        match r.name(t) {
+            "document-content" | "body" | "spreadsheet" => {}
+            "automatic-styles" => { sort_styles(r.node(t, 0)?, mut named, mut codes); read_looks(mut d, mut p, mut kit, named, codes) }
+            "content-validations" => for n in r.node(t, 0)?.kids { kit.rules.insert(n.attr("name"), rule_node(n)) }
+            "table" => {
+                if t.kind is .StartTag { read_table_part(mut d, mut p, mut r, mut kit, t, tab)? }
+                tab += 1
+            }
+            "database-ranges" => filters = r.node(t, 0)?.kids.clone()
+            "data-pilot-tables" => { let _ = r.node(t, 0)?; p.lose("Pivot tables, which keep their values") }
+            _ => if t.kind is .StartTag { let _ = r.node(t, 0)? }
+        }
+    }
+    if kit.old_rules { p.lose("Highlighting rules written into cell styles") }
+    if p.find("settings.xml").is_some() { read_frozen(mut d, p.tree("settings.xml")?) }
+    for n in filters { if n.flag("display-filter-buttons", false) { read_buttons(mut d, n) } }
+    finish(mut d, p)
+    d
+}
+
+/// The names of the tabs, in order. The names that formulas use come after the cells in the file, so
+/// this first pass picks them up too.
+priv fn tab_names(data: [u8], mut names: Map<str, str>) -> Vec<str> fails { Error } {
+    let r = Reader.new(data, "content.xml")
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    while r.next()? is .Some(t) {
+        match t.kind {
+            .StartTag | .EmptyTag => {
+                // Tables inside cells and charts are deeper.
+                if depth == 3 && t.named(r.scan.buffer(), "table") { out.push(r.attr(t, "name") ?? "Sheet") }
+                if t.named(r.scan.buffer(), "named-range") { names.insert(std.text.lower(r.attr(t, "name") ?? ""), plain_ref(r.attr(t, "cell-range-address") ?? "")) }
+                if t.kind is .StartTag { depth += 1 }
+            }
+            .EndTag => depth -= 1
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn sort_styles(n: Node, mut named: Map<str, Node>, mut codes: Map<str, Node>) {
+    for k in n.kids {
+        if k.name == "style" { named.insert("${k.attr("family")} ${k.attr("name")}", k.clone()) }
+        else if k.name == "default-style" { named.insert("${k.attr("family")} ", k.clone()) }
+        else if k.name.ends_with("-style") { codes.insert(k.attr("name"), k.clone()) }
+    }
+}
+
+priv fn read_looks(mut d: calc.Doc, mut p: Pack, mut kit: Kit, named: Map<str, Node>, codes: Map<str, Node>) {
+    let base = Node {}
+    if named.lookup("table-cell Default") is .Some(n) { base = n.clone() }
+    let fallback = if named.lookup("table-cell ") is .Some(n) { n.at("text-properties") } else { Node {} }
+    let normal = base.at("text-properties")
+    let size = text_size(normal) ?? text_size(fallback) ?? 10.0
+    let font = if normal.has("font-name") { normal.attr("font-name") } else { fallback.attr("font-name") }
+    let plain = calc.Style {}
+    dress(mut d.book, mut p, mut plain, base, size, font)
+    for e in named.entries() {
+        let name: str = e.0[(e.0.find(" ") ?? 0) + 1..].clone()
+        match e.1.attr("family") {
+            "table-column" => if length_of(e.1.at("table-column-properties").attr("column-width")) is .Some(w) { kit.sizes.insert("c $name", w.round().to_f32()) }
+            "table-row" => if length_of(e.1.at("table-row-properties").attr("row-height")) is .Some(h) { kit.sizes.insert("r $name", h.to_f32()) }
+            "table" => if e.1.at("table-properties").attr("display") == "false" { let _ = kit.hidden.insert(name) }
+            "table-cell" if !name.is_empty() => {
+                // A style adds to its parent, which adds to its own.
+                let chain: Vec<Node> = [e.1.clone()]
+                while chain.len() < 20 && named.lookup("table-cell ${chain[chain.len() - 1].attr("parent-style-name")}") is .Some(up) {
+                    if chain[chain.len() - 1].attr("parent-style-name").is_empty() { break }
+                    chain.push(up.clone())
+                }
+                let s = calc.Style {}
+                let code = "General"
+                for i in 0..chain.len() {
+                    let n = chain[chain.len() - 1 - i].clone()
+                    dress(mut d.book, mut p, mut s, n, size, font)
+                    if codes.lookup(n.attr("data-style-name")) is .Some(c) { code = code_from(c, codes) }
+                    if n.kids.any({ k => k.name == "map" }) { kit.old_rules = true }
+                }
+                apply_code(mut d.book, mut s, code)
+                // What the plain style says is how the app looks anyway.
+                if s.valign == plain.valign { s.valign = .Auto }
+                kit.styles.insert(name.clone(), s)
+                if e.1.has("display-name") { kit.styles.insert(e.1.attr("display-name"), s) }
+                kit.looks.insert(name, (d.book.look_of(s), d.book.is_dated(s)))
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn text_size(n: Node) -> Option<f64> {
+    let t = n.attr("font-size")
+    if t.ends_with("pt") { number_of(t[..t.len() - 2]) } else { .None }
+}
+
+/// A length such as `2.5cm` in points of 1/96 inch.
+priv fn length_of(t: str) -> Option<f64> {
+    if t.len() < 3 { return .None }
+    let x = number_of(t[..t.len() - 2])?
+    match t[t.len() - 2..].clone() {
+        "in" => .Some(x * 96.0), "cm" => .Some(x * 96.0 / 2.54), "mm" => .Some(x * 96.0 / 25.4)
+        "pt" => .Some(x * 96.0 / 72.0), "pc" => .Some(x * 16.0), "px" => .Some(x), _ => .None
+    }
+}
+
+priv fn hash_color(t: str) -> Option<u32> { if t.len() == 7 && t.starts_with("#") { hex_value(t[1..].clone()) } else { .None } }
+
+/// Puts what one style element says into a style.
+priv fn dress(mut book: calc.Book, mut p: Pack, mut s: calc.Style, n: Node, size: f64, font: str) {
+    let c = n.at("table-cell-properties")
+    if c.has("background-color") { s.fill = hash_color(c.attr("background-color")) }
+    for side in ["border", "border-top", "border-right", "border-bottom", "border-left"] {
+        if !c.has(side) { continue }
+        let line = border_color(mut p, c.attr(side))
+        if side == "border" || side == "border-top" { s.top = line }
+        if side == "border" || side == "border-right" { s.right = line }
+        if side == "border" || side == "border-bottom" { s.bottom = line }
+        if side == "border" || side == "border-left" { s.left = line }
+    }
+    for side in ["diagonal-bl-tr", "diagonal-tl-br"] { if c.has(side) && c.attr(side) != "none" { p.lose("Diagonal borders") } }
+    if c.has("wrap-option") { s.wrap = c.attr("wrap-option") == "wrap" }
+    match c.attr("vertical-align") {
+        "top" => { s.valign = .Top }, "middle" => { s.valign = .Middle }, "bottom" => { s.valign = .Bottom }
+        "automatic" => { s.valign = .Auto }
+        _ => {}
+    }
+    if (c.num("rotation-angle") ?? 0.0) != 0.0 { p.lose("Rotated text, which shows upright") }
+    match n.at("paragraph-properties").attr("text-align") {
+        "start" | "left" => { s.align = .Left }, "center" => { s.align = .Center }, "end" | "right" => { s.align = .Right }
+        "justify" => p.lose("Justified or repeated text")
+        _ => {}
+    }
+    if c.attr("text-align-source") == "value-type" { s.align = .Auto }
+    let t = n.at("text-properties")
+    if t.has("font-weight") { s.bold = t.attr("font-weight") == "bold" || (t.num("font-weight") ?? 0.0) >= 600.0 }
+    if t.has("font-style") { s.italic = t.attr("font-style") != "normal" }
+    if t.has("text-underline-style") { s.underline = t.attr("text-underline-style") != "none" }
+    if t.has("text-line-through-style") { s.strike = t.attr("text-line-through-style") != "none" }
+    if t.has("color") { s.ink = hash_color(t.attr("color")); if s.ink == .Some(0) { s.ink = .None } }
+    if t.flag("use-window-font-color", false) { s.ink = .None }
+    if text_size(t) is .Some(x) { s.size = if x == size { 0 } else { std.num.clamp(x.round(), 1.0, 400.0).to_u32() } }
+    if t.has("font-name") { s.font = if t.attr("font-name") == font { 0 } else { book.font_of(t.attr("font-name")) } }
+}
+
+/// The color in a border such as `0.74pt solid #808080`.
+priv fn border_color(mut p: Pack, t: str) -> Option<u32> {
+    if t.is_empty() || t == "none" || t == "hidden" { return .None }
+    let out: Option<u32> = .Some(0)
+    for word in t.split(" ") {
+        if hash_color(word) is .Some(c) { out = .Some(c) }
+        if (word.ends_with("pt") && (length_of(word) ?? 0.0) > 1.4) || word == "dashed" || word == "dotted" || word == "double" {
+            p.lose("Thick, double or dashed borders, which show as thin lines")
+        }
+    }
+    out
+}
+
+/// A number style as a format code. A style can hand some numbers to other styles, as the sections
+/// of a code do.
+priv fn code_from(n: Node, codes: Map<str, Node>) -> str {
+    let last = code_part(n)
+    let others: Vec<(str, str)> = []
+    for k in n.kids {
+        if k.name != "map" { continue }
+        if codes.lookup(k.attr("apply-style-name")) is .Some(m) { others.push((k.attr("condition").replace(" ", ""), code_part(m))) }
+    }
+    if others.len() == 1 && others[0].0 == "value()>=0" {
+        return if last == "-${others[0].1}" { others[0].1.clone() } else { "${others[0].1};$last" }
+    }
+    if others.len() == 2 && others[0].0 == "value()>0" && others[1].0 == "value()<0" { return "${others[0].1};${others[1].1};$last" }
+    if others.len() == 3 && n.name == "text-style" { return "${others[0].1};${others[1].1};${others[2].1};$last" }
+    last
+}
+
+priv fn code_part(n: Node) -> str {
+    if n.name == "boolean-style" { return "General" }
+    let out: str = ""
+    if n.at("text-properties").attr("color") == "#ff0000" { out.push("[Red]") }
+    for k in n.kids {
+        match k.name {
+            "number" => {
+                if !k.has("decimal-places") && !k.flag("grouping", false) && (k.num("min-integer-digits") ?? 1.0) <= 1.0 { out.push("General"); continue }
+                out.push(digits(k))
+            }
+            "scientific-number" => { out.push(digits(k)); out.push("E+"); out.push(repeated("0", k.num("min-exponent-digits") ?? 2.0)) }
+            "fraction" => { out.push("# "); out.push(repeated("?", k.num("min-numerator-digits") ?? 1.0)); out.push("/"); out.push(if k.has("denominator-value") { k.attr("denominator-value") } else { repeated("?", k.num("min-denominator-digits") ?? 1.0) }) }
+            "currency-symbol" => out.push("\"${k.text}\"")
+            "text" => out.push(literal(k.text))
+            "text-content" => out.push("@")
+            "year" => out.push(if k.attr("style") == "long" { "yyyy" } else { "yy" })
+            "month" => out.push(if k.flag("textual", false) { if k.attr("style") == "long" { "mmmm" } else { "mmm" } } else if k.attr("style") == "long" { "mm" } else { "m" })
+            "day" => out.push(if k.attr("style") == "long" { "dd" } else { "d" })
+            "day-of-week" => out.push(if k.attr("style") == "long" { "dddd" } else { "ddd" })
+            "hours" => {
+                let h = if k.attr("style") == "long" { "hh" } else { "h" }
+                out.push(if n.attr("truncate-on-overflow") == "false" { "[$h]" } else { h })
+            }
+            "minutes" => out.push(if k.attr("style") == "long" { "mm" } else { "m" })
+            "seconds" => { out.push(if k.attr("style") == "long" { "ss" } else { "s" }); if (k.num("decimal-places") ?? 0.0) > 0.0 { out.push("."); out.push(repeated("0", k.num("decimal-places") ?? 0.0)) } }
+            "am-pm" => out.push("AM/PM")
+            _ => {}
+        }
+    }
+    if out.is_empty() { "General" } else { out }
+}
+
+priv fn repeated(t: str, n: f64) -> str {
+    let out: str = ""
+    for _i in 0..std.num.clamp(n, 0.0, 30.0).to_u64() { out.push(t) }
+    out
+}
+
+priv fn digits(k: Node) -> str {
+    let whole = std.num.clamp(k.num("min-integer-digits") ?? 0.0, 0.0, 30.0)
+    let out: str = if k.flag("grouping", false) { if whole > 0.0 { "#,##0" } else { "#,###" } } else if whole > 0.0 { repeated("0", whole) } else { "#" }
+    let places = std.num.clamp(k.num("decimal-places") ?? 0.0, 0.0, 30.0)
+    if places > 0.0 {
+        let sure = std.num.clamp(k.num("min-decimal-places") ?? places, 0.0, places)
+        out.push(".")
+        out.push(repeated("0", sure))
+        out.push(repeated("#", places - sure))
+    }
+    out
+}
+
+/// Text in a format code: quoted, unless each character stands for itself.
+priv fn literal(t: str) -> str {
+    let plain = true
+    for i in 0..t.len() { let b = t.byte(i); if !(b == ' ' || b == '-' || b == '/' || b == ':' || b == ',' || b == '(' || b == ')' || b == '%' || b == '.') { plain = false } }
+    if plain { t.clone() } else { "\"${t.replace("\"", "")}\"" }
+}
+
+/// Reads one tab, up to its end tag.
+priv fn read_table_part(mut d: calc.Doc, mut p: Pack, mut r: Reader, mut kit: Kit, tag: xml.Token, tab: u32) fails { Error } {
+    if kit.hidden.contains(r.attr(tag, "style-name") ?? "") { p.lose("Hidden sheets, which show as ordinary tabs") }
+    if r.attr(tag, "protected") == .Some("true") { p.lose("Sheet protection") }
+    let s = calc.Sheet {}
+    let cols: Vec<Stretch> = []
+    let rows: Vec<Stretch> = []
+    let (col, row): (u64, u64) = (0, 0)
+    // Places that use an input rule, by its name.
+    let ruled: Map<str, Vec<calc.Area>> = Map.new()
+    let frames: Vec<(Node, calc.Pos)> = []
+    let marks: Vec<Node> = []
+    let depth: u64 = 1
+    while r.next()? is .Some(t) {
+        if t.kind is .EndTag { depth -= 1; if depth == 0 { break }; continue }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        match r.name(t) {
+            "table-column" => {
+                let n = r.node(t, 0)?
+                let count = std.num.clamp(n.num("number-columns-repeated") ?? 1.0, 1.0, 16384.0).to_u64()
+                count = std.num.min(count, calc.MAX_COLS - std.num.min(col, calc.MAX_COLS))
+                let look = if kit.looks.lookup(n.attr("default-cell-style-name")) is .Some(l) { l.0 } else { 0 }
+                if look != 0 { for c in col..col + count { s.col_looks.push((c.to_u32(), look)) } }
+                cols.push(Stretch { from: col.to_u32(), count: count.to_u32(), size: kit.sizes.lookup("c ${n.attr("style-name")}") ?? 64.0, hidden: n.has("visibility") && n.attr("visibility") != "visible" })
+                col += count
+            }
+            "table-row" => {
+                let count = std.num.clamp(number_of(r.attr(t, "number-rows-repeated") ?? "1") ?? 1.0, 1.0, 1048576.0).to_u64()
+                let seen = r.attr(t, "visibility") ?? "visible"
+                let size = kit.sizes.lookup("r ${r.attr(t, "style-name") ?? ""}") ?? 20.0
+                if row < calc.MAX_ROWS {
+                    count = std.num.min(count, calc.MAX_ROWS - row)
+                    rows.push(Stretch { from: row.to_u32(), count: count.to_u32(), size, hidden: seen != "visible" })
+                }
+                if t.kind is .StartTag { read_row(mut d, mut p, mut r, kit, mut s, mut ruled, mut frames, tab, row, count)? }
+                row += count
+            }
+            // These only hold rows and columns.
+            "table-header-rows" | "table-rows" | "table-header-columns" | "table-columns" => if t.kind is .StartTag { depth += 1 }
+            "table-row-group" | "table-column-group" => { p.lose("Grouped rows or columns, which show ungrouped"); if t.kind is .StartTag { depth += 1 } }
+            "conditional-formats" => { kit.old_rules = false; marks = r.node(t, 0)?.kids.clone() }
+            "shapes" => for k in r.node(t, 0)?.kids { frames.push((k.clone(), calc.Pos.on(tab, 0, 0))) }
+            _ => if t.kind is .StartTag { let _ = r.node(t, 0)? }
+        }
+    }
+    s.cols.normal = usual(cols, 64.0)
+    s.rows.normal = usual(rows, 20.0)
+    s.cols.put(lines_of(cols, s.cols.normal))
+    s.rows.put(lines_of(rows, s.rows.normal))
+    for e in ruled.entries() {
+        if kit.rules.lookup(e.0) is .Some(rule) {
+            let n = rule.clone()
+            let places: str = ""
+            for a in joined_down(e.1) { if !places.is_empty() { places.push(" ") }; places.push(d.area_text(a, tab)) }
+            n.attrs.push(("sqref", places))
+            read_validation(d, mut p, mut s, n, tab)
+        }
+    }
+    for m in marks { read_mark_group(d, mut p, mut s, kit, m, tab) }
+    d.load_sheet(tab, s)
+    for f in frames { read_frame(mut d, mut p, f.0, f.1, tab)? }
+}
+
+/// The size most rows or columns have.
+priv fn usual(runs: Vec<Stretch>, otherwise: f32) -> f32 {
+    let (best, size): (u32, f32) = (0, otherwise)
+    for r in runs { if r.count > best && !r.hidden { best = r.count; size = r.size } }
+    size
+}
+
+priv fn lines_of(runs: Vec<Stretch>, normal: f32) -> Vec<calc.Line> {
+    let out: Vec<calc.Line> = []
+    for r in runs {
+        if !r.hidden && (r.size - normal).abs() < 0.01 { continue }
+        for i in 0..r.count { out.push(calc.Line { ix: r.from + i, size: if (r.size - normal).abs() < 0.01 { 0.0 } else { r.size }, hidden: r.hidden }) }
+    }
+    out
+}
+
+/// Single cells below each other as one area.
+priv fn joined_down(list: Vec<calc.Area>) -> Vec<calc.Area> {
+    let all = list.clone()
+    all.sort_by { a, b => if a.c0 != b.c0 { a.c0.cmp(b.c0) } else if a.c1 != b.c1 { a.c1.cmp(b.c1) } else { a.r0.cmp(b.r0) } }
+    let out: Vec<calc.Area> = []
+    for a in all {
+        let n = out.len()
+        if n > 0 && out[n - 1].c0 == a.c0 && out[n - 1].c1 == a.c1 && out[n - 1].r1 + 1 >= a.r0 { out[n - 1].r1 = std.num.max(out[n - 1].r1, a.r1) } else { out.push(a) }
+    }
+    out
+}
+
+/// What a cell element holds.
+priv struct Held { text: str = "", any: bool = false }
+
+/// Reads a row's cells, up to its end tag, and puts them in `count` rows.
+priv fn read_row(
+    mut d: calc.Doc, mut p: Pack, mut r: Reader, kit: Kit, mut s: calc.Sheet, mut ruled: Map<str, Vec<calc.Area>>, mut frames: Vec<(Node, calc.Pos)>
+    tab: u32, row: u64, count: u64,
+) fails { Error } {
+    let col: u64 = 0
+    while r.next()? is .Some(t) {
+        if t.kind is .EndTag { break }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        let covered = t.named(r.scan.buffer(), "covered-table-cell")
+        if !covered && !t.named(r.scan.buffer(), "table-cell") { if t.kind is .StartTag { let _ = r.node(t, 0)? }; continue }
+        let n = Node {}
+        let it = t.attrs(r.scan.buffer())
+        while it.next(r.scan.buffer()) is .Some(a) { n.attrs.push((std.text.from_utf8_lossy(a.local(r.scan.buffer())), a.value(r.scan.buffer()))) }
+        let wide = std.num.clamp(n.num("number-columns-repeated") ?? 1.0, 1.0, 16384.0).to_u64()
+        let at = calc.Pos.on(tab, std.num.min(row, calc.MAX_ROWS - 1).to_u32(), std.num.min(col, calc.MAX_COLS - 1).to_u32())
+        let held = if t.kind is .StartTag { read_held(mut p, mut r, mut frames, at)? } else { Held {} }
+        let from = col
+        col += wide
+        if from >= calc.MAX_COLS || row >= calc.MAX_ROWS { continue }
+        wide = std.num.min(wide, calc.MAX_COLS - from)
+        let (look, dated): (u32, bool) = if kit.looks.lookup(n.attr("style-name")) is .Some(l) { (l.0, l.1) } else { (0, false) }
+        let rule = n.attr("content-validation-name")
+        let kind = n.attr("value-type")
+        let formula = n.attr("formula")
+        let empty = kind.is_empty() && formula.is_empty() && !held.any
+        // The rest of a sheet comes as one huge stretch of blank cells.
+        let much = wide * count > 200_000
+        if !rule.is_empty() {
+            let list: Vec<calc.Area> = if ruled.lookup(rule) is .Some(known) { known.clone() } else { [] }
+            list.push(calc.Area.of(at, calc.Pos.new(at.row + (count - 1).to_u32(), at.col + (wide - 1).to_u32())))
+            ruled.insert(rule, list)
+        }
+        let across = n.num("number-columns-spanned") ?? 1.0
+        let down = n.num("number-rows-spanned") ?? 1.0
+        if across * down > 1.0 && across >= 1.0 && down >= 1.0 {
+            let end = calc.Pos.on(tab, (at.row.to_f64() + down - 1.0).min(1048575.0).to_u32(), (at.local_col().to_f64() + across - 1.0).min(16383.0).to_u32())
+            s.merges.push(calc.Area.of(at, end))
+        }
+        if (empty && look == 0) || (empty && much) { continue }
+        if much { fail Error.Broken("it repeats one cell too many times") }
+        let value: calc.Value = match kind {
+            "float" | "currency" | "percentage" => .Num(n.num("value") ?? 0.0)
+            "boolean" => .Bool(n.attr("boolean-value") == "true")
+            "date" => if day_of(n.attr("date-value")) is .Some(x) { .Num(x) } else { .Text(held.text.clone()) }
+            "time" => if span_of(n.attr("time-value")) is .Some(x) { .Num(x) } else { .Text(held.text.clone()) }
+            "string" => .Text(if n.has("string-value") { n.attr("string-value") } else { held.text.clone() })
+            _ => if held.text.is_empty() { .Empty } else { .Text(held.text.clone()) }
+        }
+        // Errors come as text next to a formula.
+        if !formula.is_empty() && value is .Text(t) && t.starts_with("#") { value = .Err(error_named(t)) }
+        let src = if formula.is_empty() { "" } else { plain_formula(formula, p.names) }
+        if src == "=TRUE()" || src == "=FALSE()" { value = .Bool(src == "=TRUE()"); src = "" }
+        // A date typed without a style of its own still shows as one.
+        if (kind == "date" || kind == "time") && !dated && value is .Num(_) {
+            let base = kit.styles.lookup(n.attr("style-name")) ?? calc.Style {}
+            look = d.book.look_of(calc.Style { format: if kind == "time" { .Time } else if n.attr("date-value").contains("T") { .DateTime } else { .Date }, ..base })
+        }
+        for i in 0..count {
+            for j in 0..wide {
+                let pos = calc.Pos.new(at.row + i.to_u32(), at.col + j.to_u32())
+                if look != 0 { d.book.set_look(pos, look) }
+                if covered { continue }
+                if !src.is_empty() {
+                    if !d.book.put_imported(pos, calc.copied(src, at, pos), value) { note_missing(mut p, src) }
+                    continue
+                }
+                match value {
+                    .Num(x) => d.book.put(pos, .Num(x))
+                    .Bool(b) => d.book.put(pos, .Bool(b))
+                    .Text(t) => if !t.is_empty() { d.book.put(pos, .Text(t.clone())) }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// Reads what is inside a cell, up to its end tag.
+priv fn read_held(mut p: Pack, mut r: Reader, mut frames: Vec<(Node, calc.Pos)>, at: calc.Pos) -> Held fails { Error } {
+    let out = Held {}
+    while r.next()? is .Some(t) {
+        if t.kind is .EndTag { break }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        match r.name(t) {
+            "p" => {
+                if out.any { out.text.push("\n") }
+                out.any = true
+                if t.kind is .StartTag { read_line(mut p, mut r, mut out.text)? }
+            }
+            "annotation" => { let _ = r.node(t, 0)?; p.lose("Comments") }
+            "frame" => frames.push((r.node(t, 0)?, at))
+            "detective" => { let _ = r.node(t, 0)? }
+            _ => { let _ = r.node(t, 0)?; p.lose("Shapes and other drawings") }
+        }
+    }
+    out
+}
+
+/// Reads a line of text, up to its end tag.
+priv fn read_line(mut p: Pack, mut r: Reader, mut out: str) fails { Error } {
+    let depth: u64 = 1
+    while r.next()? is .Some(t) {
+        match t.kind {
+            .EndTag => { depth -= 1; if depth == 0 { break } }
+            .StartTag | .EmptyTag => {
+                match r.name(t) {
+                    "s" => { for _i in 0..std.num.clamp(number_of(r.attr(t, "c") ?? "1") ?? 1.0, 0.0, 10000.0).to_u64() { out.push(" ") } }
+                    "tab" => out.push("\t")
+                    "line-break" => out.push("\n")
+                    "span" => p.lose("Mixed formatting inside a cell's text")
+                    "a" => p.lose("Links on cells")
+                    _ => {}
+                }
+                if t.kind is .StartTag { depth += 1 }
+            }
+            .Text => { let b = std.bytes.Bytes.new(); xml.decode_into(t.content(r.scan.buffer()), mut b); out.push(b.into_str_lossy()) }
+            .Cdata => out.push(std.text.from_utf8_lossy(t.content(r.scan.buffer())))
+            _ => {}
+        }
+    }
+}
+
+/// The serial number of `2026-12-26` or `2026-12-26T14:30:00`.
+fn day_of(t: str) -> Option<f64> {
+    let cut = t.find("T") ?? t.len()
+    let parts = t[..cut].clone().split("-")
+    if parts.len() != 3 { return .None }
+    let day = calc.date_serial(number_of(parts[0])?.to_i64(), number_of(parts[1])?.to_i64(), number_of(parts[2])?.to_i64()).to_f64()
+    if cut == t.len() { return .Some(day) }
+    let clock = t[cut + 1..].clone().split(":")
+    let part: f64 = 0.0
+    let units: [f64; 3] = [24.0, 1440.0, 86400.0]
+    for i in 0..clock.len() { if i < 3 { part += number_of(clock[i].replace("Z", ""))? / units[i] } }
+    .Some(day + part)
+}
+
+/// The fraction of a day in `PT14H30M00S`.
+fn span_of(t: str) -> Option<f64> {
+    let out: f64 = 0.0
+    let number: str = ""
+    let clock = false
+    for ch in t.chars() {
+        let c: u32 = ch
+        if (c >= '0' && c <= '9') || c == '.' { number.push_scalar(ch); continue }
+        if c == 'T' { clock = true }
+        let x = if number.is_empty() { 0.0 } else { number_of(number)? }
+        number = ""
+        if c == 'D' { out += x }
+        if c == 'H' { out += x / 24.0 }
+        if c == 'M' && clock { out += x / 1440.0 }
+        if c == 'S' { out += x / 86400.0 }
+    }
+    .Some(if t.starts_with("-") { -out } else { out })
+}
+
+/// `of:=SUM([.A1:.B2];[$Other.C3])` as `=SUM(A1:B2,Other!C3)`.
+fn plain_formula(src: str, names: Map<str, str>) -> str {
+    let start = src.find("=") ?? 0
+    let s: str = src[std.num.min(start + 1, src.len())..].clone()
+    if src.starts_with("msoxl:") { return from_file(s, names) }
+    let out: str = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '"' {
+            i += 1
+            while i < s.len() && s.byte(i) != '"' { i += 1 }
+            i = std.num.min(i + 1, s.len())
+            continue
+        }
+        if b == '[' {
+            out.push(s[from..i])
+            let end = i + 1
+            let quoted = false
+            while end < s.len() && (quoted || s.byte(end) != ']') { if s.byte(end) == '\'' { quoted = !quoted }; end += 1 }
+            out.push(plain_ref(s[i + 1..end].clone()))
+            i = std.num.min(end + 1, s.len())
+            from = i
+            continue
+        }
+        if b == ';' { out.push(s[from..i]); out.push(","); from = i + 1 }
+        i += 1
+    }
+    out.push(s[from..])
+    let plain = map_words(out, { word, next =>
+        if next == '(' { for prefix in ["COM.MICROSOFT.", "ORG.LIBREOFFICE.", "ORG.OPENOFFICE.", "LEGACY."] { if word.starts_with(prefix) { return .Some(word[prefix.len()..].clone()) } } }
+        .None
+    })
+    from_file(plain, names)
+}
+
+/// `$Sheet.$A1:.B2` as `Sheet!$A1:B2`.
+fn plain_ref(t: str) -> str {
+    let ends: Vec<str> = []
+    let sheet: str = ""
+    let quoted = false
+    let (from, dot): (u64, Option<u64>) = (0, .None)
+    for i in 0..t.len() + 1 {
+        let b: u8 = if i < t.len() { t.byte(i) } else { ':' }
+        if b == '\'' { quoted = !quoted }
+        if quoted && i < t.len() { continue }
+        if b == '.' { dot = .Some(i) }
+        if b == ':' {
+            let cut = dot ?? from
+            if ends.is_empty() && cut > from { sheet = t[from..cut].clone() }
+            ends.push(t[if dot.is_some() { cut + 1 } else { cut }..i].clone())
+            from = i + 1
+            dot = .None
+        }
+    }
+    if sheet.starts_with("$$") { sheet = sheet[1..].clone() }
+    let cells = joined(ends, ":")
+    if cells.contains("#REF!") { return "#REF!" }
+    if sheet.is_empty() { cells } else { "$sheet!$cells" }
+}
+
+/// An input rule in the shape Excel writes it.
+priv fn rule_node(n: Node) -> Node {
+    let out = Node { attrs: [("error", n.at("error-message/p").text)] }
+    let rule = n.attr("condition")
+    rule = rule[(rule.find(":") ?? 0)..].clone()
+    if rule.starts_with(":") { rule = rule[1..].clone() }
+    if args_of(rule, "cell-content-is-in-list(") is .Some(items) {
+        out.attrs.push(("type", "list"))
+        let list = joined(items, ",")
+        if items.len() == 1 && items[0].starts_with("[") { list = plain_ref(items[0][1..items[0].len() - 1].clone()) } else { list = "\"${list.replace("\"", "")}\"" }
+        out.kids.push(Node { name: "formula1", text: list })
+        return out
+    }
+    out.attrs.push(("type", if rule.contains("is-whole-number") { "whole" } else if rule.contains("is-decimal-number") { "decimal" } else if rule.contains("is-date") { "date" } else if rule.is_empty() { "none" } else { "other" }))
+    if args_of(rule, "cell-content-is-between(") is .Some(two) && two.len() == 2 {
+        out.kids.push(Node { name: "formula1", text: two[0].clone() })
+        out.kids.push(Node { name: "formula2", text: two[1].clone() })
+        return out
+    }
+    for item in [("cell-content()>=", "greaterThanOrEqual"), ("cell-content()<=", "lessThanOrEqual"), ("cell-content()>", "greaterThan"), ("cell-content()<", "lessThan")] {
+        if (try rule.find(item.0)) is .Ok(i) {
+            out.attrs.push(("operator", item.1.clone()))
+            out.kids.push(Node { name: "formula1", text: rule[i + item.0.len()..].clone() })
+            break
+        }
+    }
+    out
+}
+
+/// The arguments of `name` in a rule, split at commas and semicolons outside quotes.
+priv fn args_of(rule: str, name: str) -> Option<Vec<str>> {
+    let start = (rule.find(name) ?? return .None) + name.len()
+    let out: Vec<str> = []
+    let (from, quoted) = (start, false)
+    for i in start..rule.len() {
+        let b = rule.byte(i)
+        if b == '"' { quoted = !quoted }
+        if quoted { continue }
+        if b == ',' || b == ';' || b == ')' { out.push(rule[from..i].trim().clone()); from = i + 1 }
+        if b == ')' { break }
+    }
+    .Some(out)
+}
+
+/// A list of places, split at the spaces outside sheet names.
+priv fn places_of(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, quoted): (u64, bool) = (0, false)
+    for i in 0..t.len() + 1 {
+        if i < t.len() && t.byte(i) == '\'' { quoted = !quoted }
+        if i < t.len() && (quoted || t.byte(i) != ' ') { continue }
+        if i > from { out.push(t[from..i].clone()) }
+        from = i + 1
+    }
+    out
+}
+
+/// Reads the highlights that share an area. The first that fits a cell wins.
+priv fn read_mark_group(d: calc.Doc, mut p: Pack, mut s: calc.Sheet, kit: Kit, group: Node, tab: u32) {
+    let places: str = ""
+    for t in places_of(group.attr("target-range-address")) {
+        let Some(a) = d.area_from(plain_ref(t), tab) else { continue }
+        if !places.is_empty() { places.push(" ") }
+        places.push(d.area_text(a, tab))
+    }
+    for k in 0..group.kids.len() {
+        let n = group.kids[group.kids.len() - 1 - k].clone()
+        let out = Node { attrs: [("sqref", places.clone())] }
+        if n.name == "color-scale" {
+            let scale = Node { name: "colorScale" }
+            for e in n.kids { scale.kids.push(Node { name: "color", attrs: [("rgb", e.attr("color").replace("#", ""))] }) }
+            out.attrs.push(("type", "colorScale"))
+            out.kids.push(scale)
+        } else if n.name == "condition" {
+            let v = n.attr("value")
+            if args_of(v, "contains-text(") is .Some(a) && a.len() == 1 && !v.starts_with("not-") {
+                out.attrs.push(("type", "containsText"))
+                out.attrs.push(("text", a[0].replace("\"", "")))
+            } else if v.starts_with("formula-is(LEN(TRIM(") && v.ends_with("=0)") { out.attrs.push(("type", "containsBlanks")) }
+            else if v.starts_with("formula-is(LEN(TRIM(") && v.ends_with(">0)") { out.attrs.push(("type", "notContainsBlanks")) }
+            else if v == "duplicate" { out.attrs.push(("type", "duplicateValues")) }
+            else if args_of(v, "between(") is .Some(a) && a.len() == 2 && !v.starts_with("not-") {
+                out.attrs.push(("type", "cellIs"))
+                out.attrs.push(("operator", "between"))
+                for t in a { out.kids.push(Node { name: "formula", text: t.clone() }) }
+            } else {
+                for item in [(">=", "greaterThanOrEqual"), ("<=", "lessThanOrEqual"), ("!=", "notEqual"), (">", "greaterThan"), ("<", "lessThan"), ("=", "equal")] {
+                    if v.starts_with(item.0) {
+                        out.attrs.push(("type", "cellIs"))
+                        out.attrs.push(("operator", item.1.clone()))
+                        out.kids.push(Node { name: "formula", text: v[item.0.len()..].clone() })
+                        break
+                    }
+                }
+            }
+            p.marks = [kit.styles.lookup(n.attr("apply-style-name")) ?? calc.Style {}]
+            out.attrs.push(("dxfId", "0"))
+        }
+        read_mark(d, mut p, mut s, out, tab)
+    }
+}
+
+/// The tabs' frozen rows and columns, which are kept with the window's settings.
+priv fn read_frozen(mut d: calc.Doc, n: Node) {
+    for k in n.kids {
+        if k.name == "config-item-map-named" && k.attr("name") == "Tables" {
+            for e in k.kids {
+                let Some(tab) = d.book.tab_named(e.attr("name")) else { continue }
+                let s = d.layout(tab)
+                if setting(e, "HorizontalSplitMode") == 2.0 { s.frozen_cols = std.num.clamp(setting(e, "HorizontalSplitPosition"), 0.0, 1000.0).to_u32() }
+                if setting(e, "VerticalSplitMode") == 2.0 { s.frozen_rows = std.num.clamp(setting(e, "VerticalSplitPosition"), 0.0, 1000.0).to_u32() }
+                d.load_sheet(tab, s)
+            }
+        } else { read_frozen(mut d, k) }
+    }
+}
+
+priv fn setting(n: Node, name: str) -> f64 {
+    for i in n.kids { if i.attr("name") == name { return number_of(i.text) ?? 0.0 } }
+    0.0
+}
+
+/// A table with filter buttons.
+priv fn read_buttons(mut d: calc.Doc, n: Node) {
+    let place = plain_ref(n.attr("target-range-address"))
+    let Some(area) = d.area_from(place, 0) else { return }
+    let out = Node { attrs: [("ref", place)] }
+    let columns: Vec<Node> = []
+    gather_filters(n, mut columns)
+    out.kids = columns
+    read_filter(mut d, out, area.c0 / calc.MAX_COLS.to_u32())
+}
+
+/// The columns a filter looks at, in the shape Excel writes them.
+priv fn gather_filters(n: Node, mut out: Vec<Node>) {
+    for k in n.kids {
+        if k.name == "filter-condition" {
+            let list = Node { name: if k.attr("operator") == "=" { "filters" } else { "customFilters" } }
+            let texts: Vec<str> = []
+            for i in k.kids { if i.name == "filter-set-item" { texts.push(i.attr("value")) } }
+            if texts.is_empty() { texts.push(k.attr("value")) }
+            for t in texts { if t.is_empty() { list.attrs.push(("blank", "1")) } else { list.kids.push(Node { name: "filter", attrs: [("val", t.clone())] }) } }
+            out.push(Node { name: "filterColumn", attrs: [("colId", k.attr("field-number"))], kids: [list] })
+        } else { gather_filters(k, mut out) }
+    }
+}
+
+/// A drawing. Its place counts from its cell, or from the first cell for one that hangs on the page.
+priv fn read_frame(mut d: calc.Doc, mut p: Pack, n: Node, at: calc.Pos, tab: u32) fails { Error } {
+    let object = n.at("object")
+    if n.name != "frame" || object.name.is_empty() { p.lose(if n.kid("image").is_some() { "Pictures" } else { "Shapes and other drawings" }); return }
+    let href = object.attr("href")
+    let path: str = "${(if href.starts_with("./") { href[2..].clone() } else { href })}/content.xml"
+    if p.find(path).is_none() { p.lose("Embedded objects"); return }
+    let root = p.tree(path)?
+    let Some(c) = read_ods_chart(d, mut p, root, tab) else { p.lose("Charts of other kinds"); return }
+    let s = d.layout(tab)
+    let x = s.cols.start(at.local_col()) + (length_of(n.attr("x")) ?? 0.0)
+    let y = s.rows.start(at.row) + (length_of(n.attr("y")) ?? 0.0)
+    s.charts.push(calc.Chart {
+        id: s.charts.len().to_u32() + 1, x: x.max(0.0), y: y.max(0.0)
+        w: std.num.clamp(length_of(n.attr("width")) ?? 480.0, 80.0, 5000.0), h: std.num.clamp(length_of(n.attr("height")) ?? 300.0, 60.0, 5000.0), ..c
+    })
+    d.load_sheet(tab, s)
+}
+
+priv fn read_ods_chart(d: calc.Doc, mut p: Pack, root: Node, tab: u32) -> Option<calc.Chart> {
+    let chart = root.at("body/chart/chart")
+    let plot = chart.at("plot-area")
+    // What the plot's own style says about direction and stacking.
+    let look = Node {}
+    for s in root.at("automatic-styles").kids { if s.attr("name") == plot.attr("style-name") { look = s.at("chart-properties") } }
+    let class = chart.attr("class")
+    let kind: calc.ChartKind = match class[(class.find(":") ?? return .None) + 1..].clone() {
+        "bar" => if look.flag("vertical", false) { .Bar } else { .Column }
+        "line" => .Line, "area" => .Area, "circle" | "ring" => .Pie, "scatter" => .Scatter
+        _ => return .None
+    }
+    if look.flag("three-dimensional", false) || class.ends_with("ring") { p.lose("3D and ring charts, which show as flat ones") }
+    let c = calc.Chart { id: 0, kind, title: whole_text(chart.at("title")), stacked: look.flag("stacked", false) || look.flag("percentage", false) }
+    for k in plot.kids {
+        if k.name == "axis" && k.kid("categories") is .Some(cat) { if c.labels.is_none() { c.labels = d.area_from(plain_ref(cat.attr("cell-range-address")), tab) } }
+        if k.name != "series" { continue }
+        if k.has("class") && k.attr("class") != class { p.lose("Charts that mix two kinds, which show only the first"); continue }
+        let Some(values) = d.area_from(plain_ref(k.attr("values-cell-range-address")), tab) else { p.lose("Chart series that don't come from cells"); continue }
+        c.series.push(calc.Series { name: k.attr("label-string").replace("\"", ""), name_at: d.area_from(plain_ref(k.attr("label-cell-address")), tab), values })
+        if kind is .Scatter && c.labels.is_none() { c.labels = d.area_from(plain_ref(k.at("domain").attr("cell-range-address")), tab) }
+    }
+    if c.series.is_empty() { .None } else { .Some(c) }
+}
+
+priv fn whole_text(n: Node) -> str {
+    let out = n.text.trim().clone()
+    for k in n.kids { out.push(whole_text(k)) }
+    out
+}

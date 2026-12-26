@@ -4,12 +4,11 @@ namespace redcell
 /// Left empty for macOS, which puts its close, minimize and zoom buttons over the window's top and
 /// lets the window be dragged by it.
 const TITLE_H: f32 = 32.0
-const MENU_H: f32 = 30.0
 const TOOL_H: f32 = 40.0
 const BAR_H: f32 = 32.0
 const TABS_H: f32 = 32.0
 /// Everything but the grid and the panel beside it.
-const FRAME_H: f32 = TITLE_H + MENU_H + TOOL_H + BAR_H + TABS_H
+const FRAME_H: f32 = TITLE_H + TOOL_H + BAR_H + TABS_H
 const PANEL_W: f32 = 270.0
 
 fn theme_of(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
@@ -25,7 +24,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         shortcuts(mut v)
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_title(s, mut v, c)
-            draw_menus(s, mut v, c)
             draw_tools(s, mut v, c, w)
             draw_bar(s, mut v, c)
             v.row("body", ui.Box { w: .Fill, h: .Fixed(std.num.max(h - FRAME_H, 0.0)) }) { mut v =>
@@ -57,7 +55,8 @@ priv fn draw_dialog(s: State, mut v: ui.View<Msg>, c: Colors, d: Dialog) {
                 for k in 0..d.buttons.len() {
                     // The main button comes last, at the right.
                     let i = d.buttons.len() - 1 - k
-                    ui.kit.button(mut v, "b$i", d.buttons[i].0, ui.kit.ButtonStyle { kind: if i == 0 { .Primary } else { .Secondary } }, theme_of(s.dark), d.buttons[i].1.clone())
+                    if i == 0 { main_button(mut v, c, "b$i", d.buttons[i].0, .Hug, d.buttons[i].1.clone()) }
+                    else { ui.kit.button(mut v, "b$i", d.buttons[i].0, ui.kit.ButtonStyle { kind: .Secondary }, theme_of(s.dark), d.buttons[i].1.clone()) }
                 }
             }
         }
@@ -87,7 +86,7 @@ priv fn flat(mut v: ui.View<Msg>, c: Colors, on: bool, face: u8, w: f32) -> ui.S
 }
 
 /// One toolbar button. `x` runs along the toolbar, so a menu knows where to hang.
-priv fn tool(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str, label: str, w: f32, on: bool, face: u8, move msg: Msg) {
+fn tool(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str, label: str, w: f32, on: bool, face: u8, move msg: Msg) {
     let st = flat(mut v, c, on, face, w)
     v.button_box(key, label, .Fixed(w), .Fixed(28.0), st, move msg)
     x += w + 2.0
@@ -116,13 +115,9 @@ priv fn draw_title(s: State, mut v: ui.View<Msg>, c: Colors) {
     }
 }
 
-priv const MENUS: [(MenuKind, str, f32); 6] = [(.File, "File", 44.0), (.Edit, "Edit", 44.0), (.Insert, "Insert", 54.0), (.FormatMenu, "Format", 60.0), (.Data, "Data", 48.0), (.View, "View", 48.0)]
-
-priv fn draw_menus(s: State, mut v: ui.View<Msg>, c: Colors) {
-    v.row("menubar", ui.Box { w: .Fill, h: .Fixed(MENU_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        let x: f32 = 8.0
-        for m in MENUS { tool(mut v, c, mut x, m.1, m.1, m.2, is_open(s, m.0), 0, .Menu(MenuAt { kind: m.0, x, y: TITLE_H + MENU_H - 2.0 })) }
-    }
+/// What VoiceOver calls a button that shows no words: text that is there but can't be seen.
+fn named(mut v: ui.View<Msg>, label: str) {
+    v.text_box("name", label, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x000000, 0.0)), font: ui.Font.sized(1.0, 0) }))
 }
 
 /// A toolbar button with a picture.
@@ -130,6 +125,7 @@ priv fn icon(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str, label: str, s
     let st = v.style(ui.Style { radius: 6.0, color: .Some(c.text), hover_bg: .Some(c.hover), bg: .Some(c.panel) })
     v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
+        named(mut v, label)
         v.system_symbol("icon", symbol, 18.0, 13.0, 1, .StyleInk)
     }
     x += 30.0
@@ -139,7 +135,7 @@ priv fn icon(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str, label: str, s
 priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors, w: f32) {
     let look = s.doc.style(s.cursor)
     let line = v.style(ui.Style { bg: .Some(c.panel) })
-    let y = TITLE_H + MENU_H + TOOL_H - 4.0
+    let y = TITLE_H + TOOL_H - 4.0
     v.row("tools", ui.Box { w: .Fill, h: .Fixed(TOOL_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: line }) { mut v =>
         let x: f32 = 8.0
         icon(mut v, c, mut x, "undo", "Undo", "arrow.counterclockwise", .Do(.Undo))
@@ -250,28 +246,41 @@ priv fn draw_note(s: State, mut v: ui.View<Msg>, c: Colors) {
 }
 
 /// A line of a menu. An empty label draws a divider.
-struct Item { label: str, hint: str = "", msg: Msg = .CloseMenu, on: bool = false, swatch: Option<u32> = .None }
+struct Item { label: str, hint: str = "", msg: Msg = .CloseMenu, on: bool = false, swatch: Option<u32> = .None, sub: Option<MenuKind> = .None }
 
-priv fn act(label: str, hint: str, cmd: Cmd) -> Item { Item { label: label.clone(), hint: hint.clone(), msg: .Do(cmd) } }
-priv fn gap() -> Item { Item { label: "" } }
+fn act(label: str, hint: str, cmd: Cmd) -> Item { Item { label: label.clone(), hint: hint.clone(), msg: .Do(cmd) } }
+/// The button a panel or question is there for. As tall as the library's own buttons beside it.
+fn main_button(mut v: ui.View<Msg>, c: Colors, key: str, label: str, w: ui.Sizing, move msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: 6.0, pad: ui.Insets.xy(12.0, 6.0), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ui.Color.from_rgb(0xffffff, 1.0))
+        bg: .Some(ui.Color.from_rgb(ACCENT, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0xb00e28, 1.0)), pressed_bg: .Some(ui.Color.from_rgb(0x960c22, 1.0))
+    })
+    v.button_box(key, label, w, .Fixed(32.0), st, move msg)
+}
+
+/// A menu inside a menu. Only the menu bar has these.
+priv fn under(label: str, sub: MenuKind) -> Item { Item { label: label.clone(), sub: .Some(sub) } }
+fn gap() -> Item { Item { label: "" } }
 
 const PALETTE: [(str, u32); 14] = [
     ("Red", 0xe5484d), ("Orange", 0xf28c28), ("Yellow", 0xf5d547), ("Green", 0x46a758), ("Teal", 0x12a594), ("Blue", 0x3b82f6), ("Purple", 0x8e4ec6),
     ("Light red", 0xfbd5d5), ("Light orange", 0xfde3c5), ("Light yellow", 0xfdf3c0), ("Light green", 0xd3efd8), ("Light teal", 0xcdeee9), ("Light blue", 0xd5e5fd), ("Light purple", 0xe9d8f5),
 ]
 
-priv fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
+fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
     let look = s.doc.style(s.cursor)
     match k {
         .File => [
             act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), gap()
             act("Save", "\u{2318}S", .Save), act("Save as\u{2026}", "\u{21E7}\u{2318}S", .SaveAs), gap()
-            act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "\u{2318}P", .Export(4))
+            act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "", .Export(4)), gap()
+            act("Print\u{2026}", "\u{2318}P", .Print)
         ]
         .Edit => [
-            act("Undo", "\u{2318}Z", .Undo), act("Redo", "\u{21E7}\u{2318}Z", .Redo), gap()
-            act("Cut", "\u{2318}X", .Cut), act("Copy", "\u{2318}C", .Copy), act("Paste", "\u{2318}V", .Paste), act("Paste values", "\u{21E7}\u{2318}V", .PasteValues), act("Paste styles", "", .PasteStyles), gap()
-            act("Clear content", "\u{232B}", .Clear), act("Clear content and style", "", .ClearAll), act("Select all", "\u{2318}A", .SelectAll), act("Find and replace", "\u{2318}F", .Find)
+            // The window library puts Undo, Redo, Cut, Copy, Paste and Select All above these.
+            act("Paste values", "\u{21E7}\u{2318}V", .PasteValues), act("Paste styles", "", .PasteStyles), gap()
+            act("Clear content", "\u{232B}", .Clear), act("Clear content and style", "", .ClearAll), gap()
+            act("Find and replace", "\u{2318}F", .Find)
         ]
         .Insert => [
             act("Row above", "", .RowAbove), act("Row below", "", .RowBelow), act("Column before", "", .ColBefore), act("Column after", "", .ColAfter), act("Sheet", "\u{2318}T", .NewTab), gap()
@@ -290,9 +299,9 @@ priv fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         ]
         .FormatMenu => [
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
-            Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
+            Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
             act("More decimals", "\u{2318}]", .MoreDecimals), act("Fewer decimals", "\u{2318}[", .FewerDecimals), gap()
-            act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge), gap()
+            under("Number", .Format), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight))
         ]
         .Format => [
@@ -328,7 +337,7 @@ priv fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .Align => [
             Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
             Item { on: look.align is .Center, ..act("Center", "", .Align(.Center)) }, Item { on: look.align is .Right, ..act("Right", "", .Align(.Right)) }, gap()
-            Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
+            Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
             act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge)
         ]
         .Cell => {
@@ -416,7 +425,6 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
 priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let field = field_style(mut v, c)
     let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .None => "" }
     v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
@@ -424,25 +432,33 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
             v.space()
             tool(mut v, c, mut 0.0, "close", "\u{2715}", 24.0, false, 0, .Do(.Panel(.None)))
         }
-        match s.panel {
-            .Find => {
-                v.field("find", "Find", s.find.text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field }, { move t => .FindText(t) })
-                v.on_key(.Enter, ui.Mods {}, .FindNext)
-                v.field("with", "Replace with", s.with, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field }, { move t => .WithText(t) })
-                tick(mut v, c, "case", "Match case", s.find.match_case, .FindCase)
-                let st = ui.kit.ButtonStyle { fill: true }
-                ui.kit.button(mut v, "next", "Find next", st, theme_of(s.dark), .FindNext)
-                ui.kit.button(mut v, "one", "Replace", st, theme_of(s.dark), .ReplaceOne)
-                ui.kit.button(mut v, "all", "Replace all", st, theme_of(s.dark), .ReplaceAll)
+        v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            match s.panel {
+                .Find => draw_find_panel(s, mut v, c)
+                .Highlight => draw_highlight_panel(s, mut v, c)
+                .Input => draw_input_panel(s, mut v, c)
+                .Pivot => draw_pivot_panel(s, mut v, c)
+                .Chart => draw_chart_panel(s, mut v, c)
+                .None => {}
             }
-            .Chart => draw_chart_panel(s, mut v, c)
-            _ => {}
         }
     }
 }
 
-fn field_style(mut v: ui.View<Msg>, c: Colors) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
+priv fn draw_find_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    v.field("find", "Find", s.find.text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.find.text) }, { move t => .FindText(t) })
+    v.on_key(.Enter, ui.Mods {}, .FindNext)
+    v.field("with", "Replace with", s.with, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.with) }, { move t => .WithText(t) })
+    tick(mut v, c, "case", "Match case", s.find.match_case, .FindCase)
+    let st = ui.kit.ButtonStyle { fill: true }
+    ui.kit.button(mut v, "next", "Find next", st, theme_of(s.dark), .FindNext)
+    ui.kit.button(mut v, "one", "Replace", st, theme_of(s.dark), .ReplaceOne)
+    ui.kit.button(mut v, "all", "Replace all", st, theme_of(s.dark), .ReplaceAll)
+}
+
+/// An empty field shows what belongs in it, in a quieter colour.
+fn field_style(mut v: ui.View<Msg>, c: Colors, text: str) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(if text.is_empty() { c.muted } else { c.text }), bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
 }
 
 /// A box to tick, with its label.
@@ -451,11 +467,10 @@ fn tick(mut v: ui.View<Msg>, c: Colors, key: str, label: str, on: bool, move msg
     v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row }) { mut v =>
         v.on_click(move msg)
         v.describe_switch(on)
-        let box = v.style(ui.Style {
-            radius: 4.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.muted }), bg: .Some(if on { c.accent } else { c.page })
-            color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center)
-        })
-        v.text_box("box", if on { "\u{2713}" } else { "" }, .Fixed(16.0), .Fixed(16.0), box)
+        let box = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(if on { c.accent } else { c.muted }), bg: .Some(if on { c.accent } else { c.page }) })
+        v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, style: box }) { mut v =>
+            if on { v.text_box("mark", "\u{2713}", .Fill, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center) })) }
+        }
         v.text("label", label, ui.StyleId.none())
     }
 }

@@ -1,0 +1,742 @@
+/// The rest of the function library: conditions, lookups, statistics, money, dates and text.
+namespace calc
+
+/// `call` for the functions that are not in `eval.blood`. `step` is the call's place in its formula.
+priv fn call_more(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fails { Error } {
+    let n = args.len
+    match func {
+        .CountIfs => {
+            let hits: f64 = 0.0
+            let beyond = each_match(s, args, 0) { _p => hits += 1.0 }?
+            .Num(hits + beyond)
+        }
+        .SumIfs | .AverageIfs | .MaxIfs | .MinIfs => {
+            let from = need_area(args[0])?
+            let (sum, count, low, high): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+            let bad: Option<Error> = .None
+            let _ = each_match(s, args, 1) { p =>
+                match s.value(Pos.new(from.r0 + p.row, from.c0 + p.col)) {
+                    .Num(x) => {
+                        if count == 0.0 || x < low { low = x }
+                        if count == 0.0 || x > high { high = x }
+                        sum += x
+                        count += 1.0
+                    }
+                    .Err(e) => bad = .Some(e)
+                    _ => {}
+                }
+            }?
+            if bad is .Some(e) { fail e }
+            match func {
+                .SumIfs => finite(sum)?
+                .AverageIfs => { if count == 0.0 { fail .Div0 }; finite(sum / count)? }
+                .MaxIfs => .Num(high)
+                _ => .Num(low)
+            }
+        }
+        .Ifs => {
+            if n % 2 != 0 { fail .NotAvailable }
+            for i in 0..n / 2 { if to_bool(s, args[2 * i])? { return scalar(s, args[2 * i + 1]) } }
+            fail .NotAvailable
+        }
+        .Switch => {
+            let want = scalar(s, args[0])
+            if want is .Err(e) { fail e }
+            for i in 0..(n - 1) / 2 {
+                let v = scalar(s, args[2 * i + 1])
+                if rank(v) == rank(want) && compare(want, v)? is .Equal { return scalar(s, args[2 * i + 2]) }
+            }
+            if n % 2 == 0 { scalar(s, args[n - 1]) } else { fail .NotAvailable }
+        }
+        .IfNa => { let v = scalar(s, args[0]); if v is .Err(.NotAvailable) { scalar(s, args[1]) } else { v } }
+        .Xor => {
+            let odd = false
+            for v in args {
+                if v is .Area(a) {
+                    let bad: Option<Error> = .None
+                    each_run(s, a) { _from, run =>
+                        for c in run {
+                            let kind = c.meta & 7
+                            if kind == KIND_ERR { bad = .Some(error_from(c.aux)) }
+                            if (kind == KIND_NUM || kind == KIND_BOOL) && c.num != 0.0 { odd = !odd }
+                        }
+                    }
+                    if bad is .Some(e) { fail e }
+                } else if to_bool(s, v)? { odd = !odd }
+            }
+            .Bool(odd)
+        }
+        .True => .Bool(true)
+        .False => .Bool(false)
+        .Na => fail .NotAvailable
+        .IsNa => .Bool(scalar(s, args[0]) is .Err(.NotAvailable))
+        .IsErr => { let v = scalar(s, args[0]); .Bool(v is .Err(_) && !(v is .Err(.NotAvailable))) }
+        .IsLogical => .Bool(scalar(s, args[0]) is .Bool(_))
+        .IsNonText => .Bool(!(scalar(s, args[0]) is .Text(_)))
+        .IsEven | .IsOdd => { let odd = to_num(s, args[0])?.trunc().abs() % 2.0 == 1.0; .Bool(odd == (func is .IsOdd)) }
+        .ToNumber => match scalar(s, args[0]) { .Err(e) => fail e, .Num(x) => .Num(x), .Bool(b) => .Num(if b { 1.0 } else { 0.0 }), _ => .Num(0.0) }
+        .ToText => match scalar(s, args[0]) { .Err(e) => fail e, .Text(t) => .Text(t), _ => .Text("") }
+
+        .XLookup => {
+            let along = need_area(args[1])?
+            let back = need_area(args[2])?
+            let down = along.c0 == along.c1
+            if (down && back.rows() != along.rows()) || (!down && back.cols() != along.cols()) { fail .Value }
+            let mode = if n > 4 { to_num(s, args[4])? } else { 0.0 }
+            let i = nearest(s, scalar(s, args[0]), along, mode, n > 5 && to_num(s, args[5])? < 0.0) catch { e => {
+                if e is .NotAvailable && n > 3 && !(args[3] is .Empty) { return scalar(s, args[3]) }
+                fail e
+            } }
+            let k = i.to_u32()
+            // A match in a wide area answers its whole row, for SUM and the like to use.
+            .Area(if down { Area { r0: back.r0 + k, r1: back.r0 + k, ..back } } else { Area { c0: back.c0 + k, c1: back.c0 + k, ..back } })
+        }
+        .XMatch => {
+            let mode = if n > 2 { to_num(s, args[2])? } else { 0.0 }
+            .Num((nearest(s, scalar(s, args[0]), need_area(args[1])?, mode, n > 3 && to_num(s, args[3])? < 0.0)? + 1).to_f64())
+        }
+        .Lookup => {
+            let a = need_area(args[1])?
+            let down = a.rows() >= a.cols()
+            let along = if down { Area { c1: a.c0, ..a } } else { Area { r1: a.r0, ..a } }
+            let i = find_in(s, scalar(s, args[0]), along, true)?.to_u32()
+            if n > 2 {
+                let back = need_area(args[2])?
+                if back.r0 != back.r1 && back.c0 != back.c1 { fail .NotAvailable }
+                if i.to_u64() >= back.rows() * back.cols() { fail .Ref }
+                return s.value(if back.c0 == back.c1 { Pos.new(back.r0 + i, back.c0) } else { Pos.new(back.r0, back.c0 + i) })
+            }
+            s.value(if down { Pos.new(a.r0 + i, a.c1) } else { Pos.new(a.r1, a.c0 + i) })
+        }
+
+        .Large | .Small => {
+            let xs = sorted(s, args[..1])?
+            let k = to_num(s, args[1])?.ceil()
+            if k < 1.0 || k > xs.len().to_f64() { fail .Num }
+            let i = k.to_u64()
+            .Num(if func is .Small { xs[i - 1] } else { xs[xs.len() - i] })
+        }
+        .Rank => {
+            let x = to_num(s, args[0])?
+            let up = n > 2 && to_num(s, args[2])? != 0.0
+            let ahead: f64 = 0.0
+            let found = false
+            each_number(s, [need_area_value(args[1])?]) { y => { if y == x { found = true }; if if up { y < x } else { y > x } { ahead += 1.0 } } }?
+            if !found { fail .NotAvailable }
+            .Num(ahead + 1.0)
+        }
+        .Percentile | .Quartile => {
+            let p = to_num(s, args[1])?
+            if func is .Quartile { p = p.trunc() / 4.0 }
+            if !(p >= 0.0 && p <= 1.0) { fail .Num }
+            let xs = sorted(s, args[..1])?
+            if xs.is_empty() { fail .Num }
+            let place = p * (xs.len() - 1).to_f64()
+            let i = place.floor().to_u64()
+            let low = xs[i]
+            .Num(if i + 1 < xs.len() { low + (xs[i + 1] - low) * place.fract() } else { low })
+        }
+        .Mode => {
+            let xs = numbers(s, args)?
+            let ranked = xs.clone()
+            ranked.sort_by { a, b => order(a, b) }
+            let (best, run, longest): (Vec<f64>, u64, u64) = ([], 0, 1)
+            for i in 0..ranked.len() {
+                run = if i > 0 && ranked[i] == ranked[i - 1] { run + 1 } else { 1 }
+                if run > longest { longest = run; best.clear() }
+                if run == longest && run > 1 { best.push(ranked[i]) }
+            }
+            // Of numbers that tie, the one met first wins.
+            for x in xs { if best.contains(x) { return .Num(x) } }
+            fail .NotAvailable
+        }
+        .StdevP | .VarP => {
+            let xs = numbers(s, args)?
+            if xs.is_empty() { fail .Div0 }
+            let k = xs.len().to_f64()
+            let mean = total(xs) / k
+            let m2: f64 = 0.0
+            for x in xs { m2 += (x - mean) * (x - mean) }
+            finite(if func is .StdevP { (m2 / k).sqrt() } else { m2 / k })?
+        }
+        .GeoMean => {
+            let xs = numbers(s, args)?
+            let logs: f64 = 0.0
+            for x in xs { logs += std.f64.ln(positive(x)?) }
+            if xs.is_empty() { fail .Num }
+            finite(std.f64.exp(logs / xs.len().to_f64()))?
+        }
+        .Correl | .Slope | .Intercept | .Forecast => {
+            let skip: u64 = if func is .Forecast { 1 } else { 0 }
+            let (ys, xs) = pairs(s, args[skip], args[skip + 1])?
+            if xs.is_empty() { fail .Div0 }
+            let k = xs.len().to_f64()
+            let mx = total(xs) / k
+            let my = total(ys) / k
+            let (sxx, syy, sxy): (f64, f64, f64) = (0.0, 0.0, 0.0)
+            for i in 0..xs.len() {
+                sxx += (xs[i] - mx) * (xs[i] - mx)
+                syy += (ys[i] - my) * (ys[i] - my)
+                sxy += (xs[i] - mx) * (ys[i] - my)
+            }
+            if sxx == 0.0 || (func is .Correl && syy == 0.0) { fail .Div0 }
+            let slope = sxy / sxx
+            finite(match func {
+                .Correl => sxy / (sxx.sqrt() * syy.sqrt())
+                .Slope => slope
+                .Intercept => my - slope * mx
+                _ => my + slope * (to_num(s, args[0])? - mx)
+            })?
+        }
+
+        .Trunc => .Num(round_to(to_num(s, args[0])?, if n > 1 { to_num(s, args[1])? } else { 0.0 }, 2))
+        .Quotient => { let y = to_num(s, args[1])?; if y == 0.0 { fail .Div0 }; finite((to_num(s, args[0])? / y).trunc())? }
+        .Gcd | .Lcm => {
+            let out: f64 = if func is .Gcd { 0.0 } else { 1.0 }
+            for x in numbers(s, args)? {
+                let y = x.trunc()
+                if y < 0.0 || y > 9e15 { fail .Num }
+                if func is .Gcd { out = gcd(out, y) } else if y == 0.0 { return .Num(0.0) } else { out = out / gcd(out, y) * y }
+            }
+            finite(out)?
+        }
+        .Fact => { let x = to_num(s, args[0])?.trunc(); if x < 0.0 || x > 170.0 { fail .Num }; .Num(falling(x, x)) }
+        .Combin | .Permut => {
+            let x = to_num(s, args[0])?.trunc()
+            let k = to_num(s, args[1])?.trunc()
+            if x < 0.0 || k < 0.0 || k > x { fail .Num }
+            if func is .Permut { return finite(falling(x, k))? }
+            let few = std.f64.min(k, x - k)
+            let out: f64 = 1.0
+            let i: f64 = 1.0
+            while i <= few && out.is_finite() { out = out * (x - few + i) / i; i += 1.0 }
+            finite(if out < 9e15 { out.round() } else { out })?
+        }
+        .Even | .Odd => {
+            let x = to_num(s, args[0])?
+            let size = if func is .Even { (x.abs() / 2.0).ceil() * 2.0 } else { std.f64.max(((x.abs() - 1.0) / 2.0).ceil(), 0.0) * 2.0 + 1.0 }
+            .Num(if x < 0.0 { -size } else { size })
+        }
+        .MRound => {
+            let x = to_num(s, args[0])?
+            let step = to_num(s, args[1])?
+            if step == 0.0 { return .Num(0.0) }
+            if x * step < 0.0 { fail .Num }
+            finite(round_to(x / step, 0.0, 0) * step)?
+        }
+        .SumSq => { let t: f64 = 0.0; each_number(s, args) { x => t += x * x }?; finite(t)? }
+        .Sinh | .Cosh | .Tanh => {
+            let x = to_num(s, args[0])?
+            if func is .Tanh && x.abs() > 20.0 { return .Num(if x > 0.0 { 1.0 } else { -1.0 }) }
+            let up = std.f64.exp(x)
+            let down = std.f64.exp(-x)
+            finite(match func { .Sinh => (up - down) / 2.0, .Cosh => (up + down) / 2.0, _ => (up - down) / (up + down) })?
+        }
+        .Rand => .Num(chance(s, at, step))
+        .RandBetween => {
+            let low = to_num(s, args[0])?.ceil()
+            let high = to_num(s, args[1])?.floor()
+            if low > high { fail .Num }
+            finite(low + (chance(s, at, step) * (high - low + 1.0)).floor())?
+        }
+
+        .Pmt => { let l = loan(s, args, 1, 2)?; finite(l.payment()?)? }
+        .Pv => {
+            // Here the third argument is the payment and the fourth what is left at the end.
+            let l = loan(s, args, 1, 2)?
+            if l.rate == 0.0 { return finite(-l.left - l.value * l.periods)? }
+            let growth = std.f64.pow(1.0 + l.rate, l.periods)
+            finite(-(l.left + l.value * (1.0 + l.rate * l.early) * (growth - 1.0) / l.rate) / growth)?
+        }
+        .Fv => { let l = loan(s, args, 1, 2)?; finite(future(l.rate, l.periods, l.value, l.left, l.early))? }
+        .NPer => {
+            let rate = to_num(s, args[0])?
+            let pay = to_num(s, args[1])?
+            let value = to_num(s, args[2])?
+            let left = if n > 3 { to_num(s, args[3])? } else { 0.0 }
+            let early: f64 = if n > 4 && to_num(s, args[4])? != 0.0 { 1.0 } else { 0.0 }
+            if rate == 0.0 { if pay == 0.0 { fail .Num }; return .Num(-(value + left) / pay) }
+            let due = pay * (1.0 + rate * early) / rate
+            let ratio = (due - left) / (due + value)
+            finite(std.f64.ln(positive(ratio)?) / std.f64.ln(positive(1.0 + rate)?))?
+        }
+        .Rate => {
+            let periods = to_num(s, args[0])?
+            let pay = to_num(s, args[1])?
+            let value = to_num(s, args[2])?
+            let left = if n > 3 { to_num(s, args[3])? } else { 0.0 }
+            let early: f64 = if n > 4 && to_num(s, args[4])? != 0.0 { 1.0 } else { 0.0 }
+            if periods <= 0.0 { fail .Num }
+            .Num(solve(if n > 5 { to_num(s, args[5])? } else { 0.1 }) { r => future(r, periods, pay, value, early) - left }?)
+        }
+        .IPmt | .PPmt => {
+            // The payment number comes second, so the loan starts one argument later.
+            let l = loan(s, args, 2, 3)?
+            let k = to_num(s, args[1])?.trunc()
+            if k < 1.0 || k > l.periods { fail .Num }
+            let pay = l.payment()?
+            let interest = if l.early > 0.0 && k == 1.0 { 0.0 } else {
+                let owed = future(l.rate, k - 1.0, pay, l.value, l.early)
+                owed * l.rate / (1.0 + l.rate * l.early)
+            }
+            finite(if func is .IPmt { interest } else { pay - interest })?
+        }
+        .Npv => {
+            let rate = to_num(s, args[0])?
+            if rate == -1.0 { fail .Div0 }
+            finite(present(rate, numbers(s, args[1..])?) / (1.0 + rate))?
+        }
+        .Irr => {
+            let flows = numbers(s, args[..1])?
+            if !flows.any({ x => x > 0.0 }) || !flows.any({ x => x < 0.0 }) { fail .Num }
+            .Num(solve(if n > 1 { to_num(s, args[1])? } else { 0.1 }) { r => present(r, flows) }?)
+        }
+        .Sln => {
+            let life = to_num(s, args[2])?
+            if life == 0.0 { fail .Div0 }
+            finite((to_num(s, args[0])? - to_num(s, args[1])?) / life)?
+        }
+
+        .EDate | .EoMonth => {
+            let (y, m, d) = serial_date(to_day(s, args[0])?)
+            let by = to_num(s, args[1])?.trunc()
+            if by.abs() > 120000.0 { fail .Num }
+            let first = date_serial(y, m + by.to_i64(), 1)
+            let last = date_serial(y, m + by.to_i64() + 1, 0)
+            day_value(if func is .EoMonth { last } else { std.num.min(first + d - 1, last) })?
+        }
+        .Days => .Num((to_day(s, args[0])? - to_day(s, args[1])?).to_f64())
+        .DateDif => {
+            let from = to_day(s, args[0])?
+            let to = to_day(s, args[1])?
+            if from > to { fail .Num }
+            let (y0, m0, d0) = serial_date(from)
+            let (y1, m1, d1) = serial_date(to)
+            let months = (y1 - y0) * 12 + m1 - m0 - (if d1 < d0 { 1 } else { 0 })
+            let unit = std.text.ascii_upper_str(to_text(s, args[2])?)
+            .Num((if unit == "D" { to - from }
+                else if unit == "M" { months }
+                else if unit == "Y" { months / 12 }
+                else if unit == "YM" { months % 12 }
+                else if unit == "MD" { if d1 >= d0 { d1 - d0 } else { to - date_serial(y1, m1 - 1, d0) } }
+                else if unit == "YD" { let same = date_serial(y1, m0, d0); if same <= to { to - same } else { to - date_serial(y1 - 1, m0, d0) } }
+                else { fail .Num }).to_f64())
+        }
+        .NetworkDays | .Workday => {
+            let from = to_day(s, args[0])?
+            let off: Vec<i64> = []
+            if n > 2 { for x in numbers(s, args[2..])? { off.push(x.to_i64()) } }
+            off.sort_by { a, b => a.cmp(b) }
+            if func is .NetworkDays {
+                let to = to_day(s, args[1])?
+                let (a, b) = if from <= to { (from, to) } else { (to, from) }
+                let days = workdays_before(b + 1) - workdays_before(a)
+                let last: i64 = -1
+                for day in off { if day != last && day >= a && day <= b && !weekend(day) { days -= 1 }; last = day }
+                return .Num((if from <= to { days } else { -days }).to_f64())
+            }
+            let left = to_num(s, args[1])?.trunc()
+            if left.abs() > LAST_DATE { fail .Num }
+            let step: i64 = if left < 0.0 { -1 } else { 1 }
+            let day = from
+            let todo = left.abs().to_u64()
+            while todo > 0 {
+                day += step
+                if day < 0 { fail .Num }
+                if !weekend(day) && !off.contains(day) { todo -= 1 }
+            }
+            day_value(day)?
+        }
+        .WeekNum => {
+            let day = to_day(s, args[0])?
+            let kind = if n > 1 { to_num(s, args[1])?.trunc() } else { 1.0 }
+            if kind == 21.0 { return .Num(iso_week(day).to_f64()) }
+            let start: i64 = if kind == 1.0 || kind == 17.0 { 6 } else if kind == 2.0 || kind == 11.0 { 5 } else { fail .Num }
+            let new_year = date_serial(serial_date(day).0, 1, 1)
+            .Num(((day - new_year + (new_year + start) % 7) / 7 + 1).to_f64())
+        }
+        .IsoWeekNum => .Num(iso_week(to_day(s, args[0])?).to_f64())
+        .DateValue => match parse_input(to_text(s, args[0])?) {
+            Typed { content: .Num(x), format: .Some(.Date), .. } => .Num(x)
+            _ => fail .Value
+        }
+        .Time => {
+            let t = to_num(s, args[0])?.trunc() * 3600.0 + to_num(s, args[1])?.trunc() * 60.0 + to_num(s, args[2])?.trunc()
+            if t < 0.0 { fail .Num }
+            .Num(t / 86400.0 % 1.0)
+        }
+
+        .TextOf => {
+            let v = scalar(s, args[0])
+            match v {
+                .Err(e) => fail e
+                .Text(t) => .Text(t.clone())
+                .Empty => .Text(show_code(.Num(0.0), to_text(s, args[1])?))
+                _ => .Text(show_code(v, to_text(s, args[1])?))
+            }
+        }
+        .TextJoin => {
+            let between = to_text(s, args[0])?
+            let skip = to_bool(s, args[1])?
+            let out: str = ""
+            let first = true
+            let bad: Option<Error> = .None
+            for v in args[2..] {
+                each_value(s, v, skip) { x =>
+                    if x is .Err(e) { bad = .Some(e) }
+                    let t = x.show_as(Style {})
+                    if (skip && t.is_empty()) || out.len() > MAX_TEXT { return }
+                    if !first { out.push(between) }
+                    first = false
+                    out.push(t)
+                }?
+                if bad is .Some(e) { fail e }
+                if out.len() > MAX_TEXT { fail .Value }
+            }
+            .Text(out)
+        }
+        .Proper => {
+            let out: str = ""
+            let inside = false
+            for ch in to_text(s, args[0])?.chars() {
+                let one: str = ""
+                one.push_scalar(ch)
+                let low = std.text.lower(one)
+                let high = std.text.upper(one)
+                out.push(if inside { low } else { high })
+                inside = low != high
+            }
+            .Text(out)
+        }
+        .Search => {
+            let want = std.text.lower(to_text(s, args[0])?)
+            let t = std.text.lower(to_text(s, args[1])?)
+            let from = if n > 2 { to_count(s, args[2])? } else { 1 }
+            if from == 0 || from > char_count(t) + 1 { fail .Value }
+            let start = char_offset(t, from - 1)
+            if !has_wild(want) {
+                let hit = t.find_from(want, start) catch { _ => fail .Value }
+                return .Num((char_count(t[0..hit]) + 1).to_f64())
+            }
+            let open = "$want*"
+            for i in start..t.len() + 1 {
+                if t.is_char_boundary(i) && fits(open, t[i..]) { return .Num((char_count(t[0..i]) + 1).to_f64()) }
+            }
+            fail .Value
+        }
+        .Replace => {
+            let t = to_text(s, args[0])?
+            let from = to_count(s, args[1])?
+            if from == 0 { fail .Value }
+            let start = char_offset(t, from - 1)
+            let end = char_offset(t, from - 1 + to_count(s, args[2])?)
+            let out: str = t[..start].clone()
+            out.push(to_text(s, args[3])?)
+            out.push(t[end..])
+            .Text(out)
+        }
+        .Exact => .Bool(to_text(s, args[0])? == to_text(s, args[1])?)
+        .Char => {
+            let code = to_num(s, args[0])?.trunc()
+            if code < 1.0 || code > 1114111.0 || (code >= 55296.0 && code <= 57343.0) { fail .Value }
+            let out: str = ""
+            out.push_scalar(code.to_u32())
+            .Text(out)
+        }
+        .CodeOf => {
+            for ch in to_text(s, args[0])?.chars() { let c: u32 = ch; return .Num(c.to_f64()) }
+            fail .Value
+        }
+        .Clean => {
+            let out: str = ""
+            for ch in to_text(s, args[0])?.chars() { let c: u32 = ch; if c >= 32 { out.push_scalar(ch) } }
+            .Text(out)
+        }
+        .TextBefore | .TextAfter => {
+            let t = to_text(s, args[0])?
+            let mark = to_text(s, args[1])?
+            let nth = if n > 2 { to_num(s, args[2])?.trunc() } else { 1.0 }
+            if mark.is_empty() || nth == 0.0 { fail .Value }
+            let hits: Vec<u64> = []
+            let i: u64 = 0
+            while (try t.find_from(mark, i)) is .Ok(hit) { hits.push(hit); i = hit + mark.len() }
+            if nth.abs() > hits.len().to_f64() { fail .NotAvailable }
+            let hit = hits[if nth > 0.0 { nth.to_u64() - 1 } else { hits.len() - nth.abs().to_u64() }]
+            .Text(if func is .TextBefore { t[..hit].clone() } else { t[hit + mark.len()..].clone() })
+        }
+        _ => fail .Name
+    }
+}
+
+/// Whether a search text holds `*`, `?` or the `~` that switches them off.
+priv fn has_wild(t: str) -> bool { t.contains("*") || t.contains("?") || t.contains("~") }
+
+/// Whether `t` fits a pattern where `*` stands for any text and `?` for one character. Both are
+/// already in lower case.
+priv fn fits(pattern: str, t: str) -> bool {
+    let (i, j): (u64, u64) = (0, 0)
+    // Where to go back to: the last `*`, and how much text it has taken so far.
+    let (star, taken): (Option<u64>, u64) = (.None, 0)
+    while j < t.len() {
+        let b: u8 = if i < pattern.len() { pattern.byte(i) } else { 0 }
+        if i < pattern.len() && b == '*' {
+            star = .Some(i)
+            taken = j
+            i += 1
+            continue
+        }
+        if i < pattern.len() && b == '?' {
+            i += 1
+            j += 1
+            while j < t.len() && !t.is_char_boundary(j) { j += 1 }
+            continue
+        }
+        let plain = if b == '~' && i + 1 < pattern.len() { i + 1 } else { i }
+        if plain < pattern.len() && pattern.byte(plain) == t.byte(j) {
+            i = plain + 1
+            j += 1
+            continue
+        }
+        let .Some(back) = star else { return false }
+        i = back + 1
+        taken += 1
+        while taken < t.len() && !t.is_char_boundary(taken) { taken += 1 }
+        j = taken
+    }
+    while i < pattern.len() && pattern.byte(i) == '*' { i += 1 }
+    i == pattern.len()
+}
+
+/// Runs `f` with the offset of every cell where each area in `args[from..]` passes the test after
+/// it, and answers how many more pass in the empty cells past the end of the sheet.
+@inline
+priv fn each_match(s: Book, args: [Value], from: u64, f: Pos -> ()) -> f64 fails { Error } {
+    if args.len < from + 2 || (args.len - from) % 2 != 0 { fail .Syntax }
+    let size = need_area(args[if from > 0 { 0 } else { from }])?
+    let areas: Vec<Area> = []
+    let rules: Vec<Criterion> = []
+    let rows: u64 = 0
+    let cols: u64 = 0
+    let empties = true
+    for i in 0..(args.len - from) / 2 {
+        let a = need_area(args[from + 2 * i])?
+        if a.rows() != size.rows() || a.cols() != size.cols() { fail .Value }
+        let rule = criterion(s, args[from + 2 * i + 1])?
+        let on_empty = rule.passes(.Empty)
+        empties = empties && on_empty
+        let (r, c) = filled(s, a)
+        rows = std.num.max(rows, r)
+        cols = std.num.max(cols, c)
+        areas.push(a)
+        rules.push(move rule)
+    }
+    if from > 0 && empties {
+        let (r, c) = filled(s, size)
+        rows = std.num.max(rows, r)
+        cols = std.num.max(cols, c)
+    }
+    for c in 0..cols {
+        for r in 0..rows {
+            let pass = true
+            for i in 0..areas.len() {
+                if !rules[i].passes(s.value(Pos.new(areas[i].r0 + r.to_u32(), areas[i].c0 + c.to_u32()))) { pass = false; break }
+            }
+            if pass { f(Pos.new(r.to_u32(), c.to_u32())) }
+        }
+    }
+    if empties { (size.rows() * size.cols() - rows * cols).to_f64() } else { 0.0 }
+}
+
+/// How many rows and columns of an area can hold something.
+priv fn filled(s: Book, a: Area) -> (u64, u64) {
+    let (rows, cols) = s.extent(a.c0 / MAX_COLS.to_u32())
+    let r0 = a.r0.to_u64()
+    let c0 = (a.c0 % MAX_COLS.to_u32()).to_u64()
+    (std.num.min(a.rows(), if rows > r0 { rows - r0 } else { 0 }), std.num.min(a.cols(), if cols > c0 { cols - c0 } else { 0 }))
+}
+
+/// Runs `f` over the values of an argument, an area's row by row. `skip` leaves out the empty end
+/// of an area.
+priv fn each_value(s: Book, v: Value, skip: bool, f: Value -> ()) fails { Error } {
+    if v is .Area(a) {
+        let (rows, cols) = if skip { filled(s, a) } else { (a.rows(), a.cols()) }
+        if rows * cols > MAX_TEXT && !skip { fail .Value }
+        for r in 0..rows { for c in 0..cols { f(s.value(Pos.new(a.r0 + r.to_u32(), a.c0 + c.to_u32()))) } }
+    } else { f(v) }
+}
+
+/// The place of `want` along a row or column, from 0. `mode` 0 takes only an equal value, -1 the
+/// next smaller one if there is none, 1 the next larger one, and 2 reads `*` and `?`.
+priv fn nearest(s: Book, want: Value, a: Area, mode: f64, backward: bool) -> u64 fails { Error } {
+    if want is .Err(e) { fail e }
+    let down = a.c0 == a.c1
+    if !down && a.r0 != a.r1 { fail .Value }
+    let (rows, cols) = filled(s, a)
+    let n = if down { rows } else { cols }
+    let pattern: Option<str> = if mode == 2.0 && want is .Text(t) { .Some(std.text.lower(t)) } else { .None }
+    let best: Option<(u64, Value)> = .None
+    for k in 0..n {
+        let i = if backward { n - 1 - k } else { k }
+        let v = s.value(if down { Pos.new(a.r0 + i.to_u32(), a.c0) } else { Pos.new(a.r0, a.c0 + i.to_u32()) })
+        if v is .Err(_) || v is .Empty { continue }
+        if pattern is .Some(p) {
+            if v is .Text(t) && fits(p, std.text.lower(t)) { return i }
+            continue
+        }
+        if rank(v) != rank(want) { continue }
+        let o = compare(v, want)?
+        if o is .Equal { return i }
+        if (mode == -1.0 && o is .Less) || (mode == 1.0 && o is .Greater) {
+            let closer = match best {
+                .Some((_, b)) => { let step = compare(v, b)?; if mode < 0.0 { step is .Greater } else { step is .Less } }
+                .None => true
+            }
+            if closer { best = .Some((i, v)) }
+        }
+    }
+    if best is .Some((i, _)) { i } else { fail .NotAvailable }
+}
+
+priv fn need_area_value(v: Value) -> Value fails { Error } { .Area(need_area(v)?) }
+
+priv fn sorted(s: Book, args: [Value]) -> Vec<f64> fails { Error } {
+    let xs = numbers(s, args)?
+    xs.sort_by { a, b => order(a, b) }
+    xs
+}
+
+priv fn total(xs: [f64]) -> f64 { let t: f64 = 0.0; for x in xs { t += x }; t }
+
+/// The numbers of two areas side by side, leaving out the places where either has none.
+priv fn pairs(s: Book, a: Value, b: Value) -> (Vec<f64>, Vec<f64>) fails { Error } {
+    let one = need_area(a)?
+    let two = need_area(b)?
+    if one.rows() != two.rows() || one.cols() != two.cols() { fail .NotAvailable }
+    let (xs, ys): (Vec<f64>, Vec<f64>) = ([], [])
+    let (rows, cols) = filled(s, one)
+    for r in 0..rows {
+        for c in 0..cols {
+            let x = s.value(Pos.new(one.r0 + r.to_u32(), one.c0 + c.to_u32()))
+            let y = s.value(Pos.new(two.r0 + r.to_u32(), two.c0 + c.to_u32()))
+            if x is .Err(e) { fail e }
+            if y is .Err(e) { fail e }
+            if x is .Num(p) && y is .Num(q) { xs.push(p); ys.push(q) }
+        }
+    }
+    (xs, ys)
+}
+
+priv fn gcd(a: f64, b: f64) -> f64 {
+    let (x, y) = (a, b)
+    while y != 0.0 { let r = x % y; x = y; y = r }
+    x
+}
+
+/// `x * (x - 1) * ...`, `k` factors long.
+priv fn falling(x: f64, k: f64) -> f64 {
+    let out: f64 = 1.0
+    let i: f64 = 0.0
+    while i < k && out.is_finite() { out *= x - i; i += 1.0 }
+    out
+}
+
+/// A number from 0 up to 1 that changes with the cell, the place in its formula and every
+/// recalculation.
+@overflow(wrap)
+priv fn chance(s: Book, at: Pos, step: u64) -> f64 {
+    let x = (at.row.to_u64() << 32 | at.col.to_u64()) ^ (s.epoch.to_u64() << 20) ^ (step << 56) ^ (s.now * 86400000.0).to_u64()
+    // SplitMix64, twice, so that neighbouring cells share nothing.
+    for _i in 0..2 {
+        x = x + 0x9e3779b97f4a7c15
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+        x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+        x = x ^ (x >> 31)
+    }
+    (x >> 11).to_f64() / 9007199254740992.0
+}
+
+/// A loan or savings plan. Money received is positive and money paid is negative.
+struct Loan { rate: f64, periods: f64, value: f64, left: f64, early: f64 }
+
+/// Reads a loan: the rate comes first, then the number of periods and the values at the given
+/// places. `early` is 1 when payments fall at the start of each period.
+priv fn loan(s: Book, args: [Value], periods: u64, value: u64) -> Loan fails { Error } {
+    Loan {
+        rate: to_num(s, args[0])?
+        periods: to_num(s, args[periods])?
+        value: to_num(s, args[value])?
+        left: if args.len > value + 1 { to_num(s, args[value + 1])? } else { 0.0 }
+        early: if args.len > value + 2 && to_num(s, args[value + 2])? != 0.0 { 1.0 } else { 0.0 }
+    }
+}
+
+/// What to pay each period.
+fn Loan.payment(l: Loan) -> f64 fails { Error } {
+    if l.periods == 0.0 { fail .Num }
+    if l.rate == 0.0 { return -(l.value + l.left) / l.periods }
+    let growth = std.f64.pow(1.0 + l.rate, l.periods)
+    -(l.value * growth + l.left) * l.rate / ((1.0 + l.rate * l.early) * (growth - 1.0))
+}
+
+/// What is left after `periods` payments, seen from the other side.
+priv fn future(rate: f64, periods: f64, pay: f64, value: f64, early: f64) -> f64 {
+    if rate == 0.0 { return -(value + pay * periods) }
+    let growth = std.f64.pow(1.0 + rate, periods)
+    -(value * growth + pay * (1.0 + rate * early) * (growth - 1.0) / rate)
+}
+
+/// What a row of payments is worth at the time of the first.
+priv fn present(rate: f64, flows: [f64]) -> f64 {
+    let t: f64 = 0.0
+    for i in 0..flows.len { t = t / (1.0 + rate) + flows[flows.len - 1 - i] }
+    t
+}
+
+/// The rate above -100% where `f` is 0, near `guess` if it can.
+priv fn solve(guess: f64, f: f64 -> f64) -> f64 fails { Error } {
+    let (x0, y0) = (guess, f(guess))
+    if y0 == 0.0 { return x0 }
+    // Step outwards on both sides until the sign changes, then halve the gap.
+    let step: f64 = 0.01
+    let (low, ylow, high, yhigh) = (x0, y0, x0, y0)
+    let (a, b): (f64, f64) = (0.0, 0.0)
+    let found = false
+    for _i in 0..60 {
+        let next = std.f64.max(low - step, -0.999999)
+        let y = f(next)
+        if y.is_finite() && (y < 0.0) != (ylow < 0.0) { a = next; b = low; found = true; break }
+        low = next
+        if y.is_finite() { ylow = y }
+        let up = high + step
+        let z = f(up)
+        if z.is_finite() && (z < 0.0) != (yhigh < 0.0) { a = high; b = up; found = true; break }
+        high = up
+        if z.is_finite() { yhigh = z }
+        step *= 1.4
+    }
+    if !found { fail .Num }
+    let negative = f(a) < 0.0
+    for _i in 0..200 {
+        let mid = (a + b) / 2.0
+        if mid == a || mid == b { break }
+        if (f(mid) < 0.0) == negative { a = mid } else { b = mid }
+    }
+    (a + b) / 2.0
+}
+
+priv fn day_value(day: i64) -> Value fails { Error } {
+    if day < 0 || day.to_f64() > LAST_DATE { fail .Num }
+    .Num(day.to_f64())
+}
+
+/// Serial number 0 was a Saturday.
+priv fn weekend(day: i64) -> bool { day % 7 < 2 }
+
+/// The Mondays to Fridays from serial number 0 up to, but not with, `day`.
+priv fn workdays_before(day: i64) -> i64 { day / 7 * 5 + std.num.max(day % 7 - 2, 0) }
+
+/// The week number of ISO 8601: weeks start on Monday, and week 1 holds the first Thursday.
+priv fn iso_week(day: i64) -> i64 {
+    let thursday = day - (day + 5) % 7 + 3
+    (thursday - date_serial(serial_date(thursday).0, 1, 1)) / 7 + 1
+}

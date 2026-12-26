@@ -8,6 +8,7 @@ uses `calc`, and `calc` uses nothing from the host.
 | `calc` | Cells, formulas, recalculation, and the document around them: styles, undo, filters, charts | Nothing: no files, clock or window |
 | `files` | Turns file bytes into a document and back, and carries out JSON edits | Nothing |
 | `cli` | The `redcell` command and MCP server | Files, standard input and output |
+| `mac` | The menu bar at the top of the Mac's screen and the print window, the one part in Objective-C | macOS |
 | `app` | The window over a `calc.Doc`. `disk.blood` holds everything that opens or saves files | Window, files, clipboard |
 | `bench` | Times `calc` on large books | Standard output |
 
@@ -21,7 +22,7 @@ test and safe to run on files from strangers.
 2. **A formula becomes a small program.** `compile` (`calc/parse.blood`) turns `=A1*2+1` into the steps
    `A1`, `2`, `*`, `1`, `+`. Running a flat list of steps is faster than walking a tree.
 3. **Its inputs are recorded** in the dependency index, described below.
-4. **It runs** in `eval` (`calc/eval.blood`), which also holds the function library.
+4. **It runs** in `eval` (`calc/eval.blood`). The function library is there and in `calc/more.blood`.
 
 ## Storage
 

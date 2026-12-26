@@ -6,6 +6,10 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 
 ### Added
 
-- Calculation engine with tabs, 80+ functions, references across tabs, dates and incremental recalculation.
+- Calculation engine with tabs, [170+ functions](docs/functions.md), references across tabs, dates and incremental recalculation.
+- Opening `.xls` files of Excel 97 to 2003.
+- Opening LibreOffice and OpenOffice `.ods` files.
 - Opening and saving `.xlsx`, CSV, TSV and Redcell's own JSON format, and saving Markdown.
 - The `redcell` command and MCP server.
+- PDF files, and printing on a Mac.
+- The app: menu bar, grid, tabs, formatting, charts, highlights, input rules and pivot tables.

@@ -1,0 +1,395 @@
+/// Lays a document out on paper: which cells go on which page, and everything drawn there. What
+/// comes out is plain marks in points, so one PDF writer needs to know nothing about spreadsheets.
+namespace calc
+
+/// One thing drawn on a page. Places count from the page's top left corner. Colours are 0xRRGGBB.
+@derive(Eq, Show)
+pub enum Mark {
+    Fill { x: f32, y: f32, w: f32, h: f32, radius: f32, ink: u32 }
+    /// The outline of a box, drawn inside it.
+    Frame { x: f32, y: f32, w: f32, h: f32, radius: f32, ink: u32, width: f32 }
+    Stroke { a: (f32, f32), b: (f32, f32), width: f32, ink: u32 }
+    /// Three-sided patches that make one shape.
+    Patches { list: Vec<((f32, f32), (f32, f32), (f32, f32))>, ink: u32, fade: f32 }
+    /// One line of text. `y` is the top of a box `size * 1.3` tall.
+    Text { x: f32, y: f32, w: f32, side: Side, size: f32, bold: bool, italic: bool, ink: u32, text: str }
+    /// Hides what falls outside a box, until `Unclip`.
+    Clip { x: f32, y: f32, w: f32, h: f32 }
+    Unclip
+}
+
+pub struct Page { pub w: f32, pub h: f32, pub marks: Vec<Mark> }
+
+@derive(Copy, Eq, Show)
+pub struct Paper { pub w: f32 = 595.28, pub h: f32 = 841.89, pub margin: f32 = 40.0 }
+
+/// More pages than this is a mistake rather than a wish.
+pub const MAX_PAGES: u64 = 5_000
+
+/// Screen text of 13 points comes out at a little over 10 on paper.
+priv const FULL: f32 = 0.8
+/// Smaller than this is hard to read, so wide sheets go on to more pages instead.
+priv const LEAST: f32 = 0.5
+priv const FOOT: f32 = 18.0
+
+/// How wide the letters of Helvetica are, in thousandths of the text size, from the space to `~`.
+priv const PLAIN: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556
+    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556
+    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584
+]
+priv const STRONG: [u16; 95] = [
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611
+    975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556
+    333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584
+]
+/// The plain letter under each accent, from U+00C0. A full stop marks a letter of its own.
+priv const UNDER: str = "AAAAAA.CEEEEIIII.NOOOOO..UUUUY..aaaaaa.ceeeeiiii.nooooo..uuuuy.y"
+
+/// The width of one character in Helvetica, or a fair guess for one that it does not have.
+pub fn letter_width(c: u32, bold: bool) -> f32 {
+    if c >= 32 && c < 127 { let i = (c - 32).to_u64(); return (if bold { STRONG[i] } else { PLAIN[i] }).to_f32() }
+    if c >= 0xC0 && c <= 0xFF {
+        let under = UNDER.byte((c - 0xC0).to_u64())
+        if under != '.' { return letter_width(under.to_u32(), bold) }
+    }
+    match c {
+        0x2014 | 0x2026 | 0x2122 | 0xC6 => 1000.0, 0xE6 => 889.0, 0xD8 => 778.0, 0xD0 | 0xDE => 700.0, 0xDF | 0xF8 | 0xFE | 0xBF => 611.0
+        0xD7 | 0xF7 | 0xB1 | 0xAC => 584.0, 0xA9 | 0xAE => 737.0, 0xBC | 0xBD | 0xBE => 834.0, 0xB0 => 400.0, 0x2022 => 350.0
+        0x2018 | 0x2019 | 0x201A => if bold { 278.0 } else { 222.0 }, 0x201C | 0x201D | 0x201E => if bold { 500.0 } else { 333.0 }
+        0xA0 => 278.0, 0xB7 | 0xA1 | 0xA8 | 0xAF | 0xB4 | 0xB8 | 0xB2 | 0xB3 | 0xB9 | 0x2039 | 0x203A => 333.0, 0xAA | 0xBA => 370.0
+        _ => if c >= 0x2E80 { 1000.0 } else { 556.0 }
+    }
+}
+
+/// How wide a text comes out on paper.
+pub fn print_width(t: str, size: f32, bold: bool) -> f32 {
+    let sum: f32 = 0.0
+    for c in t.chars() { sum += letter_width(c, bold) }
+    sum * size / 1000.0
+}
+
+/// Splits a text into lines that fit a width, between words where it can.
+pub fn wrap_lines(t: str, size: f32, bold: bool, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in t.split("\n") {
+        let line: str = ""
+        for word in part.split(" ") {
+            let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+            if print_width(longer, size, bold) <= w { line = longer; continue }
+            if !line.is_empty() { out.push(line); line = "" }
+            // A word wider than the cell breaks anywhere.
+            for c in word.chars() {
+                let next = line.clone()
+                next.push_scalar(c)
+                if print_width(next, size, bold) > w && !line.is_empty() { out.push(line); line = ""; line.push_scalar(c) } else { line = next }
+            }
+        }
+        out.push(line)
+    }
+    out
+}
+
+/// Lines of the sheet that go on one page, and those repeated before them.
+priv struct Span { from: u32, to: u32, lead: u32 }
+
+/// Splits lines into runs that fit in `room`. `keep` lists stretches that should stay whole.
+priv fn spans(a: Axis, count: u32, frozen: u32, room: f64, keep: Vec<(f64, f64)>) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let head = a.start(frozen)
+    // Repeating lines that fill the page would leave no room for the rest.
+    let lead = if head > room * 0.5 { 0u32 } else { frozen }
+    let from: u32 = 0
+    while from < count && out.len() <= MAX_PAGES {
+        let extra = if from > 0 && lead > 0 { a.start(lead) } else { 0.0 }
+        let top = a.start(from)
+        let to = std.num.max(a.at(top + room - extra), from + 1)
+        while to > from + 1 && a.start(to) - top > room - extra + 0.01 { to -= 1 }
+        while to < count && a.start(to + 1) - top <= room - extra + 0.01 { to += 1 }
+        if to >= count { to = count }
+        else {
+            for k in keep {
+                let first = a.at(k.0)
+                if k.0 < a.start(to) - 0.01 && k.1 > a.start(to) + 0.01 && first > from && k.1 - k.0 <= room - extra { to = std.num.min(to, first) }
+            }
+        }
+        out.push(Span { from, to, lead: if from > 0 { lead } else { 0 } })
+        from = to
+    }
+    out
+}
+
+/// Every page of a document, or of one tab.
+pub fn Doc.pages(d: Doc, paper: Paper, only: Option<u32>) -> Vec<Page> {
+    let out: Vec<Page> = []
+    for tab in d.book.tabs() { if only is .None || only == .Some(tab) { tab_pages(d, paper, tab, mut out) } }
+    out
+}
+
+priv fn tab_pages(d: Doc, paper: Paper, tab: u32, mut out: Vec<Page>) {
+    let s = d.layout(tab)
+    let used = d.used(Area.all(tab))
+    if used.is_none() && s.charts.is_empty() { return }
+    let (rows, cols) = (0u32, 0u32)
+    if used is .Some(u) { rows = u.r1 + 1; cols = Pos.new(0, u.c1).local_col() + 1 }
+    for m in s.merges { if rows > m.r0 { rows = std.num.max(rows, m.r1 + 1) }; let c = Pos.new(0, m.c0).local_col(); if cols > c { cols = std.num.max(cols, c + m.cols().to_u32()) } }
+    // Text in the last columns may run on past them.
+    let right = s.cols.start(cols)
+    if used is .Some(u) && u.rows() <= 200_000 {
+        d.book.each_used(Area { c0: std.num.max(u.c0, u.c1.saturating_sub(3)), ..u }) { p =>
+            if d.book.value(p) is .Text(t) {
+                let look = d.style(p)
+                if !look.wrap && !(look.align is .Right | .Center) && d.merged(p).cols() == 1 {
+                    let size = if look.size == 0 { 13.0 } else { look.size.to_f32() }
+                    right = std.num.max(right, s.cols.start(p.local_col()) + (print_width(t, size, look.bold) + 8.0).to_f64())
+                }
+            }
+        }
+    }
+    let low = s.rows.start(rows)
+    let table = (cols, rows)
+    let keep_rows: Vec<(f64, f64)> = []
+    let keep_cols: Vec<(f64, f64)> = []
+    for c in s.charts { right = std.num.max(right, c.x + c.w + 2.0); low = std.num.max(low, c.y + c.h + 2.0); keep_rows.push((c.y, c.y + c.h)); keep_cols.push((c.x, c.x + c.w)) }
+    while s.cols.start(cols) < right && cols.to_u64() < MAX_COLS { cols += 1 }
+    while s.rows.start(rows) < low && rows.to_u64() < MAX_ROWS { rows += 1 }
+    let (wide, tall) = (s.cols.start(cols), s.rows.start(rows))
+    if wide <= 0.0 || tall <= 0.0 { return }
+    // Turn the paper when the sheet is too wide for it standing up.
+    let (pw, ph) = (paper.w, paper.h)
+    if wide * 0.65 > (paper.w - 2.0 * paper.margin).to_f64() && paper.w < paper.h { pw = paper.h; ph = paper.w }
+    let room_w = (pw - 2.0 * paper.margin).to_f64()
+    let room_h = (ph - 2.0 * paper.margin - FOOT).to_f64()
+    let scale = std.num.clamp(room_w / wide, LEAST.to_f64(), FULL.to_f64())
+    let across = spans(s.cols, cols, s.frozen_cols, room_w / scale, keep_cols)
+    let down = spans(s.rows, rows, s.frozen_rows, room_h / scale, keep_rows)
+    let total = across.len() * down.len()
+    let facts: Vec<Facts> = []
+    for h in s.highlights { facts.push(d.facts(h)) }
+    let n: u64 = 0
+    for a in across {
+        for b in down {
+            n += 1
+            if out.len() > MAX_PAGES { return }
+            let page = Page { w: pw, h: ph, marks: [] }
+            let k = Sketch { x: paper.margin, y: paper.margin, scale: scale.to_f32(), tab }
+            draw_part(d, s, facts, k, a, b, table, mut page.marks)
+            let y = ph - paper.margin - 8.0
+            page.marks.push(.Text { x: paper.margin, y, w: room_w.to_f32() * 0.7, side: .Left, size: 8.0, bold: false, italic: false, ink: 0x6d6769, text: d.book.tab_name(tab) })
+            if total > 1 { page.marks.push(.Text { x: pw - paper.margin - 120.0, y, w: 120.0, side: .Right, size: 8.0, bold: false, italic: false, ink: 0x6d6769, text: "$n of $total" }) }
+            out.push(page)
+        }
+    }
+}
+
+/// Where a tab's top left corner is on the page, and how much smaller it is there.
+@derive(Copy)
+priv struct Sketch { x: f32, y: f32, scale: f32, tab: u32 }
+
+/// The lines a page shows: the line, its start from the page part's edge, and its size.
+priv fn shown_lines(a: Axis, s: Span) -> Vec<(u32, f32, f32)> {
+    let out: Vec<(u32, f32, f32)> = []
+    let at: f32 = 0.0
+    for i in 0..s.lead { let z = a.size(i); if z > 0.0 { out.push((i, at, z)); at += z } }
+    for i in s.from..s.to { let z = a.size(i); if z > 0.0 { out.push((i, at, z)); at += z } }
+    out
+}
+
+/// Where a place on the sheet falls on a page, though its own line may be on another.
+priv fn offset(a: Axis, s: Span, line: u32) -> f32 {
+    let lead = a.start(s.lead).to_f32()
+    if line < s.lead { a.start(line).to_f32() } else { lead + (a.start(line) - a.start(s.from)).to_f32() }
+}
+
+priv fn draw_part(d: Doc, s: Sheet, facts: Vec<Facts>, k: Sketch, across: Span, down: Span, table: (u32, u32), mut out: Vec<Mark>) {
+    let xs = shown_lines(s.cols, across)
+    let ys = shown_lines(s.rows, down)
+    if xs.is_empty() || ys.is_empty() { return }
+    let z = k.scale
+    let w = xs[xs.len() - 1].1 + xs[xs.len() - 1].2
+    let h = ys[ys.len() - 1].1 + ys[ys.len() - 1].2
+    let hair: f32 = 0.4
+    out.push(.Clip { x: k.x - 1.0, y: k.y - 1.0, w: w * z + 2.0, h: h * z + 2.0 })
+    // Lines between cells stop where the table does, though a chart may reach further.
+    let (gw, gh) = (0.0f32, 0.0f32)
+    for l in xs { if l.0 < table.0 { gw = l.1 + l.2 } }
+    for l in ys { if l.0 < table.1 { gh = l.1 + l.2 } }
+    if gw > 0.0 && gh > 0.0 {
+        let ink: u32 = 0xd9d6d7
+        out.push(.Stroke { a: (k.x, k.y), b: (k.x + gw * z, k.y), width: hair, ink })
+        out.push(.Stroke { a: (k.x, k.y), b: (k.x, k.y + gh * z), width: hair, ink })
+        for l in xs { if l.0 < table.0 { let x = k.x + (l.1 + l.2) * z; out.push(.Stroke { a: (x, k.y), b: (x, k.y + gh * z), width: hair, ink }) } }
+        for l in ys { if l.0 < table.1 { let y = k.y + (l.1 + l.2) * z; out.push(.Stroke { a: (k.x, y), b: (k.x + gw * z, y), width: hair, ink }) } }
+    }
+    let merges: Vec<(Area, f32, f32, f32, f32)> = []
+    for m in s.merges {
+        let (c0, c1) = (Pos.new(0, m.c0).local_col(), Pos.new(0, m.c1).local_col())
+        let on = (m.r1 >= down.from && m.r0 < down.to || m.r0 < down.lead) && (c1 >= across.from && c0 < across.to || c0 < across.lead)
+        if !on { continue }
+        merges.push((m, offset(s.cols, across, c0), offset(s.rows, down, m.r0), (s.cols.start(c1 + 1) - s.cols.start(c0)).to_f32(), (s.rows.start(m.r1 + 1) - s.rows.start(m.r0)).to_f32()))
+    }
+    let texts: Vec<Mark> = []
+    let edges: Vec<Mark> = []
+    for y in ys {
+        for x in xs {
+            let p = Pos.on(k.tab, y.0, x.0)
+            let blank = d.book.is_blank(p)
+            if blank && d.look(p) == 0 && facts.is_empty() && s.inputs.is_empty() { continue }
+            let (x0, y0, x1, y1) = (k.x + x.1 * z, k.y + y.1 * z, k.x + (x.1 + x.2) * z, k.y + (y.1 + y.2) * z)
+            let raw = d.style(p)
+            if raw.top is .Some(i) { edges.push(.Stroke { a: (x0, y0), b: (x1, y0), width: 0.8, ink: i }) }
+            if raw.bottom is .Some(i) { edges.push(.Stroke { a: (x0, y1), b: (x1, y1), width: 0.8, ink: i }) }
+            if raw.left is .Some(i) { edges.push(.Stroke { a: (x0, y0), b: (x0, y1), width: 0.8, ink: i }) }
+            if raw.right is .Some(i) { edges.push(.Stroke { a: (x1, y0), b: (x1, y1), width: 0.8, ink: i }) }
+            if merges.any({ m => m.0.contains(p) }) { continue }
+            let look = d.style_shown(p, s.highlights, facts)
+            if look.fill is .Some(i) { out.push(.Fill { x: x0, y: y0, w: x1 - x0, h: y1 - y0, radius: 0.0, ink: i }) }
+            draw_text(d, s, k, p, look, (x.1, y.1, x.2, y.2), mut texts)
+        }
+    }
+    // Text that starts on an earlier page and runs on to this one.
+    if across.from > across.lead {
+        for y in ys {
+            if !d.book.is_blank(Pos.on(k.tab, y.0, across.from)) { continue }
+            let col = across.from
+            let steps: u32 = 0
+            while col > 0 && steps < 30 {
+                col -= 1
+                steps += 1
+                let p = Pos.on(k.tab, y.0, col)
+                if d.book.is_blank(p) { continue }
+                if d.book.value(p) is .Text(_) && s.cols.size(col) > 0.0 && !merges.any({ m => m.0.contains(p) }) && across.lead == 0 {
+                    draw_text(d, s, k, p, d.style_shown(p, s.highlights, facts), (offset(s.cols, across, col), y.1, s.cols.size(col), y.2), mut texts)
+                }
+                break
+            }
+        }
+    }
+    for m in merges {
+        let p = m.0.first()
+        let look = d.style_shown(p, s.highlights, facts)
+        out.push(.Fill { x: k.x + m.1 * z + 0.3, y: k.y + m.2 * z + 0.3, w: m.3 * z - 0.6, h: m.4 * z - 0.6, radius: 0.0, ink: look.fill ?? 0xffffff })
+        draw_text(d, s, k, p, look, (m.1, m.2, m.3, m.4), mut texts)
+    }
+    for e in edges { out.push(e.clone()) }
+    for t in texts { out.push(t.clone()) }
+    for c in s.charts {
+        let (cx, cy) = (offset(s.cols, across, across.from).to_f64() + c.x - s.cols.start(across.from), offset(s.rows, down, down.from).to_f64() + c.y - s.rows.start(down.from))
+        if cx + c.w <= 0.0 || cy + c.h <= 0.0 || cx >= w.to_f64() || cy >= h.to_f64() { continue }
+        place_chart(d, c, k.x + cx.to_f32() * z, k.y + cy.to_f32() * z, z, mut out)
+    }
+    out.push(.Unclip)
+}
+
+/// The text of a cell, or the box of a checkbox, as the window shows it.
+priv fn draw_text(d: Doc, s: Sheet, k: Sketch, p: Pos, look: Style, r: (f32, f32, f32, f32), mut out: Vec<Mark>) {
+    let z = k.scale
+    let value = d.book.value(p)
+    if !s.inputs.is_empty() && d.input_rule(p) is .Some(rule) && rule.accept is .Checkbox {
+        let on = value == .Bool(true)
+        let (x, y) = (k.x + (r.0 + r.2 / 2.0 - 7.0) * z, k.y + (r.1 + r.3 / 2.0 - 7.0) * z)
+        if on { out.push(.Fill { x, y, w: 14.0 * z, h: 14.0 * z, radius: 3.0 * z, ink: 0xc8102e }) }
+        else { out.push(.Frame { x, y, w: 14.0 * z, h: 14.0 * z, radius: 3.0 * z, ink: 0x6d6769, width: 0.8 }) }
+        if on {
+            out.push(.Stroke { a: (x + 3.4 * z, y + 7.4 * z), b: (x + 6.0 * z, y + 10.0 * z), width: 1.6 * z, ink: 0xffffff })
+            out.push(.Stroke { a: (x + 6.0 * z, y + 10.0 * z), b: (x + 10.8 * z, y + 4.4 * z), width: 1.6 * z, ink: 0xffffff })
+        }
+        return
+    }
+    let text = d.book.show(value, look)
+    if text.is_empty() { return }
+    let size = if look.size == 0 { 13.0 } else { look.size.to_f32() }
+    let coded: Option<u32> = if look.format is .Code { code_ink(d.book.code_at(look.code), value) } else { .None }
+    let ink = if coded is .Some(i) { i } else if look.ink is .Some(i) { i } else if look.fill is .Some(i) { ink_on(i) } else if value is .Err(_) { 0xc8102e } else { 0x1d1a1b }
+    let side: Side = match look.align {
+        .Left => .Left, .Center => .Center, .Right => .Right
+        .Auto => match value { .Num(_) => .Right, .Bool(_) | .Err(_) => .Center, _ => .Left }
+    }
+    let line = size * 1.3
+    let y = if r.3 < 34.0 { r.1 + (r.3 - line) / 2.0 } else { r.1 + 3.0 }
+    let (x, w) = (r.0 + 4.0, r.2 - 8.0)
+    let wide = print_width(text, size, look.bold)
+    let put = Mark.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, ink, text: text.clone() }
+    let fits = wide <= w + 0.5 && !text.contains("\n")
+    if fits {
+        out.push(put)
+        underline(look, k, x, y, w, wide, side, size, ink, mut out)
+        return
+    }
+    let box = Mark.Clip { x: k.x + r.0 * z, y: k.y + r.1 * z, w: r.2 * z, h: r.3 * z }
+    if look.wrap || text.contains("\n") {
+        out.push(box)
+        let at = r.1 + 3.0
+        for t in if look.wrap { wrap_lines(text, size, look.bold, w) } else { text.split("\n") } {
+            if at > r.1 + r.3 { break }
+            out.push(.Text { x: k.x + x * z, y: k.y + at * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, ink, text: t.clone() })
+            at += line
+        }
+        out.push(.Unclip)
+        return
+    }
+    if value is .Num(n) {
+        // A number that is cut short would read as another number.
+        let short = "####"
+        if look.format is .General { for digits in [9u64, 7, 5, 3, 2] { let t = brief(n, digits); if print_width(t, size, look.bold) <= w { short = t; break } } }
+        out.push(box)
+        out.push(.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, ink, text: short })
+        out.push(.Unclip)
+        return
+    }
+    // Text runs on over blank cells beside it.
+    let (left, right) = (r.0, r.0 + r.2)
+    if value is .Text(_) && d.merged(p).cols() == 1 {
+        let col = p.local_col()
+        if !(side is .Right) { let i = col + 1; while right - r.0 < wide + 8.0 && i.to_u64() < MAX_COLS && open_cell(d, Pos.on(k.tab, p.row, i)) { right += s.cols.size(i); i += 1 } }
+        if !(side is .Left) { let i = col; while r.0 + r.2 - left < wide + 8.0 && i > 0 && open_cell(d, Pos.on(k.tab, p.row, i - 1)) { i -= 1; left -= s.cols.size(i) } }
+    }
+    out.push(.Clip { x: k.x + left * z, y: k.y + r.1 * z, w: (right - left) * z, h: r.3 * z })
+    out.push(put)
+    underline(look, k, x, y, w, wide, side, size, ink, mut out)
+    out.push(.Unclip)
+}
+
+priv fn open_cell(d: Doc, p: Pos) -> bool { d.book.is_blank(p) && d.merged(p) == Area.of(p, p) }
+
+priv fn underline(look: Style, k: Sketch, x: f32, y: f32, w: f32, wide: f32, side: Side, size: f32, ink: u32, mut out: Vec<Mark>) {
+    let z = k.scale
+    let at = k.x + z * match side { .Left => x, .Center => x + (w - wide) / 2.0, .Right => x + w - wide }
+    for l in [(look.underline, 1.12f32), (look.strike, 0.7)] {
+        if l.0 { let h = k.y + (y + size * l.1) * z; out.push(.Stroke { a: (at, h), b: (at + wide * z, h), width: size * z * 0.06, ink }) }
+    }
+}
+
+priv fn on_page(q: (f32, f32), x: f32, y: f32, z: f32) -> (f32, f32) { (x + q.0 * z, y + q.1 * z) }
+
+priv fn place_chart(d: Doc, c: Chart, x: f32, y: f32, z: f32, mut out: Vec<Mark>) {
+    let (w, h) = (c.w.to_f32(), c.h.to_f32())
+    out.push(.Fill { x, y, w: w * z, h: h * z, radius: 6.0 * z, ink: 0xffffff })
+    out.push(.Frame { x, y, w: w * z, h: h * z, radius: 6.0 * z, ink: 0xcfcccd, width: 0.6 })
+    out.push(.Clip { x, y, w: w * z, h: h * z })
+    for sh in d.plot(c, w, h) {
+        match sh {
+            .Rect { x: a, y: b, w: rw, h: rh, radius, paint } => out.push(.Fill { x: x + a * z, y: y + b * z, w: rw * z, h: rh * z, radius: radius * z, ink: paper_ink(paint) })
+            .Line { a, b, width, paint } => out.push(.Stroke { a: on_page(a, x, y, z), b: on_page(b, x, y, z), width: width * z, ink: paper_ink(paint) })
+            .Label { x: a, y: b, w: lw, side, size, strong, text, paint } => out.push(.Text { x: x + a * z, y: y + b * z, w: lw * z, side, size: size * z, bold: strong, italic: false, ink: paper_ink(paint), text: text.clone() })
+            .Patch { a, b, c: e, paint, fade } => {
+                let three = (on_page(a, x, y, z), on_page(b, x, y, z), on_page(e, x, y, z))
+                let ink = paper_ink(paint)
+                // Neighbours join into one shape, or hairlines would show between them.
+                if out.try_pop() is .Some(last) {
+                    if last is .Patches { list, ink: i, fade: f } && i == ink && f == fade {
+                        let more = list.clone()
+                        more.push(three)
+                        out.push(.Patches { list: more, ink, fade })
+                        continue
+                    }
+                    out.push(last)
+                }
+                out.push(.Patches { list: [three], ink, fade })
+            }
+        }
+    }
+    out.push(.Unclip)
+}
+
+priv fn paper_ink(p: Paint) -> u32 { match p { .Series(i) => series_ink(i.to_u64(), false), .Text => 0x1d1a1b, .Muted => 0x6d6769, .Grid => 0xe3e1e2, .Page => 0xffffff } }

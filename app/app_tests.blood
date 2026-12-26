@@ -99,16 +99,17 @@ test "formula bar edits the active cell" {
     assert h.shown("A1") == "70"
 }
 
-test "menus run commands" {
-    let h = Hand.new([("A1", "b"), ("A2", "a")])
+test "menus hang from the toolbar and run commands" {
+    let h = Hand.new([("A1", "b")])
     h.click("A1")
-    let r = h.w.rect_of(ui.key("root").child("page").child("menubar").child("Data")) ?? ui.Rect.zero()
+    let r = h.w.rect_of(ui.key("root").child("page").child("tools").child("align")) ?? ui.Rect.zero()
     h.send(.Down { x: r.x + 5.0, y: r.y + 5.0 })
     h.send(.Up { x: r.x + 5.0, y: r.y + 5.0 })
     assert h.s.menu.is_some()
-    h.send(.Down { x: r.x + 60.0, y: r.y + 52.0 })
-    h.send(.Up { x: r.x + 60.0, y: r.y + 52.0 })
-    assert h.s.menu.is_none() && h.shown("A1") == "a"
+    // The third line, Center.
+    h.send(.Down { x: r.x + 60.0, y: r.bottom() + 70.0 })
+    h.send(.Up { x: r.x + 60.0, y: r.bottom() + 70.0 })
+    assert h.s.menu.is_none() && h.s.doc.style(at("A1")).align is .Center
 }
 
 test "tabs" {

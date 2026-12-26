@@ -11,6 +11,15 @@ pub enum Func {
     Len, Upper, Lower, Trim, Left, Right, Mid, Concat, Rept, Find, Substitute, ValueOf
     VLookup, HLookup, Index, Match, Choose, Row, Column, Rows, Columns
     Date, Year, Month, Day, Weekday, Hour, Minute, Second, Today, Now
+    CountIfs, SumIfs, AverageIfs, MaxIfs, MinIfs, Ifs, Switch, IfNa, Xor, True
+    False, Na, IsNa, IsErr, IsLogical, IsNonText, IsEven, IsOdd, ToNumber, ToText
+    XLookup, XMatch, Lookup, Large, Small, Rank, Percentile, Quartile, Mode, StdevP
+    VarP, GeoMean, Correl, Slope, Intercept, Forecast, Trunc, Quotient, Gcd, Lcm
+    Fact, Combin, Permut, Even, Odd, MRound, SumSq, Sinh, Cosh, Tanh
+    Rand, RandBetween, Pmt, Pv, Fv, NPer, Rate, IPmt, PPmt, Npv
+    Irr, Sln, EDate, EoMonth, Days, DateDif, NetworkDays, Workday, WeekNum, IsoWeekNum
+    DateValue, Time, TextOf, TextJoin, Proper, Search, Replace, Exact, Char, CodeOf
+    Clean, TextBefore, TextAfter
 }
 
 /// A function's name and how many arguments it takes.
@@ -18,7 +27,7 @@ pub struct Signature { pub name: str, pub func: Func, pub min: u32, pub max: u32
 
 priv const MANY: u32 = 255
 
-pub const FUNCTIONS: [Signature; 83] = [
+pub const FUNCTIONS: [Signature; 175] = [
     Signature { name: "SUM", func: .Sum, min: 1, max: MANY },
     Signature { name: "AVERAGE", func: .Average, min: 1, max: MANY },
     Signature { name: "MIN", func: .Min, min: 1, max: MANY },
@@ -79,7 +88,7 @@ pub const FUNCTIONS: [Signature; 83] = [
     Signature { name: "CONCATENATE", func: .Concat, min: 1, max: MANY },
     Signature { name: "REPT", func: .Rept, min: 2, max: 2 },
     Signature { name: "FIND", func: .Find, min: 2, max: 3 },
-    Signature { name: "SUBSTITUTE", func: .Substitute, min: 3, max: 3 },
+    Signature { name: "SUBSTITUTE", func: .Substitute, min: 3, max: 4 },
     Signature { name: "VALUE", func: .ValueOf, min: 1, max: 1 },
     Signature { name: "VLOOKUP", func: .VLookup, min: 3, max: 4 },
     Signature { name: "HLOOKUP", func: .HLookup, min: 3, max: 4 },
@@ -88,7 +97,7 @@ pub const FUNCTIONS: [Signature; 83] = [
     Signature { name: "YEAR", func: .Year, min: 1, max: 1 },
     Signature { name: "MONTH", func: .Month, min: 1, max: 1 },
     Signature { name: "DAY", func: .Day, min: 1, max: 1 },
-    Signature { name: "WEEKDAY", func: .Weekday, min: 1, max: 1 },
+    Signature { name: "WEEKDAY", func: .Weekday, min: 1, max: 2 },
     Signature { name: "HOUR", func: .Hour, min: 1, max: 1 },
     Signature { name: "MINUTE", func: .Minute, min: 1, max: 1 },
     Signature { name: "SECOND", func: .Second, min: 1, max: 1 },
@@ -102,6 +111,98 @@ pub const FUNCTIONS: [Signature; 83] = [
     Signature { name: "ROWS", func: .Rows, min: 1, max: 1 },
     Signature { name: "COLUMNS", func: .Columns, min: 1, max: 1 },
     Signature { name: "STDEV.S", func: .Stdev, min: 1, max: MANY },
+    Signature { name: "COUNTIFS", func: .CountIfs, min: 2, max: MANY },
+    Signature { name: "SUMIFS", func: .SumIfs, min: 3, max: MANY },
+    Signature { name: "AVERAGEIFS", func: .AverageIfs, min: 3, max: MANY },
+    Signature { name: "MAXIFS", func: .MaxIfs, min: 3, max: MANY },
+    Signature { name: "MINIFS", func: .MinIfs, min: 3, max: MANY },
+    Signature { name: "IFS", func: .Ifs, min: 2, max: MANY },
+    Signature { name: "SWITCH", func: .Switch, min: 3, max: MANY },
+    Signature { name: "IFNA", func: .IfNa, min: 2, max: 2 },
+    Signature { name: "XOR", func: .Xor, min: 1, max: MANY },
+    Signature { name: "TRUE", func: .True, min: 0, max: 0 },
+    Signature { name: "FALSE", func: .False, min: 0, max: 0 },
+    Signature { name: "NA", func: .Na, min: 0, max: 0 },
+    Signature { name: "ISNA", func: .IsNa, min: 1, max: 1 },
+    Signature { name: "ISERR", func: .IsErr, min: 1, max: 1 },
+    Signature { name: "ISLOGICAL", func: .IsLogical, min: 1, max: 1 },
+    Signature { name: "ISNONTEXT", func: .IsNonText, min: 1, max: 1 },
+    Signature { name: "ISEVEN", func: .IsEven, min: 1, max: 1 },
+    Signature { name: "ISODD", func: .IsOdd, min: 1, max: 1 },
+    Signature { name: "N", func: .ToNumber, min: 1, max: 1 },
+    Signature { name: "T", func: .ToText, min: 1, max: 1 },
+    Signature { name: "XLOOKUP", func: .XLookup, min: 3, max: 6 },
+    Signature { name: "XMATCH", func: .XMatch, min: 2, max: 4 },
+    Signature { name: "LOOKUP", func: .Lookup, min: 2, max: 3 },
+    Signature { name: "LARGE", func: .Large, min: 2, max: 2 },
+    Signature { name: "SMALL", func: .Small, min: 2, max: 2 },
+    Signature { name: "RANK", func: .Rank, min: 2, max: 3 },
+    Signature { name: "RANK.EQ", func: .Rank, min: 2, max: 3 },
+    Signature { name: "PERCENTILE", func: .Percentile, min: 2, max: 2 },
+    Signature { name: "PERCENTILE.INC", func: .Percentile, min: 2, max: 2 },
+    Signature { name: "QUARTILE", func: .Quartile, min: 2, max: 2 },
+    Signature { name: "QUARTILE.INC", func: .Quartile, min: 2, max: 2 },
+    Signature { name: "MODE", func: .Mode, min: 1, max: MANY },
+    Signature { name: "MODE.SNGL", func: .Mode, min: 1, max: MANY },
+    Signature { name: "STDEVP", func: .StdevP, min: 1, max: MANY },
+    Signature { name: "STDEV.P", func: .StdevP, min: 1, max: MANY },
+    Signature { name: "VARP", func: .VarP, min: 1, max: MANY },
+    Signature { name: "VAR.P", func: .VarP, min: 1, max: MANY },
+    Signature { name: "GEOMEAN", func: .GeoMean, min: 1, max: MANY },
+    Signature { name: "CORREL", func: .Correl, min: 2, max: 2 },
+    Signature { name: "SLOPE", func: .Slope, min: 2, max: 2 },
+    Signature { name: "INTERCEPT", func: .Intercept, min: 2, max: 2 },
+    Signature { name: "FORECAST", func: .Forecast, min: 3, max: 3 },
+    Signature { name: "FORECAST.LINEAR", func: .Forecast, min: 3, max: 3 },
+    Signature { name: "TRUNC", func: .Trunc, min: 1, max: 2 },
+    Signature { name: "QUOTIENT", func: .Quotient, min: 2, max: 2 },
+    Signature { name: "GCD", func: .Gcd, min: 1, max: MANY },
+    Signature { name: "LCM", func: .Lcm, min: 1, max: MANY },
+    Signature { name: "FACT", func: .Fact, min: 1, max: 1 },
+    Signature { name: "COMBIN", func: .Combin, min: 2, max: 2 },
+    Signature { name: "PERMUT", func: .Permut, min: 2, max: 2 },
+    Signature { name: "EVEN", func: .Even, min: 1, max: 1 },
+    Signature { name: "ODD", func: .Odd, min: 1, max: 1 },
+    Signature { name: "MROUND", func: .MRound, min: 2, max: 2 },
+    Signature { name: "SUMSQ", func: .SumSq, min: 1, max: MANY },
+    Signature { name: "SINH", func: .Sinh, min: 1, max: 1 },
+    Signature { name: "COSH", func: .Cosh, min: 1, max: 1 },
+    Signature { name: "TANH", func: .Tanh, min: 1, max: 1 },
+    Signature { name: "RAND", func: .Rand, min: 0, max: 0 },
+    Signature { name: "RANDBETWEEN", func: .RandBetween, min: 2, max: 2 },
+    Signature { name: "PMT", func: .Pmt, min: 3, max: 5 },
+    Signature { name: "PV", func: .Pv, min: 3, max: 5 },
+    Signature { name: "FV", func: .Fv, min: 3, max: 5 },
+    Signature { name: "NPER", func: .NPer, min: 3, max: 5 },
+    Signature { name: "RATE", func: .Rate, min: 3, max: 6 },
+    Signature { name: "IPMT", func: .IPmt, min: 4, max: 6 },
+    Signature { name: "PPMT", func: .PPmt, min: 4, max: 6 },
+    Signature { name: "NPV", func: .Npv, min: 2, max: MANY },
+    Signature { name: "IRR", func: .Irr, min: 1, max: 2 },
+    Signature { name: "SLN", func: .Sln, min: 3, max: 3 },
+    Signature { name: "EDATE", func: .EDate, min: 2, max: 2 },
+    Signature { name: "EOMONTH", func: .EoMonth, min: 2, max: 2 },
+    Signature { name: "DAYS", func: .Days, min: 2, max: 2 },
+    Signature { name: "DATEDIF", func: .DateDif, min: 3, max: 3 },
+    Signature { name: "NETWORKDAYS", func: .NetworkDays, min: 2, max: 3 },
+    Signature { name: "WORKDAY", func: .Workday, min: 2, max: 3 },
+    Signature { name: "WEEKNUM", func: .WeekNum, min: 1, max: 2 },
+    Signature { name: "ISOWEEKNUM", func: .IsoWeekNum, min: 1, max: 1 },
+    Signature { name: "DATEVALUE", func: .DateValue, min: 1, max: 1 },
+    Signature { name: "TIME", func: .Time, min: 3, max: 3 },
+    Signature { name: "TEXT", func: .TextOf, min: 2, max: 2 },
+    Signature { name: "TEXTJOIN", func: .TextJoin, min: 3, max: MANY },
+    Signature { name: "PROPER", func: .Proper, min: 1, max: 1 },
+    Signature { name: "SEARCH", func: .Search, min: 2, max: 3 },
+    Signature { name: "REPLACE", func: .Replace, min: 4, max: 4 },
+    Signature { name: "EXACT", func: .Exact, min: 2, max: 2 },
+    Signature { name: "CHAR", func: .Char, min: 1, max: 1 },
+    Signature { name: "UNICHAR", func: .Char, min: 1, max: 1 },
+    Signature { name: "CODE", func: .CodeOf, min: 1, max: 1 },
+    Signature { name: "UNICODE", func: .CodeOf, min: 1, max: 1 },
+    Signature { name: "CLEAN", func: .Clean, min: 1, max: 1 },
+    Signature { name: "TEXTBEFORE", func: .TextBefore, min: 2, max: 3 },
+    Signature { name: "TEXTAFTER", func: .TextAfter, min: 2, max: 3 },
 ]
 
 @derive(Copy, Eq, Show)

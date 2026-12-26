@@ -1,0 +1,34 @@
+namespace redcell
+
+test "the menu bar lists every command once, and its lines do what they say" {
+    let s = State {}
+    let _ = s.doc.type_in(at("A1"), "b")
+    let _ = s.doc.type_in(at("A2"), "a")
+    let bar = bar_menus(s)
+    assert bar.marks.len() == bar.msgs.len()
+    let seen: Set<str> = Set.new()
+    let keys: Set<str> = Set.new()
+    let depth: i64 = 0
+    for line in bar.spec.split("\n") {
+        let part = line.split("\t")
+        if part[0] == "S" { depth += 1 }
+        if part[0] == "E" { depth -= 1 }
+        if part[0] != "I" { continue }
+        assert part.len() == 4
+        assert seen.insert(part[1].clone())
+        if !part[3].is_empty() { assert keys.insert(part[3].clone()) }
+        if part[2] == "Sort A to Z" {
+            let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+            update(mut s, bar.msgs[std.num.parse_u64(part[1]) ?? 0].clone(), mut cmds)
+        }
+    }
+    assert depth == 0
+    assert keys.contains("SC-s") && keys.contains("C-o")
+    assert s.doc.shown(at("A1")) == "a"
+    // Lines keep their numbers whatever the sheet holds, since the menus are only listed once.
+    let _ = s.doc.style_area(s.area, calc.Patch { bold: .Some(true) })
+    s.dialog = .Some(Dialog { title: "Save?", lines: [], buttons: [] })
+    let later = bar_menus(s)
+    assert later.spec == bar.spec
+    assert later.marks != bar.marks
+}

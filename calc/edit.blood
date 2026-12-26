@@ -40,7 +40,8 @@ pub fn Doc.type_in(mut d: Doc, p: Pos, text: str) -> Option<str> {
     if t.content == d.book.content(p) { return .None }
     let own = d.book.look(p)
     let style = d.style(p)
-    let look = if t.format.is_some() && t.restyle(style) != style { d.book.look_of(t.restyle(style)) } else { own }
+    let new = if t.content is .Formula(src) { d.formula_style(p, src, style) } else { t.restyle(style) }
+    let look = if new != style { d.book.look_of(new) } else { own }
     let _ = d.apply([.Cells([Saved { pos: p, content: t.content, look }])], Area.of(p, p))
     .None
 }

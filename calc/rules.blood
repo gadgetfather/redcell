@@ -158,6 +158,28 @@ priv fn matches(v: Value, shown: str, want: str) -> bool {
     std.text.lower(shown) == std.text.lower(want)
 }
 
+/// A cell's style with the highlights that match it. `facts` holds one for each highlight.
+pub fn Doc.style_shown(d: Doc, p: Pos, rules: Vec<Highlight>, facts: Vec<Facts>) -> Style {
+    let out = d.style(p)
+    for i in 0..std.num.min(rules.len(), facts.len()) {
+        if !rules[i].area.contains(p) { continue }
+        if facts.get_view(i) is .Some(f) && rules[i].check(d.book.value(p), d.shown(p), f) is .Some(fill) {
+            if fill.is_some() { out.fill = fill }
+            if rules[i].ink.is_some() { out.ink = rules[i].ink }
+            if rules[i].bold { out.bold = true }
+        }
+    }
+    out
+}
+
+/// Black or white, whichever reads better on a fill.
+pub fn ink_on(rgb: u32) -> u32 {
+    let r = ((rgb >> 16) & 255).to_f32()
+    let g = ((rgb >> 8) & 255).to_f32()
+    let b = (rgb & 255).to_f32()
+    if r * 0.299 + g * 0.587 + b * 0.114 > 140.0 { 0x1d1a1b } else { 0xffffff }
+}
+
 /// The input rule on a cell. A later rule wins over an earlier one.
 pub fn Doc.input_rule(d: Doc, p: Pos) -> Option<InputRule> {
     let rules = d.sheet(p.tab()).inputs.len()

@@ -16,7 +16,7 @@ test "the toolbar fits, and leaves room for the window's own buttons" {
     for w in [600.0f32, 640.0, 699.0, 700.0, 735.0, 819.0, 820.0, 1180.0, 1470.0, 2560.0] {
         let scene = shown_at(State {}, w, 700.0)
         let last: f32 = 0.0
-        for id in [page.child("menubar").child("View"), page.child("tools").child("align"), page.child("tools").child("undo"), page.child("tools").child("find"), page.child("menubar").child("File")] {
+        for id in [page.child("tools").child("align"), page.child("tools").child("undo"), page.child("tools").child("find"), page.child("tools").child("format")] {
             // Buttons that made room are not there at all.
             let Some(r) = scene.rect_of(id) else { continue }
             assert r.right() <= w - 4.0
@@ -38,4 +38,54 @@ test "panels stay inside a small window" {
         assert r.w > 200.0
         assert r.right() <= 600.5
     }
+}
+
+test "nothing overlaps, is cut off or is too small to read" {
+    let s = State {}
+    for c in [("A1", "A very long name for a column, much too long"), ("B1", "Sold"), ("A2", "x"), ("B2", "4")] { let _ = s.doc.type_in(at(c.0), c.1) }
+    insert_chart(mut s, .Column)
+    let found: Vec<str> = []
+    for w in [600.0f32, 735.0, 1180.0] {
+        for p in [Panel.None, .Find, .Highlight, .Input, .Pivot, .Chart] {
+            s.panel = p
+            open_form(mut s)
+            for f in ui.lint_layout(shown_at(s, w, 700.0), ui.LayoutLintConfig {}) {
+                // The names that only VoiceOver reads.
+                if f.rect.w <= 1.0 || f.rect.h <= 1.0 { continue }
+                found.push("$w, $p: ${f.rule.slug()} ${f.detail} at ${f.rect.x},${f.rect.y} ${f.rect.w}x${f.rect.h}")
+            }
+        }
+    }
+    assert std.text.join(found, "\n") == ""
+}
+
+/// Buttons whose label would not stand in the middle, from top to bottom. The library takes a label
+/// with more than 2.2 times its size to itself for a text of many lines, and starts it at the top.
+priv fn crooked(scene: ui.Scene<Msg>, mut out: Vec<str>) {
+    let d = scene.slab.v.decl
+    let shown = scene.slab.shown
+    for i in 0..d.len() {
+        if !(d.kind[i] is ui.engine.Kind.Button) || d.text_len[i] == 0 || d.msg[i].is_none() { continue }
+        let r = shown.presented[i]
+        let room = ui.engine.button_text_rect(r, shown.style[i].pad).h
+        let size = d.font[i].size_pt
+        if room > 2.2 * size { out.push("$size points in $room at ${r.x},${r.y} ${r.w}x${r.h}") }
+    }
+}
+
+test "labels stand in the middle of their buttons" {
+    let found: Vec<str> = []
+    let s = State {}
+    leave(mut s, .Quit)
+    let _ = s.doc.type_in(at("A1"), "x")
+    leave(mut s, .Quit)
+    assert s.dialog.is_some()
+    crooked(shown_at(s, 1180.0, 700.0), mut found)
+    s.dialog = .None
+    for p in [Panel.None, .Find, .Highlight, .Input, .Pivot, .Chart] {
+        s.panel = p
+        open_form(mut s)
+        crooked(shown_at(s, 1180.0, 700.0), mut found)
+    }
+    assert std.text.join(found, "\n") == ""
 }

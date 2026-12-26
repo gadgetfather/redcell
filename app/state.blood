@@ -17,7 +17,7 @@ pub enum Cmd {
     Dark, Panel(Panel), Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Show)
 pub enum Panel { None, Find, Highlight, Input, Pivot, Chart }
 
 @derive(Copy, Eq)
@@ -97,6 +97,7 @@ pub enum Msg {
     HideNote
     ChartTitle(str)
     ChartTitled
+    Form(FormMsg)
     Choose(str)
     /// Ticks or clears a line of the filter menu; none is the line for all of them.
     Tick(Option<u64>)
@@ -143,6 +144,8 @@ pub struct State {
     /// The picked chart, and its title while it is being typed.
     pub chart: Option<u32> = .None
     pub title: str = ""
+    /// What the open panel holds so far.
+    pub form: Form = Form {}
     pub find: calc.Query = calc.Query { text: "" }
     pub with: str = ""
     pub note: str = ""
@@ -436,6 +439,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HideNote => s.note = ""
         .ChartTitle(t) => s.title = t
         .ChartTitled => { let t = s.title.clone(); change_chart(mut s, { c => calc.Chart { title: t.clone(), ..c.clone() } }); cmds.focus(grid_id()) }
+        .Form(m) => on_form(mut s, move m, mut cmds)
         .Wake => {}
         .CloseWindow => leave(mut s, .Quit)
         .Answer => { s.dialog = .None; cmds.focus(grid_id()) }
@@ -492,6 +496,7 @@ fn go_to_tab(mut s: State, t: u32) {
     s.scroll_x = 0.0
     s.scroll_y = 0.0
     pick_chart(mut s, .None)
+    if s.panel is .Pivot { s.panel = .None }
     let first = calc.Pos.on(t, 0, 0)
     s.select(first, first)
     // A pivot table shows its source as it is now.

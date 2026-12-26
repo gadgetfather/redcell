@@ -127,12 +127,25 @@ pub fn Doc.refresh_pivot(mut d: Doc, tab: u32) -> bool {
 
 /// Adds a tab with a pivot table, as one edit. Answers the tab.
 pub fn Doc.add_pivot(mut d: Doc, p: Pivot) -> Option<u32> {
-    if p.source.rows() < 2 || p.value.to_u64() >= p.source.cols() || p.rows.is_empty() { return .None }
-    for c in p.rows { if c.to_u64() >= p.source.cols() { return .None } }
-    for c in p.cols { if c.to_u64() >= p.source.cols() { return .None } }
+    if !p.makes_sense() { return .None }
     let tab = d.add_tab("Pivot")?
     let _ = d.set_sheet(tab, Sheet { pivot: .Some(p.clone()), frozen_rows: 1, ..Sheet {} }, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
     let filled = d.refresh_pivot(tab)
     d.join(if filled { 3 } else { 2 })
     .Some(tab)
+}
+
+priv fn Pivot.makes_sense(p: Pivot) -> bool {
+    let n = p.source.cols()
+    p.source.rows() > 1 && !p.rows.is_empty() && p.value.to_u64() < n && p.rows.all({ c => c.to_u64() < n }) && p.cols.all({ c => c.to_u64() < n })
+}
+
+/// Changes the pivot table on a tab, as one edit. Answers false if that changes nothing or can't work.
+pub fn Doc.set_pivot(mut d: Doc, tab: u32, p: Pivot) -> bool {
+    let sheet = d.layout(tab)
+    if sheet.pivot.is_none() || !p.makes_sense() || sheet.pivot == .Some(p.clone()) { return false }
+    sheet.pivot = .Some(p.clone())
+    let _ = d.set_sheet(tab, sheet, Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+    if d.refresh_pivot(tab) { d.join(2) }
+    true
 }

@@ -1,0 +1,17 @@
+/// The menu bar at the top of the Mac's screen, and printing: Blood's own window library has neither.
+Package {
+    name: "mac"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    ffi: Ffi {
+        symbols: ["redcell_*"]
+        common: Link { include_dirs: ["."] }
+        macos: Link {
+            c_sources: ["menu_mac.m", "print_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "PDFKit"]
+        }
+        linux: Link { c_sources: ["none.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+    }
+}

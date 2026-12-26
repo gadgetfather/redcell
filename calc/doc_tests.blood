@@ -270,3 +270,23 @@ test "every kind of chart draws inside its box" {
     // A chart whose cells hold no numbers says so.
     assert d.plot(d.new_chart(Area.of(Pos.new(50, 0), Pos.new(60, 1)), .Line), 400.0, 300.0).len() == 1
 }
+
+test "a typed formula takes the look of what it is made of" {
+    let d = Doc.new()
+    let cells: [(str, str); 7] = [("A1", "Price"), ("A2", "€4.50"), ("A3", "€10"), ("B2", "2026-12-26"), ("B3", "2026-12-24"), ("C2", "3"), ("C3", "20%")]
+    for c in cells { let _ = d.type_in(at(c.0), c.1) }
+    let cases: [(str, str); 16] = [
+        ("=SUM(A1:A3)", "€14.50"), ("=A2*C2", "€13.50"), ("=A3*C3", "€2.00"), ("=A3/A2", "2.22222222222222"), ("=A3/4", "€2.50")
+        ("=B2+7", "2027-01-02"), ("=B2-B3", "2"), ("=DATE(2026,1,2)", "2026-01-02"), ("=EDATE(B2,1)", "2027-01-26"), ("=C2+1", "4")
+        ("=IF(C2>1,A2,0)", "€4.50"), ("=XLOOKUP(3,C2:C3,B2:B3)", "2026-12-26"), ("=YEAR(B2)", "2026"), ("=MAX(B2:B3)", "2026-12-26"), ("=TIME(9,30,0)", "09:30:00"), ("=C3", "20%")
+    ]
+    for i in 0..cases.len() {
+        let p = Pos.new(i.to_u32(), 9)
+        let _ = d.type_in(p, cases[i].0)
+        std.test.assert_eq(cases[i].0, d.shown(p), cases[i].1)
+    }
+    // A format someone chose stays.
+    let _ = d.type_in(at("F2"), "€1")
+    let _ = d.type_in(at("F2"), "=C2")
+    assert d.shown(at("F2")) == "€3.00"
+}

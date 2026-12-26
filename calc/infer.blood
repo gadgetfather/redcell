@@ -1,0 +1,90 @@
+/// How a formula's result should look, going by what it is made of: dates stay dates and money
+/// stays money.
+namespace calc
+
+/// The style for a cell someone typed `src` into, when the cell had no number format yet.
+fn Doc.formula_style(d: Doc, p: Pos, src: str, own: Style) -> Style {
+    if !(own.format is .General) { return own }
+    let program = compile(src, d.book.tabs, p.tab())
+    if program.refused.is_some() { return own }
+    let stack: Vec<Option<Style>> = []
+    for op in program.ops {
+        match op {
+            .Cell(q) => stack.push(shape_at(d, q))
+            // The last cell rather than the first, which is often a title.
+            .Area(a) => stack.push(shape_of(d, a))
+            .Negate => {}
+            .Percent => { let _ = stack.try_pop(); stack.push(.None) }
+            .Binary(b) => {
+                let y = stack.try_pop() ?? .None
+                let x = stack.try_pop() ?? .None
+                stack.push(combined(d.book, b, x, y))
+            }
+            .Call { func, argc } => {
+                let from = stack.len() - argc.to_u64()
+                let shape = call_shape(func, stack.view_of()[from..])
+                stack.truncate(from)
+                stack.push(shape)
+            }
+            _ => stack.push(.None)
+        }
+    }
+    match stack.try_pop() ?? .None {
+        .Some(s) => Style { format: s.format, decimals: s.decimals, currency: s.currency, code: s.code, ..own }
+        .None => own
+    }
+}
+
+priv fn shape_at(d: Doc, p: Pos) -> Option<Style> {
+    let s = d.style(p)
+    if s.format is .General | .Number { .None } else { .Some(s) }
+}
+
+/// The format of an area's first cell with a number.
+priv fn shape_of(d: Doc, a: Area) -> Option<Style> {
+    // A title or two may come first, but there is no need to search a long column.
+    let last = std.num.min(a.r1, a.r0 + 20)
+    for r in a.r0..last + 1 {
+        let p = Pos.new(r, a.c0)
+        if d.book.value(p) is .Num(_) { return shape_at(d, p) }
+    }
+    .None
+}
+
+priv fn combined(b: Book, op: BinaryOp, x: Option<Style>, y: Option<Style>) -> Option<Style> {
+    match (op, x, y) {
+        // A date less a date is a number of days.
+        (.Sub, .Some(s), .Some(t)) if b.is_dated(s) && b.is_dated(t) => .None
+        (.Add, .Some(s), _) => .Some(s)
+        (.Add, .None, t) => t
+        (.Sub, s, _) => s
+        // A price times a count is money; money over money is a share.
+        (.Mul, .Some(s), _) if (s.format is .Currency) => .Some(s)
+        (.Mul, _, .Some(t)) if (t.format is .Currency) => .Some(t)
+        (.Div, .Some(s), .Some(t)) if (s.format is .Currency) && (t.format is .Currency) => .None
+        (.Div, .Some(s), _) if (s.format is .Currency) => .Some(s)
+        _ => .None
+    }
+}
+
+priv fn call_shape(func: Func, args: [Option<Style>]) -> Option<Style> {
+    match func {
+        .Date | .Today | .EDate | .EoMonth | .Workday | .DateValue => .Some(Style { format: .Date })
+        .Now => .Some(Style { format: .DateTime })
+        .Time => .Some(Style { format: .Time })
+        .Sum | .Average | .Min | .Max | .Median | .Mode | .Large | .Small | .Percentile | .Quartile
+        | .Abs | .Round | .RoundUp | .RoundDown | .MRound | .Ceiling | .Floor | .Int | .Trunc | .Mod
+        | .IfError | .IfNa | .Index | .SumIfs | .AverageIfs | .MaxIfs | .MinIfs | .Stdev | .StdevP => first(args, 0)
+        .SumIf | .AverageIf | .XLookup | .Lookup => if args.len > 2 { args[2] } else { first(args, 0) }
+        .If => first(args, 1)
+        .Ifs => first(args, 1)
+        .Choose | .Switch => first(args, 1)
+        _ => .None
+    }
+}
+
+/// The first of the arguments from `from` on that has a format.
+priv fn first(args: [Option<Style>], from: u64) -> Option<Style> {
+    for a in args[from..] { if a.is_some() { return a } }
+    .None
+}

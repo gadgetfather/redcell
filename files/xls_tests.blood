@@ -1,0 +1,170 @@
+namespace files
+
+/// Builds the inside of an `.xls` file: numbers with the lowest byte first, texts and records.
+priv struct Maker { out: Vec<u8> = [] }
+
+priv fn low(x: u64, size: u64) -> Vec<u8> {
+    let v: Vec<u8> = []
+    for i in 0..size { v.push(if i < 8 { ((x >> (i * 8)) & 255).to_u8() } else { 0 }) }
+    v
+}
+
+/// A record from numbers of two bytes each, then loose bytes.
+priv fn Maker.rec(mut m: Maker, kind: u64, words: Vec<u64>, rest: Vec<u8>) {
+    m.out.push_bytes(low(kind, 2)[..])
+    m.out.push_bytes(low(words.len() * 2 + rest.len(), 2)[..])
+    for w in words { m.out.push_bytes(low(w, 2)[..]) }
+    m.out.push_bytes(rest[..])
+}
+
+/// Text with its length in one byte, in the narrow form.
+priv fn short_text(t: str) -> Vec<u8> {
+    let v: Vec<u8> = [t.len().to_u8(), 0]
+    v.push_bytes(std.bytes.of_str(t)[..])
+    v
+}
+
+priv fn cell_formula(row: u64, col: u64, answer: f64, steps: Vec<u8>) -> Vec<u8> {
+    let v: Vec<u8> = []
+    for x in [row, col, 0] { v.push_bytes(low(x, 2)[..]) }
+    v.push_bytes(low(std.f64.to_bits(answer), 8)[..])
+    v.push_bytes(low(0, 6)[..])
+    v.push_bytes(low(steps.len(), 2)[..])
+    v.push_bytes(steps[..])
+    v
+}
+
+/// The workbook stream in a compound file: a header, the table of sectors, the folder, the stream.
+priv fn boxed(stream: Vec<u8>, name: str) -> Vec<u8> {
+    let body = stream.clone()
+    // Shorter streams would have to live in the pool of small ones.
+    while body.len() < 4096 || body.len() % 512 != 0 { body.push(0) }
+    let count = body.len() / 512
+    let out: Vec<u8> = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
+    out.push_bytes(low(0, 16)[..])
+    for x in [0x3Eu64, 3, 0xFFFE, 9, 6] { out.push_bytes(low(x, 2)[..]) }
+    out.push_bytes(low(0, 10)[..])
+    for x in [1u64, 1, 0, 4096, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0, 0] { out.push_bytes(low(x, 4)[..]) }
+    for _i in 1..109 { out.push_bytes(low(0xFFFFFFFF, 4)[..]) }
+    let table: Vec<u8> = []
+    for x in [0xFFFFFFFDu64, 0xFFFFFFFE] { table.push_bytes(low(x, 4)[..]) }
+    for i in 0..count { table.push_bytes(low(if i + 1 == count { 0xFFFFFFFE } else { i + 3 }, 4)[..]) }
+    while table.len() < 512 { table.push(0xFF) }
+    out.push_bytes(table[..])
+    let folder: Vec<u8> = []
+    for item in [("Root Entry", 5u64, 0xFFFFFFFEu64, 0u64), (name.clone(), 2, 2, body.len())] {
+        let e: Vec<u8> = []
+        for b in std.bytes.of_str(item.0) { e.push(b); e.push(0) }
+        while e.len() < 64 { e.push(0) }
+        e.push_bytes(low(item.0.len() * 2 + 2, 2)[..])
+        e.push_bytes(low(item.1, 50)[..])
+        e.push_bytes(low(item.2, 4)[..])
+        e.push_bytes(low(item.3, 8)[..])
+        folder.push_bytes(e[..])
+    }
+    while folder.len() < 512 { folder.push(0) }
+    out.push_bytes(folder[..])
+    out.push_bytes(body[..])
+    out
+}
+
+/// The part before the tabs, which says where each of the two starts.
+priv fn globals(first: u64, second: u64) -> Vec<u8> {
+    let m = Maker {}
+    m.rec(0x809, [0x600, 5, 0, 0], [])
+    for face in [(0x7FFFu64, 400u64), (10, 700)] {
+        m.rec(0x31, [200, 0, face.0, face.1, 0], [0, 0, 0, 0, 5, 0, 'A', 'r', 'i', 'a', 'l'])
+    }
+    m.rec(0x41E, [164, 5], [0, '0', '.', '0', '0', '%'])
+    // Plain; the red bold font in the middle, on yellow, with a line below; and a percentage.
+    m.rec(0xE0, [0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0x20C0], [])
+    m.rec(0xE0, [1, 0, 0, 0x22, 0, 0x1000, 0, 8 << 7, 1 << 10, 0x200D], [])
+    m.rec(0xE0, [0, 164, 0, 0x20, 0, 0, 0, 0, 0, 0x20C0], [])
+    m.rec(0x85, [first & 0xFFFF, first >> 16, 0], short_text("Q1"))
+    m.rec(0x85, [second & 0xFFFF, second >> 16, 1], short_text("Old notes"))
+    m.rec(0x1AE, [2, 0x401], [])
+    m.rec(0x17, [1, 0, 1, 1], [])
+    // The second text is cut in two, and goes on in wide letters.
+    m.rec(0xFC, [2, 0, 2, 0, 4], [0, 'N', 'a', 'm', 'e', 5, 0, 0, 'c', 'a'])
+    m.rec(0x3C, [], [1, 'f', 0, 0xE9, 0, 0x3A, 0x26])
+    m.rec(0x0A, [], [])
+    m.out
+}
+
+/// Two tabs, one of them hidden, with most kinds of cell.
+priv fn old_workbook() -> Vec<u8> {
+    let sheet = Maker {}
+    sheet.rec(0x809, [0x600, 0x10, 0, 0], [])
+    sheet.rec(0x7D, [0, 1, 256 * 20, 0, 0], [])
+    sheet.rec(0x208, [1, 0, 5, 600, 0, 0, 0x40, 0], [])
+    sheet.rec(0xFD, [0, 0, 1, 0, 0], [])
+    sheet.rec(0xFD, [0, 1, 0, 1, 0], [])
+    // 1.5 and 2.25 packed, the second as hundredths of a whole number, then a full number.
+    sheet.rec(0xBD, [1, 0, 0, 0, 0x3FF8, 0, 225 * 4 + 3, 0, 1], [])
+    sheet.rec(0x203, [1, 2, 2], low(std.f64.to_bits(0.125), 8))
+    sheet.rec(0x205, [1, 3, 0], [1, 0])
+    sheet.rec(0x205, [1, 4, 0], [7, 1])
+    // (A2+B2)*2
+    sheet.rec(0x06, [], cell_formula(2, 0, 7.5, [0x44, 1, 0, 0, 0xC0, 0x44, 1, 0, 1, 0xC0, 0x03, 0x15, 0x1E, 2, 0, 0x05]))
+    // SUM of whole columns on the other tab, and ROUND, which has a set number of arguments.
+    sheet.rec(0x06, [], cell_formula(2, 1, 3.0, [0x3B, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 1, 0, 0x19, 0x10, 0, 0, 0x1E, 0, 0, 0x41, 27, 0]))
+    // Two cells that share a formula: the one to the left, plus one.
+    sheet.rec(0x06, [], cell_formula(3, 1, 11.0, [0x01, 3, 0, 1, 0]))
+    sheet.rec(0x4BC, [3, 4, 0x0101, 0, 9], [0x4C, 0, 0, 0xFF, 0xC0, 0x1E, 1, 0, 0x03])
+    sheet.rec(0x06, [], cell_formula(4, 1, 1.0, [0x01, 3, 0, 1, 0]))
+    sheet.rec(0xE5, [1, 6, 7, 0, 2], [])
+    sheet.rec(0x23E, [0x6BE, 0, 0, 0], [])
+    sheet.rec(0x41, [1, 2, 2, 1, 0], [])
+    sheet.rec(0x1C, [0, 0, 0, 1, 0], [])
+    sheet.rec(0x0A, [], [])
+    let other = Maker {}
+    other.rec(0x809, [0x600, 0x10, 0, 0], [])
+    other.rec(0x203, [0, 0, 0], low(std.f64.to_bits(3.0), 8))
+    other.rec(0x0A, [], [])
+
+    let size = globals(0, 0).len()
+    let all = globals(size, size + sheet.out.len())
+    all.push_bytes(sheet.out[..])
+    all.push_bytes(other.out[..])
+    boxed(all, "Workbook")
+}
+
+test "old Excel files open" {
+    let d = open(old_workbook(), "a.xls")?
+    let text = std.text.from_utf8_lossy(write_json(d))
+    let missing: Vec<str> = []
+    for part in [
+        "\"name\": \"Q1\"", "\"name\": \"Old notes\"", "\"value\": \"Name\"", "\"café☺\"", "\"A2\": 1.5", "\"B2\": 2.25", "\"value\": 0.125", "\"percent\""
+        "\"D2\": true", "#DIV/0!", "\"=(A2+B2)*2\", \"value\": 7.5", "\"=ROUND(SUM('Old notes'!$$A:$$B),0)\", \"value\": 3", "\"=A4+1\"", "\"=A5+1\"", "\"A7:C8\""
+        "\"frozenRows\": 2", "\"frozenColumns\": 1", "\"bold\": true", "#ff0000", "#ffff00", "\"borderBottom\": \"#000000\"", "\"center\"", "\"width\": 140", "\"height\": 40"
+    ] { if !text.contains(part) { missing.push(part.clone()) } }
+    assert joined(missing, " / ") == ""
+    assert d.losses == ["Hidden sheets, which show as ordinary tabs.", "Comments."]
+}
+
+test "old Excel files that can't be opened say why" {
+    let ancient = Maker {}
+    ancient.rec(0x809, [0x500, 5, 0, 0], [])
+    assert (try open(boxed(ancient.out, "Book"), "a.xls")) is .Err(.Refused(_))
+    let locked = Maker {}
+    locked.rec(0x809, [0x600, 5, 0, 0], [])
+    locked.rec(0x2F, [1, 1], [])
+    assert (try open(boxed(locked.out, "Workbook"), "a.xls")) is .Err(.Locked)
+    assert (try open(boxed(ancient.out, "EncryptedPackage"), "a.xlsx")) is .Err(.Locked)
+    assert (try open(boxed(ancient.out, "WordDocument"), "a.xls")) is .Err(.Unknown)
+    assert (try open(std.bytes.of_str("<html><table>"), "a.xls")) is .Err(.Refused(_))
+    // Many programs give a table in plain text this name.
+    assert open(std.bytes.of_str("a\tb\n1\t2\n"), "a.xls")?.book.formula_count() == 0
+}
+
+test "a damaged old Excel file never crashes the reader" {
+    let whole = old_workbook()
+    let opened: u64 = 0
+    for i in 0..whole.len() / 7 {
+        let b = whole.clone()
+        b[i * 7] = (b[i * 7] ^ 0xFF)
+        if (try open(b, "a.xls")) is .Ok(_) { opened += 1 }
+        if i % 8 == 0 && (try open(whole[..i * 7].to_vec(), "a.xls")) is .Ok(_) { opened += 1 }
+    }
+    assert opened > 0
+}

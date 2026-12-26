@@ -1,6 +1,6 @@
 # Redcell for agents
 
-The `redcell` command reads, edits and converts spreadsheets without opening a window. Results are
+The `redcell` command reads, edits and converts spreadsheets without opening a window. `redcell convert in.xlsx out.pdf` makes pages to look at. Results are
 JSON on standard output. Errors are one line on standard error, with exit code 1.
 
 ```sh
@@ -15,7 +15,7 @@ redcell edit book.xlsx edits.json --out new.xlsx
 redcell convert book.xlsx book.md
 ```
 
-Formats, by file ending: `.xlsx`, `.csv`, `.tsv`, `.json`, `.redcell`, and `.md` for writing. The best one
+Formats, by file ending: `.xlsx`, `.csv`, `.tsv`, `.json`, `.redcell`, `.xls` and `.ods` for reading, and `.md` for writing. The best one
 for an agent to read, compare or write by hand is [`.redcell`](format.md), which is plain JSON and keeps everything.
 
 When a format can't hold something, or a file had something Redcell can't read, the answer has a
@@ -47,7 +47,7 @@ A misspelt key is refused, not ignored.
 ```
 
 Any edit also takes `sheet`, a sheet's name. Without it, or a name in the range (`Costs!A1`), the first sheet
-is meant. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026-01-31"` a date. Add
+is meant. The [functions](functions.md) are Excel's. Text goes in as if typed: `"=A1*2"` is a formula, `"$5"` money, `"2026-01-31"` a date. Add
 `"raw": true` to keep text as it is.
 
 | op | needs | may have |
