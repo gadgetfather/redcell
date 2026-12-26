@@ -57,7 +57,7 @@ priv fn from_the_end(all: Vec<calc.Area>, rows: bool) -> Vec<calc.Area> {
 
 priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     // Undo in the cell editor belongs to the editor, and everything else applies to the finished cell.
-    if s.is_editing() && !(c is .Copy | .Cut | .Paste) && !s.finish() { return }
+    if s.is_editing() && !(c is .Copy | .Cut | .Paste | .Pin | .Panel(.Functions)) && !s.finish() { return }
     let a = s.area
     let tab = s.tab
     let col = a.first().local_col()
@@ -211,6 +211,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.key("root").child("page").child("body").child("panel").child("body").child("a"))
             return
         }
+        .Pin => { s.pin(); return }
         .Panel(p) => { s.panel = if s.panel == p { .None } else { p }; open_form(mut s) }
         .Chart(k) => insert_chart(mut s, k)
         .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })

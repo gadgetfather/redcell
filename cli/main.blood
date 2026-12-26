@@ -37,6 +37,8 @@ enum Command {
         @cli.Command(positional: true) to: str
         @cli.Command(help: "The sheet to write, for formats that hold one") sheet: Option<str>
     }
+    /// Lists formula functions with their arguments, all of them or those that fit a search such as `lookup`.
+    Functions { @cli.Command(positional: true) search: Option<str> }
     /// Runs a Model Context Protocol server on standard input and output.
     Mcp
 }
@@ -146,6 +148,25 @@ fn find_text(path: str, text: str, formulas: bool) -> str needs { std.sys.Fs, st
     o.into_str_lossy()
 }
 
+/// The help on every function whose name or purpose holds a text.
+fn functions(search: str) -> str {
+    let want = std.text.lower(search.trim())
+    let o = std.bytes.Bytes.new()
+    o.push_byte('[')
+    let first = true
+    for h in calc.HELP {
+        if !std.text.lower(h.name).contains(want) && !std.text.lower(h.what).contains(want) { continue }
+        o.push_str(if first { "\n  {\"use\": " } else { ",\n  {\"use\": " })
+        first = false
+        std.json.push_str(mut o, "${h.name}(${h.args})")
+        o.push_str(", \"does\": ")
+        std.json.push_str(mut o, h.what)
+        o.push_byte('}')
+    }
+    o.push_str(if first { "]" } else { "\n]" })
+    o.into_str_lossy()
+}
+
 /// `A1=5` as an edit.
 fn assignments(cells: Vec<str>) -> str fails { Stop } {
     if cells.is_empty() { fail Stop.Because("Give at least one CELL=VALUE.") }
@@ -188,6 +209,7 @@ fn run(c: Command) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fai
             o.push_byte('}')
             o.into_str_lossy()
         }
+        .Functions { search } => functions(search ?? "")
         .Mcp => ""
     }
 }

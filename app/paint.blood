@@ -70,6 +70,7 @@ fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
         if !s.is_editing() && !(s.panel is .Comment) && s.menu.is_none() && s.doc.comment_at(s.cursor) is .Some(k) { draw_comment(s, mut v, c, k, w, h) }
         else if !s.is_editing() && s.menu.is_none() && s.doc.explain(s.cursor) is .Some(why) && s.doc.book.value(s.cursor) is .Err(e) { draw_comment(s, mut v, c, calc.Comment { at: s.cursor, text: why, author: e.text() }, w, h) }
         if s.editing is .Quick | .Full { bar: false } { if s.cursor.tab() == s.tab { draw_editor(s, mut v, c, w) } }
+        if s.is_editing() { draw_assist(s, mut v, c, w, h) }
     }
     v.on_input({ move e =>
         match e.kind {
@@ -449,7 +450,7 @@ priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
         v.stack("edit", ui.Box { w: .Fixed(w), h: .Fixed(r.h + 1.0) }) { mut v =>
             let st = v.style(box)
             v.text_field("cell", "Cell ${s.cursor.name()}", s.field, ui.FieldSpec { w: .Fill, h: .Fill, style: st }, { move ch => .Field(ch, false) })
-            editor_keys(mut v, s.editing is .Quick, s.can_refer())
+            editor_keys(s, mut v, s.editing is .Quick, s.can_refer())
         }
     }
 }
@@ -457,13 +458,22 @@ priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
 /// What finishes an edit, on the cell's field and the formula bar alike.
 ///
 /// With `arrows`, the arrow keys finish too. Where a formula can take a reference they point at a cell instead.
-fn editor_keys(mut v: ui.View<Msg>, arrows: bool, points: bool) {
-    v.on_key(.Enter, ui.Mods {}, .Commit(.Down))
+fn editor_keys(s: State, mut v: ui.View<Msg>, arrows: bool, points: bool) {
+    // Return only takes a line of the list that the arrow keys went to. Tab also completes a function's name.
+    v.on_key(.Enter, ui.Mods {}, if s.offer_row is .Some(i) { .Take(i, .Down) } else { .Commit(.Down) })
     v.on_key(.Enter, ui.Mods { shift: true }, .Commit(.Up))
-    v.on_key(.Tab, ui.Mods {}, .Commit(.Right))
+    v.on_key(.Tab, ui.Mods {}, if s.offer_row is .Some(i) { .Take(i, .Right) } else if s.offers_functions() { .Take(0, .Stay) } else { .Commit(.Right) })
     v.on_key(.Tab, ui.Mods { shift: true }, .Commit(.Left))
-    v.on_key(.Escape, ui.Mods {}, .CancelEdit)
-    if arrows && points {
+    v.on_key(.Escape, ui.Mods {}, if s.offers_functions() { .CloseOffers } else { .CancelEdit })
+    v.on_key(.F { n: 4 }, ui.Mods {}, .Do(.Pin))
+    if !s.offers.is_empty() {
+        v.on_key(.Down, ui.Mods {}, .OfferStep(true))
+        v.on_key(.Up, ui.Mods {}, .OfferStep(false))
+        if arrows {
+            v.on_key(.Left, ui.Mods {}, .Commit(.Left))
+            v.on_key(.Right, ui.Mods {}, .Commit(.Right))
+        }
+    } else if arrows && points {
         for k in [(ui.KeyIn.Down, Way.Down), (ui.KeyIn.Up, Way.Up), (ui.KeyIn.Left, Way.Left), (ui.KeyIn.Right, Way.Right)] {
             for shift in [false, true] { for cmd in [false, true] { v.on_key(k.0, ui.Mods { shift, cmd }, .Point { way: k.1, shift, cmd }) } }
         }

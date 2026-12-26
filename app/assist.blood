@@ -1,0 +1,163 @@
+/// What shows under the text being typed: words from the same column, functions, and the arguments
+/// of the function the caret is in. Also the panel that lists every function.
+namespace redcell
+
+/// One line of the list, and what choosing it puts in the cell.
+@derive(Eq)
+pub struct Offer { pub label: str, pub note: str = "", pub put: str, pub function: bool = false }
+
+priv const MOST_OFFERS: u64 = 7
+priv const ASSIST_W: f32 = 400.0
+
+/// Works out the list again after the text changed.
+fn State.refresh_offers(mut s: State) {
+    s.offers = []
+    s.offer_row = .None
+    let text = s.field.value.clone()
+    let at = s.field.selection.end()
+    if !s.is_editing() || s.field.selection.start() != at { return }
+    if text.starts_with("=") {
+        let Some(from) = calc.name_start(text, at) else { return }
+        for h in calc.helps_for(text[from..at], MOST_OFFERS) { s.offers.push(Offer { label: h.name.clone(), note: h.what.clone(), put: h.put(), function: true }) }
+        return
+    }
+    if at != text.len() { return }
+    for t in s.doc.column_texts(s.cursor, text, MOST_OFFERS) { s.offers.push(Offer { label: t.clone(), put: t.clone() }) }
+}
+
+fn State.offers_functions(s: State) -> bool { !s.offers.is_empty() && s.offers[0].function }
+
+/// Puts a line of the list in the text. A word finishes the cell and moves on; a function waits for its arguments.
+fn State.take_offer(mut s: State, i: u64) {
+    if i >= s.offers.len() { return }
+    let o = s.offers[i].clone()
+    if o.function {
+        let at = s.field.selection.end()
+        s.field.select(calc.name_start(s.field.value, at) ?? at, at)
+        let _ = s.field.paste(o.put)
+    } else { s.field.set(o.put) }
+    s.offers = []
+    s.offer_row = .None
+}
+
+/// Starts or goes on with a formula that uses a function.
+fn State.put_function(mut s: State, h: calc.Help) {
+    if !s.is_editing() || !s.field.value.starts_with("=") {
+        if !s.finish() { return }
+        s.edit(.Some("="), .Full { bar: false })
+        s.field.select(1, 1)
+    }
+    let _ = s.field.paste(h.put())
+    s.refer = .None
+    s.offers = []
+}
+
+/// Pins the references at the caret one step further.
+fn State.pin(mut s: State) {
+    if !s.is_editing() || !s.field.value.starts_with("=") { s.note = "Edit a formula and put the caret in a reference, such as A1. This then writes $$A$$1, which stays the same when the formula is copied."; return }
+    let (from, to) = (s.field.selection.start(), s.field.selection.end())
+    let Some(done) = calc.pin(s.field.value, from, to, s.doc.tab_names(), s.cursor.tab()) else { return }
+    s.field.set(done.0)
+    s.field.select(if from == to { done.2 } else { done.1 }, done.2)
+    if s.refer is .Some(r) { s.refer = .Some((done.1, done.2, r.2)) }
+}
+
+/// Keeps the caret in the text that is being edited.
+fn State.editor_id(s: State) -> ui.Id { if s.editing is .Full { bar } && bar { bar_field_id() } else { cell_field_id() } }
+
+/// The list, or the function's arguments, under the cell or the formula bar.
+fn draw_assist(s: State, mut v: ui.View<Msg>, c: Colors, w: f32, h: f32) {
+    let place: (f32, f32, f32) = if s.editing is .Full { bar } && bar { (130.0, 2.0, 0.0) } else {
+        if s.cursor.tab() != s.tab { return }
+        let r = s.rect_of(s.doc.merged(s.cursor))
+        (r.x, r.bottom() + 4.0, r.y)
+    }
+    if !s.offers.is_empty() { draw_offers(s, mut v, c, w, h, place); return }
+    let call = calc.call_at(s.field.value, s.field.selection.end())
+    if !s.field.value.starts_with("=") || call.is_none() { return }
+    let name = call ?? calc.Call { name: "", arg: 0 }
+    let Some(about) = calc.help_on(name.name) else { return }
+    let (args, now) = about.at(name.arg)
+    // The arguments, in lines that fit.
+    let room = std.num.min(ASSIST_W, w - 12.0) - 24.0
+    let lines: Vec<Vec<(str, bool)>> = [[("${about.name}(", false)]]
+    let wide = calc.rough_width(about.name, 13.0) + 8.0
+    for i in 0..args.len() {
+        let text = "${args[i]}${if i + 1 < args.len() { ", " } else { ")" }}"
+        let more = calc.rough_width(text, 13.0) + 4.0
+        if wide + more > room { lines.push([]); wide = 0.0 }
+        wide += more
+        lines[lines.len() - 1].push((text, now == .Some(i)))
+    }
+    if args.is_empty() { lines[0].push((")", false)) }
+    let what = comment_lines(about.what, room)
+    let tall = (lines.len() + what.len()).to_f32() * 18.0 + 18.0
+    card(s, mut v, c, w, h, place, tall) { mut v =>
+        for i in 0..lines.len() {
+            v.row_at("args", i, ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                for k in 0..lines[i].len() {
+                    let (text, on) = lines[i][k].clone()
+                    v.row_at("arg", k, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center }) { mut v =>
+                        v.text("t", text, v.style(ui.Style { color: .Some(if on { c.accent } else { c.text }), font: ui.Font.sized(13.0, if on { ui.FACE_BOLD } else { ui.FACE_MEDIUM }) }))
+                    }
+                }
+            }
+        }
+        for i in 0..what.len() {
+            v.row_at("what", i, ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text_box("t", what[i], .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.5, 0) })) }
+        }
+    }
+}
+
+priv fn draw_offers(s: State, mut v: ui.View<Msg>, c: Colors, w: f32, h: f32, place: (f32, f32, f32)) {
+    card(s, mut v, c, w, h, place, s.offers.len().to_f32() * 24.0 + 10.0) { mut v =>
+        for i in 0..s.offers.len() {
+            let on = s.offer_row == .Some(i)
+            let st = v.style(ui.Style { bg: .Some(if on { c.accent.with_alpha(0.12) } else { c.page }), hover_bg: .Some(c.accent.with_alpha(0.12)), radius: 5.0 })
+            v.row_at("offer", i, ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+                v.on_click(.Take(i, .Stay))
+                v.text("label", s.offers[i].label, v.style(ui.Style { font: ui.Font.sized(13.0, if s.offers[i].function { ui.FACE_MEDIUM } else { 0 }) }))
+                if !s.offers[i].note.is_empty() {
+                    v.text_box("note", calc.cut(s.offers[i].note, 12.0, std.num.min(ASSIST_W, w - 12.0) - calc.rough_width(s.offers[i].label, 13.0) - 50.0), .Fill, .Fixed(17.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, 0) }))
+                }
+            }
+        }
+    }
+}
+
+/// A card under the text, or above it where there is no room.
+priv fn card(s: State, mut v: ui.View<Msg>, c: Colors, w: f32, h: f32, place: (f32, f32, f32), tall: f32, body: |mut ui.View<Msg>|) {
+    let wide = if s.offers.is_empty() || s.offers_functions() { std.num.min(ASSIST_W, w - 12.0) } else { 240.0f32 }
+    let x = std.num.clamp(place.0, 4.0, std.num.max(w - wide - 6.0, 4.0))
+    let y = if place.1 + tall + 6.0 < h || place.2 < tall { place.1 } else { place.2 - tall - 4.0 }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let look = v.style(ui.Style { overlay: true, bg: .Some(c.page), radius: 8.0, border_w: 1.0, border: .Some(c.edge), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.18, blocks_input: !s.offers.is_empty() })
+    v.stack("assist", ui.Box { w: .Fill, h: .Fill, style: over, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(wide), h: .Fixed(tall), style: look, pad: ui.Insets.xy(5.0, if s.offers.is_empty() { 8.0 } else { 5.0 }) }) { mut v => body(mut v) }
+    }
+}
+
+/// Every function by what it is for, or those that fit a search.
+fn draw_function_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    v.field("a", "Search functions", s.form.a, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.form.a) }, { move t => .Form(.A(t)) })
+    let want = std.text.lower(s.form.a.trim())
+    let hits: u64 = 0
+    for g in 0..calc.HELP_GROUPS.len() {
+        let named = false
+        for i in 0..calc.HELP.len() {
+            if calc.HELP[i].group.to_u64() != g { continue }
+            if !want.is_empty() && !std.text.lower(calc.HELP[i].name).contains(want) && !std.text.lower(calc.HELP[i].what).contains(want) { continue }
+            if !named { section(mut v, c, calc.HELP_GROUPS[g]); named = true }
+            hits += 1
+            let lines = comment_lines(calc.HELP[i].what, PANEL_W - 64.0)
+            let args = comment_lines("${calc.HELP[i].name}(${calc.HELP[i].args})", PANEL_W - 80.0)
+            let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, hover_bg: .Some(c.hover) })
+            v.col_at("function", i, ui.Box { w: .Fill, h: .Fixed((lines.len() + args.len()).to_f32() * 17.0 + 12.0), pad: ui.Insets.xy(8.0, 6.0), style: st }) { mut v =>
+                v.on_click(.PutFunction(i))
+                for k in 0..args.len() { v.col_at("args", k, ui.Box { w: .Fill, h: .Fixed(17.0) }) { mut v => v.text_box("t", args[k], .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })) } }
+                for k in 0..lines.len() { v.col_at("what", k, ui.Box { w: .Fill, h: .Fixed(17.0) }) { mut v => v.text_box("t", lines[k], .Fill, .Fixed(17.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, 0) })) } }
+            }
+        }
+    }
+    if hits == 0 { v.text_box("none", "No function like that", .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(13.0, 0) })) }
+}

@@ -12,6 +12,22 @@ pub struct Help {
 
 pub const HELP_GROUPS: [str; 9] = ["Totals and statistics", "Choices and checks", "Finding things", "Filling several cells", "Numbers", "Money", "Dates and times", "Text", "Chance and tests"]
 
+/// What choosing it writes: the name and its opening bracket.
+pub fn Help.put(h: Help) -> str { if h.args.is_empty() { "${h.name}()" } else { "${h.name}(" } }
+
+/// Its arguments, and which of them the one at `arg` is.
+pub fn Help.at(h: Help, arg: u64) -> (Vec<str>, Option<u64>) {
+    let args: Vec<str> = []
+    if h.args.is_empty() { return (args, .None) }
+    for a in h.args.split(", ") { args.push(a.clone()) }
+    let n = args.len()
+    if args[n - 1] != "\u{2026}" { return (args, if arg < n { .Some(arg) } else { .None }) }
+    if arg < n - 1 { return (args, .Some(arg)) }
+    // What the dots repeat: the last argument, or the last two.
+    let every: u64 = if h.name.ends_with("IFS") || h.name == "SWITCH" || h.name == "SORTBY" || h.name == "LET" { 2 } else { 1 }
+    (args, .Some(n - 1 - every + (arg - (n - 1)) % every))
+}
+
 /// The help on a function, by its name in any case.
 pub fn help_on(name: str) -> Option<Help> {
     let want = std.text.upper(name)

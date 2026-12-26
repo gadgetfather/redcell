@@ -32,7 +32,7 @@ test "the toolbar fits, and leaves room for the window's own buttons" {
 }
 
 test "panels stay inside a small window" {
-    for p in [Panel.Find, .Highlight, .Input, .Pivot] {
+    for p in [Panel.Find, .Highlight, .Input, .Pivot, .Functions] {
         let scene = shown_at(State { panel: p }, 600.0, 400.0)
         let r = scene.rect_of(ui.key("root").child("page").child("body").child("panel")) ?? ui.Rect.zero()
         assert r.w > 200.0
@@ -46,7 +46,7 @@ test "nothing overlaps, is cut off or is too small to read" {
     insert_chart(mut s, .Column)
     let found: Vec<str> = []
     for w in [600.0f32, 735.0, 1180.0] {
-        for p in [Panel.None, .Find, .Highlight, .Input, .Pivot, .Chart] {
+        for p in [Panel.None, .Find, .Highlight, .Input, .Pivot, .Chart, .Functions] {
             s.panel = p
             open_form(mut s)
             for f in ui.lint_layout(shown_at(s, w, 700.0), ui.LayoutLintConfig {}) {

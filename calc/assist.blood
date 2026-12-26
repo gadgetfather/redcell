@@ -59,7 +59,8 @@ pub fn Doc.column_texts(d: Doc, p: Pos, typed: str, most: u64) -> Vec<str> {
             if d.book.value(Pos.new(r, p.col)) is .Text(t) {
                 let low = std.text.lower(t)
                 if low == want { return [] }
-                if low.starts_with(want) && !t.contains("\n") && seen.insert(low.clone()) && out.len() < most { out.push(t.clone()) }
+                // Text that would read as something else when typed is no use.
+                if low.starts_with(want) && !t.contains("\n") && parse_input(t).content == .Text(t.clone()) && seen.insert(low.clone()) && out.len() < most { out.push(t.clone()) }
             }
         }
         if far > p.row && (p.row + far).to_u64() >= rows { break }

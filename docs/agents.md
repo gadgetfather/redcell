@@ -13,6 +13,7 @@ redcell find book.xlsx invoice
 redcell set book.xlsx A1=5 'B1==A1*2'       # everything after the first = is what you would type
 redcell edit book.xlsx edits.json --out new.xlsx
 redcell convert book.xlsx book.md
+redcell functions lookup                    # functions for formulas, with their arguments
 ```
 
 Formats, by file ending: `.xlsx`, `.csv`, `.tsv`, `.json`, `.redcell`, `.xls`, `.ods` and Apple `.numbers` for reading, and `.md` for writing. The best one
@@ -32,7 +33,7 @@ Read the file again before each round of edits, since the person may have saved 
 ## MCP server
 
 `redcell mcp` serves the same work as tools over standard input and output: `info`, `read`, `find`,
-`edit` and `convert`.
+`functions`, `edit` and `convert`.
 
 ```json
 {"mcpServers": {"redcell": {"command": "/Applications/Redcell.app/Contents/Helpers/redcell", "args": ["mcp"]}}}

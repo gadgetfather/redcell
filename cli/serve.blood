@@ -8,6 +8,8 @@ struct ReadArgs { file: str, range: Option<str>, full: Option<bool> }
 @derive(std.Json)
 struct FindArgs { file: str, text: str, formulas: Option<bool> }
 @derive(std.Json)
+struct FunctionsArgs { search: Option<str> }
+@derive(std.Json)
 struct ConvertArgs { from: str, to: str, sheet: Option<str> }
 
 priv const FILE: str = r#""file":{"type":"string","description":"Path to a .xlsx, .xls, .ods or .numbers (these three to read only), .csv, .tsv, .json or .redcell file"}"#
@@ -20,6 +22,8 @@ priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
             mcp.Schema.parse("{\"type\":\"object\",\"properties\":{$FILE,\"range\":{\"type\":\"string\",\"description\":\"Such as B2:C9, Costs!A:A or a sheet's name. Default: all of the first sheet\"},\"full\":{\"type\":\"boolean\"}},\"required\":[\"file\"]}")?)
         mcp.Tool.new("find", "Find the cells that contain a text, on every sheet.",
             mcp.Schema.parse("{\"type\":\"object\",\"properties\":{$FILE,\"text\":{\"type\":\"string\"},\"formulas\":{\"type\":\"boolean\",\"description\":\"Look in formulas instead\"}},\"required\":[\"file\",\"text\"]}")?)
+        mcp.Tool.new("functions", "List the functions formulas can use, with their arguments and what they do.",
+            mcp.Schema.parse("{\"type\":\"object\",\"properties\":{\"search\":{\"type\":\"string\",\"description\":\"Part of a name or purpose, such as lookup. Default: all of them\"}}}")?)
         mcp.Tool.new("edit", "Make edits, in order, and save the file. If one fails, nothing is saved. ${files.EDITS_HELP}",
             mcp.Schema.parse("{\"type\":\"object\",\"properties\":{$FILE,\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"}},\"required\":[\"op\"]}},\"out\":{\"type\":\"string\",\"description\":\"Write here instead of over the file\"}},\"required\":[\"file\",\"edits\"]}")?)
         mcp.Tool.new("convert", "Convert a spreadsheet to another format, by the ending of the new name: .redcell, .json, .xlsx, .csv, .tsv, .md or .pdf.",
@@ -32,6 +36,7 @@ priv fn call(name: str, args: str) -> str needs { std.sys.Fs, std.sys.Stdio, std
         "info" => { let a = std.json.decode<FileArgs>(args)?; run(.Info { file: a.file.clone() })? }
         "read" => { let a = std.json.decode<ReadArgs>(args)?; read_range(a.file, a.range ?? "", a.full ?? false)? }
         "find" => { let a = std.json.decode<FindArgs>(args)?; find_text(a.file, a.text, a.formulas ?? false)? }
+        "functions" => { let a = std.json.decode<FunctionsArgs>(args)?; functions(a.search ?? "") }
         "convert" => { let a = std.json.decode<ConvertArgs>(args)?; run(.Convert { from: a.from.clone(), to: a.to.clone(), sheet: a.sheet.clone() })? }
         "edit" => {
             // `edits` itself is read by the same code that reads an edits file.

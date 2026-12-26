@@ -20,6 +20,9 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Redcell says so when an Excel file has headers, margins, print areas, tables and other things it leaves out, and saves `.xlsm` files that Excel opens.
 - Errors say what went wrong and where, in the window and to agents, and each reference in a formula gets its own color while it is edited.
 - Sorting from the menu on a filtered column, and Insert and Data menus on the toolbar.
+- Words from the same column are offered while typing.
+- Functions are offered while typing a formula, with help on their arguments, and a panel lists all of them. `redcell functions` tells agents the same.
+- ⌘4 or F4 pins a reference with `$`.
 - Whole rows in formulas, such as `2:5`. A click on a row or column header puts it in the formula being typed.
 - Arrow keys pick cells while a formula is being typed.
 - Sorting, filters and pivot tables start at once in long tables that have something beside them.
