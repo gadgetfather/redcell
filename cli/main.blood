@@ -46,7 +46,7 @@ enum Command {
 enum Stop { Because(str) }
 
 fn load(path: str) -> calc.Doc needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
-    let data = std.sys.Fs.read(path) catch { e => fail Stop.Because(io_text(e)) }
+    let data = std.sys.Fs.read(path) catch { e => fail Stop.Because(files.unread(path, io_text(e))) }
     let d = files.open(data, path) catch { e => fail Stop.Because("$path: ${e.text()}") }
     d.tick(today())
     d

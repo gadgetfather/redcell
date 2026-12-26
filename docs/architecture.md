@@ -48,6 +48,28 @@ that holds it.
 3. skips a formula whose inputs all turned out to have the same value as before;
 4. marks formulas that depend on themselves with `#CYCLE!`, and lets the formulas after them run.
 
+## Opening other apps' files
+
+Every file, whoever made it, becomes the same `Doc` (`calc/doc.blood`): cells, styles, sizes, rules and
+charts. A reader's only job is to translate. The grid, the command line and the agent server never know
+where a document came from.
+
+| File | What is inside | Reader |
+| --- | --- | --- |
+| `.xlsx` | A zip of XML pages | `files/xlsx_read.blood` |
+| `.ods` | A zip with one large XML page | `files/ods.blood` |
+| `.xls` | A small disk image full of numbered binary records | `files/xls.blood` |
+| `.numbers` | A zip of compressed messages that point at each other by number | `files/numbers.blood` |
+
+Three rules hold for all of them:
+
+- **Nothing disappears quietly.** What a reader can't translate goes on `Doc.losses`, which the app shows
+  after opening. A formula it can't translate keeps the value the other app calculated.
+- **A damaged file is an error, not a crash.** Readers check every length and position they are given.
+  Tests change bytes all over a file and open it again.
+- **Apps never publish everything.** Apple doesn't describe `.numbers`, so that reader follows what the
+  files themselves show, and Redcell doesn't write them.
+
 ## How it is tested
 
 Next to the ordinary tests, `calc/verify_tests.blood` checks properties on thousands of random books:

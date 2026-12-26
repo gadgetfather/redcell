@@ -3,7 +3,7 @@ namespace files
 /// Builds the inside of an `.xls` file: numbers with the lowest byte first, texts and records.
 priv struct Maker { out: Vec<u8> = [] }
 
-priv fn low(x: u64, size: u64) -> Vec<u8> {
+fn low(x: u64, size: u64) -> Vec<u8> {
     let v: Vec<u8> = []
     for i in 0..size { v.push(if i < 8 { ((x >> (i * 8)) & 255).to_u8() } else { 0 }) }
     v

@@ -15,7 +15,7 @@ redcell edit book.xlsx edits.json --out new.xlsx
 redcell convert book.xlsx book.md
 ```
 
-Formats, by file ending: `.xlsx`, `.csv`, `.tsv`, `.json`, `.redcell`, `.xls` and `.ods` for reading, and `.md` for writing. The best one
+Formats, by file ending: `.xlsx`, `.csv`, `.tsv`, `.json`, `.redcell`, `.xls`, `.ods` and Apple `.numbers` for reading, and `.md` for writing. The best one
 for an agent to read, compare or write by hand is [`.redcell`](format.md), which is plain JSON and keeps everything.
 
 When a format can't hold something, or a file had something Redcell can't read, the answer has a

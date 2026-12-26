@@ -10,6 +10,8 @@ pub enum Kind {
     Xls
     /// LibreOffice and OpenOffice. It can be opened, not saved.
     Ods
+    /// Apple Numbers. It can be opened, not saved.
+    Numbers
     Csv
     Tsv
     /// Tables in Markdown, for reading. It cannot be opened again.
@@ -55,6 +57,7 @@ pub fn kind_of(path: str) -> Option<Kind> {
         "xlsx" | "xlsm" | "xltx" => .Some(.Xlsx)
         "xls" | "xlt" => .Some(.Xls)
         "ods" | "ots" => .Some(.Ods)
+        "numbers" => .Some(.Numbers)
         "csv" => .Some(.Csv)
         "tsv" | "tab" | "txt" => .Some(.Tsv)
         "md" | "markdown" => .Some(.Markdown)
@@ -67,7 +70,15 @@ pub fn kind_of(path: str) -> Option<Kind> {
 pub fn Kind.is_lossless(k: Kind) -> bool { k is .Redcell }
 
 /// Whether documents can be saved in a format.
-pub fn Kind.saves(k: Kind) -> bool { !(k is .Ods | .Xls) }
+pub fn Kind.saves(k: Kind) -> bool { !(k is .Ods | .Xls | .Numbers) }
+
+/// Why a path could not be read. Numbers can save a document as a folder that looks like a file.
+pub fn unread(path: str, why: str) -> str {
+    if kind_of(path) is .Some(.Numbers) && std.text.ascii_lower_str(why).contains("directory") {
+        return "This document is saved as a package, which is a folder. In Numbers, choose File, Advanced, Change File Type, Single File, then open it here."
+    }
+    why.clone()
+}
 
 const TOO_OLD: str = "This file is from Excel 95 or older. Open it in Excel, Numbers or LibreOffice and save it as .xlsx first."
 
@@ -83,7 +94,7 @@ pub fn open(data: [u8], path: str) -> calc.Doc fails { Error } {
         .Some(.Csv) => read_table(data, 0)?
         // Programs often give a table in plain text this name.
         .Some(.Xls) => if data.len > 8 && data[0] == 9 && data[1] <= 4 { fail Error.Refused(TOO_OLD) } else if data.len > 0 && data[0] == '<' { fail Error.Refused("This .xls file is a web page inside. Open it in a browser and copy the table from there.") } else { read_table(data, 0)? }
-        .Some(.Xlsx) | .Some(.Ods) => fail Error.Broken("it is not a workbook inside")
+        .Some(.Xlsx) | .Some(.Ods) | .Some(.Numbers) => fail Error.Broken("it is not a workbook inside")
         .Some(.Markdown) | .Some(.Pdf) => fail Error.OneWay
         .None => {
             if data.len > 0 && (data[0] == '{' || data[0] == '[') { return read_json(data)? }
@@ -102,7 +113,7 @@ pub fn save(d: calc.Doc, kind: Kind, tab: u32) -> Vec<u8> fails { Error } {
     match kind {
         .Redcell => write_json(d)
         .Xlsx => write_xlsx(d)?
-        .Ods | .Xls => fail Error.OnlyOpens
+        .Ods | .Xls | .Numbers => fail Error.OnlyOpens
         .Csv => write_table(d, tab, ',')
         .Tsv => write_table(d, tab, '\t')
         .Markdown => write_markdown(d)
@@ -115,7 +126,7 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
     match kind {
         .Redcell => []
         .Xlsx => xlsx_losses(d)
-        .Ods | .Xls => []
+        .Ods | .Xls | .Numbers => []
         .Pdf => ["A PDF can't be opened as a spreadsheet again."]
         .Csv | .Tsv | .Markdown => {
             let out: Vec<str> = []

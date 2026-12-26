@@ -30,6 +30,7 @@ pub fn read_table(data: [u8], delimiter: u8) -> calc.Doc fails { Error } {
     }) catch { e => fail Error.Broken("a quoted value in it never ends, near byte ${csv_at(e)}") }
     if long { d.losses.push("This file has more rows or columns than a sheet can hold. The rest is left out.") }
     let _ = d.book.recalc_all()
+    d.load_sheet(0, d.fit_rows(0, .None))
     d
 }
 

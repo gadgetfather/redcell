@@ -65,6 +65,8 @@ fn plain_sample() -> calc.Doc {
 
 test "Excel files keep everything but pivot tables" {
     let d = plain_sample()
+    // Opening makes rows as tall as their text, as the app does while typing.
+    for tab in d.book.tabs() { d.load_sheet(tab, d.fit_rows(tab, .None)) }
     let back = open(save(d, .Xlsx, 0)?, "x.xlsx")?
     assert difference(d, back) == ""
     assert back.losses.is_empty()

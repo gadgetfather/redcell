@@ -84,6 +84,9 @@ priv fn col_styles(d: calc.Doc, s: calc.Sheet) -> Vec<(u32, calc.Style)> {
     out
 }
 
+/// A chart without the rounding that files add to its place.
+priv fn rounded(c: calc.Chart) -> calc.Chart { calc.Chart { x: c.x.round(), y: c.y.round(), w: c.w.round(), h: c.h.round(), ..c.clone() } }
+
 /// The first way in which two documents differ, or nothing.
 fn difference(a: calc.Doc, b: calc.Doc) -> str {
     let ta = a.book.tabs()
@@ -115,7 +118,7 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
         if s.filter != t.filter { return "tab $i: ${s.filter} became ${t.filter}" }
         for k in 0..std.num.min(s.highlights.len(), t.highlights.len()) { if s.highlights[k] != t.highlights[k] { return "${s.highlights[k]} became ${t.highlights[k]}" } }
         for k in 0..std.num.min(s.inputs.len(), t.inputs.len()) { if s.inputs[k] != t.inputs[k] { return "${s.inputs[k]} became ${t.inputs[k]}" } }
-        for k in 0..std.num.min(s.charts.len(), t.charts.len()) { if s.charts[k] != t.charts[k] { return "${s.charts[k]} became ${t.charts[k]}" } }
+        for k in 0..std.num.min(s.charts.len(), t.charts.len()) { if rounded(s.charts[k]) != rounded(t.charts[k]) { return "${s.charts[k]} became ${t.charts[k]}" } }
         if s.highlights.len() != t.highlights.len() || s.inputs.len() != t.inputs.len() || s.charts.len() != t.charts.len() { return "tab $i: rules or charts went missing" }
         if s.pivot != t.pivot { return "tab $i: ${s.pivot} became ${t.pivot}" }
     }
