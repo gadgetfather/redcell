@@ -161,7 +161,9 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
 /// A document, or one of its tabs, as a PDF. `paper` is for tabs that don't choose their own.
 pub fn print(d: calc.Doc, tab: Option<u32>, paper: calc.Paper, title: str, fonts: Fonts) -> Vec<u8> fails { Error } {
     let set = typeset(fonts)
-    write_pdf(d.pages_in(paper, tab, set.meter()), title, set)?
+    let meter = set.meter()
+    meter.file = title.clone()
+    write_pdf(d.pages_in(paper, tab, meter), title, set)?
 }
 
 /// The font files that Redcell can take letters from.

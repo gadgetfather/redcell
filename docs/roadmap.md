@@ -21,7 +21,7 @@ Found by checking Redcell against what people dislike about other spreadsheets.
 
 - [x] Quick sorting, filters and pivot tables in long tables that have something beside them
 - [x] Arrow keys that pick cells while typing a formula
-- [x] Saying so when an Excel file has something Redcell drops: headers and footers, margins, repeated rows, print areas, tab colors, hidden gridlines, zoom, tables, chart axis names, raised text, double underlines and shrunk text
+- [x] Saying so when an Excel file has something Redcell drops: page breaks, tab colors, hidden gridlines, tables, raised text, double underlines and shrunk text
 - [x] `.xlsm` files that Excel still opens after a save
 - [x] Errors that explain themselves, and every reference in a formula shown in its own color
 - [x] Sorting from the filter menu, and charts, pivot tables and highlights within reach of the toolbar
@@ -46,7 +46,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Any color, and border colors, thickness and line styles
 - [x] Highlights by date, by another cell's value, and with text styles
 - [x] Chart axis names, gridlines, value labels, colors and legend
-- [ ] More print settings: margins, scale, headers and footers
+- [x] More print settings: margins, scale, headers and footers
 - [ ] Links that open
 - [ ] Find in the whole document
 

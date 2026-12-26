@@ -40,7 +40,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 - `rows`: `{"row": 3, "height": 40, "hidden": true, "style": 1}`
 - `columns`: `{"column": "B", "width": 120}`, with the same extras
 - `hidden`: `true` when the sheet has no tab
-- `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page
+- `page`: `{"paper": "A4", "orientation": "landscape", "fitWidth": true}`, for paper and PDFs. `fitWidth` keeps every column on one page. Also `scale` (percent, 10 to 400), `margins` (`top`, `right`, `bottom`, `left` in points, 72 to an inch), `header` and `footer` (`left`, `middle`, `right`, or one text for the middle, where `{page}`, `{pages}`, `{sheet}`, `{file}`, `{date}` and `{time}` are filled in), and `area`, the only cells to print. Without `footer`, pages show the sheet name and page number
 - `zoom`: how large the window shows the sheet, in percent. 100 if left out
 - `comments`: `{"cell": "B2", "author": "Ann", "text": "Is this right?\nBob: yes"}`, with replies on lines of their own
 - `merged`: a list of ranges

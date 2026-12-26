@@ -27,6 +27,10 @@ pub struct Form {
     pub low: str = ""
     pub high: str = ""
     pub slot: Option<u32> = .None
+    /// The margins of the page as text: top, right, bottom and left.
+    pub edges: Vec<str> = []
+    /// The edit that they show, so undo brings them back too.
+    pub seen: u64 = 0
     /// The column that a filter's next rule is about.
     pub col: u32 = 0
     /// The table to sort, whether its first row has names, and the columns to sort by, each up or down.
@@ -47,6 +51,7 @@ pub enum FormMsg {
     Kind(u64), Money(u64), Code(str), UseCode
     /// A color from the panel, for what the panel is about, and the line that borders are drawn with.
     ChartLabels(str), ChartNames(str), ChartLow(str), ChartHigh(str), ChartDone, ChartStack(u64), ChartGrid, ChartNumbers, ChartLegend(calc.Legend), ChartSlot(u32)
+    PageMargins(u64), PageEdge(u64, str), PageScale(str), PageStrip(u64, str), PageFooter, PageArea(bool), PageDone
     Color(Option<u32>), UseHex, Line(calc.LineKind)
     PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
 }
@@ -81,6 +86,7 @@ fn open_form(mut s: State) {
         if now is .Some(rgb) { s.form.a = color_text(rgb) }
         return
     }
+    if s.panel is .Page { fill_page_form(mut s); return }
     if s.panel is .Number {
         let look = s.doc.style(s.cursor)
         s.form.kind = s.doc.book.kind_of(look)
@@ -241,6 +247,13 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         .ChartNames(t) => { s.form.b = t.clone(); let new = s.form.b.clone(); type_chart(mut s, { c => calc.Chart { value_name: new.clone(), ..c.clone() } }) }
         .ChartLow(t) => { s.form.low = t.clone(); let new = axis_end(s, s.form.low); type_chart(mut s, { c => calc.Chart { low: new, ..c.clone() } }) }
         .ChartHigh(t) => { s.form.high = t.clone(); let new = axis_end(s, s.form.high); type_chart(mut s, { c => calc.Chart { high: new, ..c.clone() } }) }
+        .PageMargins(k) => page_margins(mut s, k)
+        .PageEdge(k, t) => page_edge(mut s, k, t)
+        .PageScale(t) => page_scale(mut s, t)
+        .PageStrip(k, t) => page_strip(mut s, k, t)
+        .PageFooter => { let footer: Option<calc.Strip> = if s.sheet().page.footer.is_some() { .None } else { .Some(calc.Strip {}) }; set_page(mut s, calc.PageSetup { footer, ..s.sheet().page.clone() }) }
+        .PageArea(on) => { let area: Option<calc.Area> = if on { .Some(s.area) } else { .None }; set_page(mut s, calc.PageSetup { area, ..s.sheet().page.clone() }) }
+        .PageDone => { s.typed_at = 0; fill_page_form(mut s); cmds.focus(grid_id()) }
         .ChartDone => { s.typed_at = 0; cmds.focus(grid_id()) }
         .ChartStack(k) => change_chart(mut s, { c => calc.Chart { stacked: k > 0, shares: k == 2, ..c.clone() } })
         .ChartGrid => change_chart(mut s, { c => calc.Chart { grid: !c.grid, ..c.clone() } })
@@ -481,7 +494,7 @@ priv fn rule_line(s: State, mut v: ui.View<Msg>, c: Colors, key: str, i: u64, wh
     }
 }
 
-priv fn input_line(mut v: ui.View<Msg>, c: Colors, key: str, hint: str, text: str, move enter: FormMsg, f: |move str| -> Msg) {
+fn input_line(mut v: ui.View<Msg>, c: Colors, key: str, hint: str, text: str, move enter: FormMsg, f: |move str| -> Msg) {
     v.field(key, hint, text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, text) }, { move t => f(move t) })
     v.on_key(.Enter, ui.Mods {}, .Form(enter))
 }

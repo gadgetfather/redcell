@@ -19,6 +19,8 @@ struct Pack {
     marks: Vec<calc.Style> = []
     theme: Vec<u32> = []
     names: Map<str, str> = Map.new()
+    /// The cells to print and the lines that repeat, as references, and which of the two they are.
+    prints: Vec<(bool, str)> = []
     since_1904: bool = false
     /// Cells that show results of the formula in the first of them, on the sheet being read.
     filled: Vec<calc.Area> = []
@@ -130,6 +132,7 @@ priv fn read_xlsx(mut p: Pack) -> calc.Doc fails { Error } {
     read_names(mut p, book)
     for tab in 0..parts.len() { d.load_sheet(tab.to_u32(), calc.Sheet {}) }
     for tab in 0..parts.len() { read_sheet_part(mut d, mut p, parts[tab].clone(), tab.to_u32())? }
+    for x in p.prints.clone() { read_print(mut d, mut p, x.0, x.1) }
     for tab in hidden { hide(mut d, tab) }
     finish(mut d, p)
     d
@@ -158,23 +161,12 @@ fn finish(mut d: calc.Doc, p: Pack) {
     for item in p.lost { d.losses.push(if item.1 == 1 { "${item.0}." } else { "${item.0} (${item.1})." }) }
 }
 
-priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.02 }
-
-/// Whether margins are the ones that Excel or LibreOffice gives every sheet, in inches.
-priv fn usual_margins(n: Node) -> bool {
-    let (l, r, t, b) = (n.num("left") ?? 0.7, n.num("right") ?? 0.7, n.num("top") ?? 0.75, n.num("bottom") ?? 0.75)
-    let usual: [(f64, f64); 5] = [(0.7, 0.75), (0.75, 1.0), (0.7875, 1.05), (0.7875, 0.7875), (0.7, 0.7875)]
-    for x in usual { if near(l, x.0) && near(r, x.0) && near(t, x.1) && near(b, x.1) { return true } }
-    false
-}
-
 /// Names that stand for cells or a number are put into formulas directly. Others stay, and the
 /// formulas that use them keep their values.
 priv fn read_names(mut p: Pack, book: Node) {
     for n in book.at("definedNames").kids {
         let name = std.text.lower(n.attr("name"))
-        if name == "_xlnm.print_area" { p.lose("Print areas") }
-        if name == "_xlnm.print_titles" { p.lose("Rows and columns that repeat on each page") }
+        if name == "_xlnm.print_area" || name == "_xlnm.print_titles" { p.prints.push((name.ends_with("titles"), n.text.trim().clone())) }
         if name.starts_with("_xlnm.") || name.is_empty() || n.has("localSheetId") { continue }
         let body = n.text.trim()
         let plain = number_of(body).is_some()
@@ -415,14 +407,21 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
                 fits = n.at("pageSetUpPr").num("fitToPage") == .Some(1.0)
                 if n.kid("tabColor").is_some() { p.lose("Colors on sheet tabs") }
             }
-            "pageMargins" => { let n = r.node(t, 0)?; if !usual_margins(n) { p.lose("Page margins") } }
-            "headerFooter" => { let n = r.node(t, 0)?; if n.kids.any({ k => !k.text.trim().is_empty() }) { p.lose("Page headers and footers") } }
+            "pageMargins" => { let n = r.node(t, 0)?; s.page.margins = margins_of(n.num("left") ?? 0.7, n.num("right") ?? 0.7, n.num("top") ?? 0.75, n.num("bottom") ?? 0.75) }
+            "headerFooter" => {
+                let n = r.node(t, 0)?
+                if n.kid("oddHeader") is .Some(k) { s.page.header = strip_from(mut p, unescape_x(k.text)) }
+                if n.kid("oddFooter") is .Some(k) { s.page.footer = .Some(strip_from(mut p, unescape_x(k.text))) }
+                if (n.flag("differentFirst", false) && n.kids.any({ k => k.name.starts_with("first") && !k.text.is_empty() })) || n.flag("differentOddEven", false) { p.lose("Other headers on the first or on even pages") }
+            }
             "rowBreaks" | "colBreaks" => { if !r.node(t, 0)?.kids.is_empty() { p.lose("Page breaks set by hand") } }
             "pageSetup" => {
                 let n = r.node(t, 0)?
                 for p in calc.PAPERS { if n.num("paperSize") == .Some(p.excel.to_f64()) { s.page.paper = p.kind } }
                 s.page.turn = match n.attr("orientation") { "landscape" => .Sideways, "portrait" => .Upright, _ => .Auto }
                 s.page.fit = fits && (n.num("fitToWidth") ?? 1.0) == 1.0
+                if fits && (n.num("fitToHeight") ?? 1.0) != 0.0 { p.lose("Fitting to a number of pages, which fits the width only") }
+                if !fits { s.page.scale = scale_of(n.num("scale")) }
             }
             "sheetViews" => {
                 let views = r.node(t, 0)?

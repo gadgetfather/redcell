@@ -213,6 +213,7 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
         } else { looks.push(item) }
     }
     s.col_looks = looks
+    if s.page.area is .Some(a) { s.page.area = a.after(m) }
     if s.filter is .Some(f) {
         s.filter = if f.area.after(m) is .Some(area) { .Some(f.moved_to(area, m)) } else { .None }
         if s.filter.is_none() { s.rows.filter([]) }

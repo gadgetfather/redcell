@@ -207,9 +207,9 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .ZoomIn => { for p in ZOOMS { if p > s.sheet().zoom { s.zoom_to(p, HEAD_W, HEAD_H); break } } }
         .ZoomOut => { let to: u32 = 25; for p in ZOOMS { if p < s.sheet().zoom { to = p } }; s.zoom_to(to, HEAD_W, HEAD_H) }
         .Look(l) => { s.look = l; s.dark = l is .Dark }
-        .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page })
-        .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page })
-        .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, ..s.sheet().page })
+        .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page.clone() })
+        .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page.clone() })
+        .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, scale: .None, ..s.sheet().page.clone() })
         .Panel(.Comment) => {
             s.panel = .Comment
             open_form(mut s)
@@ -235,9 +235,9 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     if !s.is_editing() { cmds.focus(grid_id()) }
 }
 
-priv fn set_page(mut s: State, page: calc.PageSetup) {
+fn set_page(mut s: State, page: calc.PageSetup) {
     let sheet = s.doc.layout(s.tab)
-    sheet.page = page
+    sheet.page = page.clone()
     let _ = s.doc.set_sheet(s.tab, sheet, s.area)
 }
 

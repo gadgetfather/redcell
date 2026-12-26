@@ -32,7 +32,8 @@ fn sample() -> calc.Doc {
     let s = d.layout(0)
     s.frozen_rows = 1
     s.zoom = 125
-    s.page = calc.PageSetup { paper: .Letter, turn: .Upright, fit: true }
+    s.page = calc.PageSetup { paper: .Letter, turn: .Upright, fit: true, margins: .Some(calc.Margins { top: 72.0, right: 25.51, bottom: 72.0, left: 25.51 })
+        header: calc.Strip { left: "R&D {sheet}", right: "2 of {pages}" }, footer: .Some(calc.Strip { middle: "{page}/{pages}", left: "{date} {time} {file}" }), area: .Some(calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(30, 5))) }
     s.frozen_cols = 2
     s.rows.resize(4, 4, 48.0)
     s.rows.hide(9, 9, true)

@@ -608,6 +608,8 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
     let boxes: Vec<(u64, str)> = []
     let frozen = false
     let fits = false
+    // The left, right, top and bottom margins, in inches.
+    let edges: Vec<f64> = [0.75, 0.75, 1.0, 1.0]
     let pane: (u64, u64) = (0, 0)
     let opened = false
     while record_at(all, at) is .Some(found) {
@@ -707,6 +709,12 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
             0xA0 => { let (up, down) = (r.u16(0), r.u16(2)); if up > 0 && down > 0 { s.zoom = percent(up.to_f64() * 100.0 / down.to_f64()) } }
             0x41 => pane = (r.u16(0), r.u16(2))
             0x12 => if r.u16(0) != 0 { p.lose("Sheet protection") }
+            0x26 => edges[0] = std.f64.from_bits(le(r.data[..], 0, 8))
+            0x27 => edges[1] = std.f64.from_bits(le(r.data[..], 0, 8))
+            0x28 => edges[2] = std.f64.from_bits(le(r.data[..], 0, 8))
+            0x29 => edges[3] = std.f64.from_bits(le(r.data[..], 0, 8))
+            0x14 => if r.data.len() > 2 { s.page.header = strip_from(mut p, r.text(2).0) }
+            0x15 => if r.data.len() > 2 { s.page.footer = .Some(strip_from(mut p, r.text(2).0)) }
             0x81 => fits = r.u16(0) & 0x100 != 0
             // The paper and which way up it is, unless the file says it never had a printer.
             0xA1 => {
@@ -716,6 +724,7 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
                     if flags & 0x42 == 0 { s.page.turn = .Sideways }
                 }
                 s.page.fit = fits && r.u16(6) == 1
+                if !fits && flags & 4 == 0 { s.page.scale = scale_of(.Some(r.u16(2).to_f64())) }
             }
             // Row, column, flags, the number of the box with the text, and who wrote it.
             0x1C => {
@@ -760,6 +769,7 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
         }
     }
     if frozen { s.frozen_cols = std.num.min(pane.0, 255).to_u32(); s.frozen_rows = std.num.min(pane.1, 1000).to_u32() }
+    s.page.margins = margins_of(edges[0], edges[1], edges[2], edges[3])
     for i in 0..cols.len() { if cols[i].size == s.cols.normal { cols[i].size = 0.0 } }
     s.cols.put(cols)
     s.rows.put(rows)
@@ -770,6 +780,9 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
     d.load_sheet(tab, s)
     fill_rows(mut d, row_looks, tab)
     if filter is .Some(f) { read_filter(mut d, f, tab); d.refilter(tab) }
+    for n in old.names {
+        if (n.0 == "_xlnm.6" || n.0 == "_xlnm.7") && n.2 == number + 1 && old.formula_at(n.3[..], 0, n.3.len(), 0, 0) is .Some(t) { read_print(mut d, mut p, n.0 == "_xlnm.7", t) }
+    }
 }
 
 priv fn Pack.old_look(p: Pack, i: u64) -> u32 { if i < p.looks.len() { p.looks[i] } else { 0 } }

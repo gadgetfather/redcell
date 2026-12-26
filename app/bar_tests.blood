@@ -60,3 +60,26 @@ test "the menu bar lists every command once, and its lines do what they say" {
     assert later.spec == bar.spec
     assert later.marks != bar.marks
 }
+
+test "the page panel sets margins, a size, headers and the cells to print" {
+    let s = State {}
+    let _ = s.doc.type_in(at("A1"), "7")
+    tap(mut s, .Do(.Panel(.Page)))
+    assert s.form.edges == ["1.41", "1.41", "2.05", "1.41"]
+    tap(mut s, .Form(.PageMargins(2)))
+    assert s.form.edges == ["2.54", "2.54", "2.54", "2.54"]
+    for t in ["1", "1.", "1.5"] { tap(mut s, .Form(.PageEdge(3, t.clone()))) }
+    assert ((s.sheet().page.margins ?? calc.Margins {}).left - 42.52).abs() < 0.01
+    tap(mut s, .Do(.Undo))
+    assert (s.sheet().page.margins ?? calc.Margins {}).left == 72.0
+    for t in ["8", "80", "80%"] { tap(mut s, .Form(.PageScale(t.clone()))) }
+    assert s.sheet().page.scale == .Some(80)
+    tap(mut s, .Form(.PageScale("")))
+    assert s.sheet().page.scale.is_none()
+    tap(mut s, .Form(.PageStrip(1, "Report {page}")))
+    tap(mut s, .Form(.PageFooter))
+    tap(mut s, .Form(.PageStrip(5, "end")))
+    assert s.sheet().page.header.middle == "Report {page}" && (s.sheet().page.footer.clone() ?? calc.Strip {}).right == "end"
+    tap(mut s, .Form(.PageArea(true)))
+    assert s.sheet().page.area == .Some(s.area)
+}

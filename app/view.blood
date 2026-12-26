@@ -344,6 +344,8 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             out.push(Item { on: page.turn is .Sideways, ..act("Landscape", "", .Turn(.Sideways)) })
             out.push(gap())
             out.push(Item { on: page.fit, ..act("Fit all columns on one page", "", .FitWidth) })
+            out.push(gap())
+            out.push(act("Margins, headers and more\u{2026}", "", .Panel(.Page)))
             out
         }
         .Help => [act("Keyboard shortcuts", "", .Shortcuts), gap(), act("Buy the maker a coffee\u{2026}", "", .Support)]
@@ -499,7 +501,7 @@ priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h
 priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
-    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .Fill => "Fill color", .Ink => "Text color", .Border => "Borders", .None => "" }
+    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .Chart => "Chart", .Comment => "Comments", .Functions => "Functions", .Filter => "Filter", .Sort => "Sort", .Number => "Number format", .Fill => "Fill color", .Ink => "Text color", .Border => "Borders", .Page => "Page setup", .None => "" }
     v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { align: .Center }) { mut v =>
             v.text("title", name, title)
@@ -520,6 +522,7 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
                 .Number => draw_number_panel(s, mut v, c)
                 .Fill | .Ink => draw_color_panel(s, mut v, c)
                 .Border => draw_border_panel(s, mut v, c)
+                .Page => draw_page_panel(s, mut v, c)
                 .None => {}
             }
         }

@@ -38,7 +38,7 @@ fn read_ods(mut p: Pack) -> calc.Doc fails { Error } {
         for part in ["styles", "automatic-styles"] { sort_styles(root.at(part), mut named, mut codes) }
         for m in root.at("master-styles").kids {
             for n in root.at("automatic-styles").kids {
-                if n.name == "page-layout" && m.name == "master-page" && n.attr("name") == m.attr("page-layout-name") { kit.pages.insert("master ${m.attr("name")}", page_from(n.at("page-layout-properties"))) }
+                if n.name == "page-layout" && m.name == "master-page" && n.attr("name") == m.attr("page-layout-name") { kit.pages.insert("master ${m.attr("name")}", page_from(mut p, n, m)) }
             }
         }
     }
@@ -120,7 +120,7 @@ priv fn read_looks(mut d: calc.Doc, mut p: Pack, mut kit: Kit, named: Map<str, N
             "table-row" => if length_of(e.1.at("table-row-properties").attr("row-height")) is .Some(h) { kit.sizes.insert("r $name", h.to_f32()) }
             "table" => {
                 if e.1.at("table-properties").attr("display") == "false" { let _ = kit.hidden.insert(name.clone()) }
-                if kit.pages.lookup("master ${e.1.attr("master-page-name")}") is .Some(setup) { let copy = setup; kit.pages.insert("tab $name", copy) }
+                if kit.pages.lookup("master ${e.1.attr("master-page-name")}") is .Some(setup) { let copy = setup.clone(); kit.pages.insert("tab $name", copy) }
             }
             "table-cell" if !name.is_empty() => {
                 // A style adds to its parent, which adds to its own.
@@ -295,18 +295,75 @@ priv fn literal(t: str) -> str {
 }
 
 /// Upright paper is what a file has when nobody chose, so it leaves the choice open.
-priv fn page_from(n: Node) -> calc.PageSetup {
+priv fn page_from(mut p: Pack, layout: Node, master: Node) -> calc.PageSetup {
+    let n = layout.at("page-layout-properties")
+    // Headers and footers stand inside the margins there, and take their own room.
+    let strips: Vec<Option<calc.Strip>> = []
+    let room: Vec<f64> = []
+    for name in ["header", "footer"] {
+        let on = master.kid(name).is_some() && master.at(name).flag("display", true)
+        strips.push(if on { .Some(strip_in(master.at(name))) } else { .None })
+        let look = layout.at("$name-style/header-footer-properties")
+        room.push(if on { ((length_of(look.attr("min-height")) ?? length_of(look.attr("height")) ?? 0.0) + (length_of(look.attr(if name == "header" { "margin-bottom" } else { "margin-top" })) ?? 0.0)) / 96.0 } else { 0.0 })
+        for odd in ["$name-left", "$name-first"] { if master.kid(odd) is .Some(k) && k.flag("display", true) && !strip_in(k).is_empty() { p.lose("Other headers on the first or on even pages") } }
+    }
+    let edges = margins_of(edge_in(n, "left"), edge_in(n, "right"), edge_in(n, "top"), edge_in(n, "bottom"))
+    if edges is .Some(m) { edges = .Some(calc.Margins { top: m.top + points(room[0] * 72.0), bottom: m.bottom + points(room[1] * 72.0), ..m }) }
+    let scale = n.attr("scale-to")
     calc.PageSetup {
+        margins: edges, header: strips[0].clone() ?? calc.Strip {}, footer: strips[1].clone()
+        scale: if scale.ends_with("%") { scale_of(number_of(scale[..scale.len() - 1])) } else { .None }
         paper: calc.paper_sized((length_of(n.attr("page-width")) ?? 0.0) * 0.75, (length_of(n.attr("page-height")) ?? 0.0) * 0.75)
         turn: if n.attr("print-orientation") == "landscape" { .Sideways } else { .Auto }
         fit: n.attr("scale-to-X") == "1"
     }
 }
 
+/// A margin in inches. Left out, it is the two centimeters that LibreOffice starts with.
+priv fn edge_in(n: Node, side: str) -> f64 { (length_of(n.attr("margin-$side")) ?? 75.59) / 96.0 }
+
+/// A header or footer: plain lines stand in the middle, unless it has parts.
+priv fn strip_in(n: Node) -> calc.Strip {
+    if n.kids.any({ k => k.name.starts_with("region-") }) {
+        return calc.Strip { left: strip_lines(n.at("region-left")), middle: strip_lines(n.at("region-center")), right: strip_lines(n.at("region-right")) }
+    }
+    calc.Strip { middle: strip_lines(n) }
+}
+
+priv fn strip_lines(n: Node) -> str {
+    let out: str = ""
+    for k in n.kids { if k.name == "p" { if !out.is_empty() { out.push("\n") }; strip_run(k, mut out) } }
+    out.trim().clone()
+}
+
+priv fn strip_run(n: Node, mut out: str) {
+    let from: u64 = 0
+    for k in n.kids {
+        out.push(n.text[from..k.at])
+        from = k.at
+        match k.name.clone() {
+            "page-number" => out.push("{page}")
+            "page-count" => out.push("{pages}")
+            "date" => out.push("{date}")
+            "time" => out.push("{time}")
+            "sheet-name" => out.push("{sheet}")
+            "file-name" | "title" => out.push("{file}")
+            "s" => out.push(" ")
+            "tab" => out.push("  ")
+            _ => strip_run(k, mut out)
+        }
+    }
+    out.push(n.text[from..])
+}
+
 /// Reads one tab, up to its end tag.
 priv fn read_table_part(mut d: calc.Doc, mut p: Pack, mut r: Reader, mut kit: Kit, tag: xml.Token, tab: u32) fails { Error } {
     if r.attr(tag, "protected") == .Some("true") { p.lose("Sheet protection") }
-    let s = calc.Sheet { hidden: kit.hidden.contains(r.attr(tag, "style-name") ?? ""), page: kit.pages.lookup("tab ${r.attr(tag, "style-name") ?? ""}") ?? calc.PageSetup {} }
+    let s = calc.Sheet { hidden: kit.hidden.contains(r.attr(tag, "style-name") ?? ""), page: calc.PageSetup {} }
+    if kit.pages.lookup("tab ${r.attr(tag, "style-name") ?? ""}") is .Some(setup) { s.page = setup.clone() }
+    let prints = places_of(r.attr(tag, "print-ranges") ?? "")
+    if prints.len() > 1 { p.lose("Print areas in several pieces, of which the first is kept") }
+    if !prints.is_empty() { s.page.area = d.area_from(plain_ref(prints[0]), tab) }
     let cols: Vec<Stretch> = []
     let rows: Vec<Stretch> = []
     let (col, row): (u64, u64) = (0, 0)

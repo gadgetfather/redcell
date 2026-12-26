@@ -959,6 +959,7 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
     let sheet = d.layout(tab)
     sheet.hidden = false
     for i in 0..sheet.merges.len() { sheet.merges[i] = sheet.merges[i].on_tab(new) }
+    if sheet.page.area is .Some(a) { sheet.page.area = .Some(a.on_tab(new)) }
     if sheet.filter is .Some(f) {
         let hidden: Vec<(u32, Vec<str>)> = []
         for item in f.hidden { hidden.push((Pos.on(new, 0, Pos.new(0, item.0).local_col()).col, item.1.clone())) }

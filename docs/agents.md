@@ -83,7 +83,7 @@ cells, the others have a `filledBy` with the name of that cell.
 | `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
 | `freeze` | | `rows` `columns` |
 | `comment` | `cell`, `text` (empty takes it away) | `author` |
-| `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth`, for PDFs and printing |
+| `page` | | `paper` (`A4` `Letter` `A3` `A5` `Legal` `Tabloid`) `orientation` (`portrait` `landscape`) `fitWidth` `scale` (percent) `margins` (`{"top": 72, "right": 36, "bottom": 72, "left": 36}` in points) `header` `footer` (`{"left": "", "middle": "{page} of {pages}", "right": "{date}"}`, also `{sheet}` `{file}` `{time}`) `area` (the only cells to print), for PDFs and printing. What you leave out stays |
 | `size` | `row` or `column` | `to` `size` (points) `hidden` |
 | `chart` | `range`, `kind`: `column` `bar` `line` `area` `pie` `scatter` | `labels` (a range, when the names are not beside the numbers) `title` `stacked` `shares` (100%) `labelAxis` `valueAxis` (names) `min` `max` `gridlines` `values` (write each number) `legend`: `none` `top` `right` `bottom` `colors` `x` `y` `width` `height` |
 | `pivot` | `range`, `rows`, `value` | `columns` `summary` `name` |

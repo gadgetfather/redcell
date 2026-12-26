@@ -79,6 +79,21 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
             xml.escape_text(mut names, fixed(d, f.area))
             names.push_str("</definedName>")
         }
+        let s = d.layout(tab)
+        if s.page.area is .Some(a) {
+            names.push_str("<definedName name=\"_xlnm.Print_Area\" localSheetId=\"$i\">")
+            xml.escape_text(mut names, fixed(d, a))
+            names.push_str("</definedName>")
+        }
+        if s.frozen_rows + s.frozen_cols > 0 {
+            let name = calc.quote_tab(file_name(d, tab))
+            let lines: str = ""
+            if s.frozen_cols > 0 { lines.push("$name!$$A:$$"); calc.push_col(mut lines, s.frozen_cols - 1) }
+            if s.frozen_rows > 0 { if !lines.is_empty() { lines.push(",") }; lines.push("$name!$$1:$$${s.frozen_rows}") }
+            names.push_str("<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"$i\">")
+            xml.escape_text(mut names, lines)
+            names.push_str("</definedName>")
+        }
         if d.sheet(tab).charts.is_empty() && d.sheet(tab).comments.is_empty() { continue }
         let sheet_rels = std.bytes.Bytes.new()
         sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
@@ -336,13 +351,23 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
         for i in 0..s.inputs.len() { write_validation(mut o, d, s.inputs[s.inputs.len() - 1 - i], tab) }
         o.push_str("</dataValidations>")
     }
-    o.push_str("<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>")
-    if s.page != (calc.PageSetup {}) {
+    let edge = s.page.margins ?? calc.Margins { left: 50.4, right: 50.4, top: 54.0, bottom: 54.0 }
+    o.push_str("<pageMargins")
+    for x in [("left", edge.left), ("right", edge.right), ("top", edge.top), ("bottom", edge.bottom)] { put_attr(mut o, x.0, decimal((x.1.to_f64() / 72.0 * 100_000.0).round() / 100_000.0)) }
+    o.push_str(" header=\"0.3\" footer=\"0.3\"/>")
+    if !(s.page.paper is .Auto) || !(s.page.turn is .Auto) || s.page.fit || s.page.scale.is_some() {
         o.push_str("<pageSetup")
         for p in calc.PAPERS { if p.kind == s.page.paper { o.push_str(" paperSize=\"${p.excel}\"") } }
+        if s.page.scale is .Some(x) { o.push_str(" scale=\"$x\"") }
         if s.page.fit { o.push_str(" fitToWidth=\"1\" fitToHeight=\"0\"") }
         if !(s.page.turn is .Auto) { o.push_str(if s.page.turn is .Sideways { " orientation=\"landscape\"" } else { " orientation=\"portrait\"" }) }
         o.push_str("/>")
+    }
+    if !s.page.header.is_empty() || s.page.footer.is_some() {
+        o.push_str("<headerFooter>")
+        if !s.page.header.is_empty() { o.push_str("<oddHeader>"); xml.escape_text(mut o, strip_codes(s.page.header)); o.push_str("</oddHeader>") }
+        if s.page.footer is .Some(f) { o.push_str("<oddFooter>"); xml.escape_text(mut o, strip_codes(f)); o.push_str("</oddFooter>") }
+        o.push_str("</headerFooter>")
     }
     if !s.charts.is_empty() { o.push_str("<drawing r:id=\"rId1\"/>") }
     if !s.comments.is_empty() { o.push_str("<legacyDrawing r:id=\"rId2\"/>") }

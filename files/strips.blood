@@ -1,0 +1,115 @@
+/// Page headers, footers and margins, as Excel's files write them. Excel puts everything in one text,
+/// where `&L`, `&C` and `&R` start its parts and other letters after `&` stand for page numbers and looks.
+namespace files
+
+/// A header or footer from Excel's codes.
+fn strip_from(mut p: Pack, t: str) -> calc.Strip {
+    let parts: Vec<str> = ["", "", ""]
+    let part: u64 = 1
+    let i: u64 = 0
+    while i < t.len() {
+        let next = if i + 1 < t.len() { t.byte(i + 1) } else { 0u8 }
+        if t.byte(i) != '&' || next == 0 {
+            let to = i + 1
+            while to < t.len() && t.byte(to) != '&' { to += 1 }
+            let piece: str = t[i..to].clone()
+            parts[part].push(piece.replace("\r\n", "\n").replace("\r", "\n"))
+            i = to
+            continue
+        }
+        i += 2
+        match next {
+            'L' | 'l' => part = 0
+            'C' | 'c' => part = 1
+            'R' | 'r' => part = 2
+            '&' => parts[part].push("&")
+            'P' | 'p' => parts[part].push("{page}")
+            'N' | 'n' => parts[part].push("{pages}")
+            'D' | 'd' => parts[part].push("{date}")
+            'T' | 't' => parts[part].push("{time}")
+            'F' | 'f' => parts[part].push("{file}")
+            'A' | 'a' => parts[part].push("{sheet}")
+            'G' | 'g' => p.lose("Pictures in page headers")
+            'Z' | 'z' => p.lose("File paths in page headers")
+            _ => {
+                // A font in quotes, a size, a color or a style.
+                p.lose("Fonts and sizes of page headers, which show in one plain look")
+                if next == '"' { while i < t.len() && t.byte(i) != '"' { i += 1 }; i += 1 }
+                else if next == 'K' || next == 'k' { i = std.num.min(i + 6, t.len()) }
+                else if digit(next) { while i < t.len() && digit(t.byte(i)) { i += 1 } }
+                else if next >= 128 { i -= 1 }
+                while i < t.len() && !t.is_char_boundary(i) { i += 1 }
+            }
+        }
+    }
+    calc.Strip { left: parts[0].trim().clone(), middle: parts[1].trim().clone(), right: parts[2].trim().clone() }
+}
+
+/// The same, back to Excel's codes.
+fn strip_codes(s: calc.Strip) -> str {
+    let out: str = ""
+    for part in [("&L", s.left.clone()), ("&C", s.middle.clone()), ("&R", s.right.clone())] {
+        if part.1.is_empty() { continue }
+        out.push(part.0)
+        // A number would read as the size of the text.
+        if digit(part.1.byte(0)) { out.push(" ") }
+        out.push(part.1.replace("&", "&&").replace("{pages}", "&N").replace("{page}", "&P").replace("{date}", "&D").replace("{time}", "&T").replace("{file}", "&F").replace("{sheet}", "&A"))
+    }
+    out
+}
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.02 }
+
+/// Margins in inches, or nothing for those that Excel or LibreOffice gives every sheet.
+fn margins_of(left: f64, right: f64, top: f64, bottom: f64) -> Option<calc.Margins> {
+    let usual: [(f64, f64); 6] = [(0.7, 0.75), (0.75, 1.0), (0.7875, 1.05), (0.7875, 0.7875), (0.7, 0.7875), (0.7874, 1.0)]
+    for x in usual { if near(left, x.0) && near(right, x.0) && near(top, x.1) && near(bottom, x.1) { return .None } }
+    .Some(calc.Margins { top: points(top * 72.0), right: points(right * 72.0), bottom: points(bottom * 72.0), left: points(left * 72.0) })
+}
+
+/// A margin to a hundredth of a point, so it stays the same from file to file.
+fn points(x: f64) -> f32 { ((std.num.clamp(x, 0.0, 1000.0) * 100.0).round() / 100.0).to_f32() }
+
+/// Takes in what a file's own names say about printing: `Print_Area` and `Print_Titles` in Excel.
+fn read_print(mut d: calc.Doc, mut p: Pack, titles: bool, text: str) {
+    let areas: Vec<calc.Area> = []
+    for part in split_refs(text) { if d.area_from(part, 0) is .Some(a) { areas.push(a) } }
+    if areas.is_empty() { return }
+    let s = d.layout(areas[0].tab())
+    if titles {
+        // Rows and columns that stay in place repeat already.
+        for a in areas {
+            let rows = a.cols() == calc.MAX_COLS
+            let (first, end, stay) = if rows { (a.r0, a.r1 + 1, s.frozen_rows) } else { (calc.Pos.new(0, a.c0).local_col(), calc.Pos.new(0, a.c1).local_col() + 1, s.frozen_cols) }
+            if first != 0 || end != stay { p.lose("Rows and columns that repeat on each page, which are now the ones that stay in place") }
+        }
+        return
+    }
+    if areas.len() > 1 { p.lose("Print areas in several pieces, of which the first is kept") }
+    s.page.area = .Some(areas[0])
+    d.load_sheet(areas[0].tab(), s)
+}
+
+/// References apart, split at commas or spaces outside quotes.
+priv fn split_refs(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let quoted = false
+    for i in 0..=t.len() {
+        if i < t.len() && t.byte(i) == 0x27 { quoted = !quoted }
+        if i == t.len() || (!quoted && (t.byte(i) == ',' || t.byte(i) == ' ')) {
+            if i > from { out.push(t[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+/// The percent a file asks for, if it is not the whole size.
+fn scale_of(x: Option<f64>) -> Option<u32> {
+    let v = x?
+    if v < 1.0 || v == 100.0 { return .None }
+    .Some(std.num.clamp(v.round(), calc.LEAST_SCALE.to_f64(), calc.MOST_SCALE.to_f64()).to_u32())
+}
+
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
