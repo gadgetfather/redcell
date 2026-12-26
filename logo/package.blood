@@ -1,0 +1,11 @@
+/// Draws the logo and the Mac icon. Every pixel is computed here, without fonts, pictures or a graphics card.
+Package {
+    name: "logo"
+    entry: "logo.main"
+    version: "0.1.0"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "math", source: .Blood }
+    ]
+}

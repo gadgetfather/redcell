@@ -1,0 +1,58 @@
+/// The logo's shapes, as signed distances: negative inside a shape, positive outside.
+/// The icon's tile spans -1 to 1 both ways, and z points at the viewer.
+namespace logo
+
+/// What a point is made of.
+@derive(Eq, Copy) pub enum Stuff { Tile, Blood, Pale }
+
+@derive(Copy) pub struct Near { pub d: f32, pub stuff: Stuff }
+
+fn lo(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+fn hi(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+fn len2(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// Union and cut whose seams are rounded over a width of `k`.
+fn soft_lo(a: f32, b: f32, k: f32) -> f32 {
+    let h = hi(k - (a - b).abs(), 0.0) / k
+    lo(a, b) - h * h * k * 0.25
+}
+fn soft_hi(a: f32, b: f32, k: f32) -> f32 { -soft_lo(-a, -b, k) }
+
+fn slab(x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
+    let qx = x.abs() - w + r
+    let qy = y.abs() - h + r
+    lo(hi(qx, qy), 0.0) + len2(hi(qx, 0.0), hi(qy, 0.0)) - r
+}
+
+/// Gives the flat shape `d` a thickness of `half` each way, with edges rounded by `r`.
+fn raise(d: f32, z: f32, half: f32, r: f32) -> f32 {
+    let a = d + r
+    let b = z.abs() - half + r
+    lo(hi(a, b), 0.0) + len2(hi(a, 0.0), hi(b, 0.0)) - r
+}
+
+/// The outline of the icon: Apple's rounded square, whose corners ease into the sides.
+pub fn outline(x: f32, y: f32) -> f32 {
+    let r: f32 = 0.6
+    let qx = hi(x.abs() - 1.0 + r, 0.0) / r
+    let qy = hi(y.abs() - 1.0 + r, 0.0) / r
+    if qx == 0.0 || qy == 0.0 { return hi(x.abs(), y.abs()) - 1.0 }
+    (std.f32.pow(std.f32.pow(qx, 2.8) + std.f32.pow(qy, 2.8), 1.0 / 2.8) - 1.0) * r
+}
+
+/// How far `p` is from the scene, and what is there: a blood cell ruled into nine like a sheet, on a
+/// tile. It dips toward the middle, and the middle cell is selected. `tiny` widens the lines between
+/// the cells, which would close up in an icon of a few pixels.
+pub fn scene(p: math.Vec3, tiny: bool) -> Near {
+    let rho = len2(p.x, p.y)
+    let pitch: f32 = if tiny { 0.52 } else { 0.47 }
+    let line = lo((p.x.abs() - pitch * 0.5).abs(), (p.y.abs() - pitch * 0.5).abs())
+    let flat = soft_hi(rho - (if tiny { 0.84 } else { 0.75 }), (if tiny { 0.045 } else { 0.02 }) - line, 0.075)
+    let mid = p.x.abs() < pitch * 0.5 && p.y.abs() < pitch * 0.5
+    // Thickest two thirds of the way out, like the real thing.
+    let bump = (rho - 0.5) / 0.3
+    let top = 0.13 + 0.15 * std.f32.exp(-bump * bump)
+    // Scaled down because the height changes along the surface, so the true distance can be shorter.
+    let d = raise(flat, p.z, if mid { 0.17 } else { top }, 0.075) * 0.7
+    if d < p.z { Near { d, stuff: if mid { .Pale } else { .Blood } } } else { Near { d: p.z, stuff: .Tile } }
+}
