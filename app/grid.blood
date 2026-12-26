@@ -141,7 +141,18 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
     let hit = s.hit(e.x, e.y)
     // Only a plain press takes hold of the outline.
     if hit is .Edge(p) && (!(button is .Left) || clicks > 1 || s.is_editing() || e.mods.shift || e.mods.cmd) { hit = .Cell(p) }
+    let last_row = (calc.MAX_ROWS - 1).to_u32()
+    let last_col = (calc.MAX_COLS - 1).to_u32()
     if s.can_refer() && button is .Left {
+        let line: Option<(calc.Pos, calc.Pos)> = match hit {
+            .Col(c) => .Some((calc.Pos.on(s.tab, 0, c), calc.Pos.on(s.tab, last_row, c)))
+            .Row(r) => .Some((calc.Pos.on(s.tab, r, 0), calc.Pos.on(s.tab, r, last_col)))
+            _ => .None
+        }
+        if line is .Some(k) {
+            s.put_reference(if e.mods.shift && s.refer is .Some(r) { r.2 } else { k.0 }, k.1)
+            cmds.focus(if s.editing is .Full { bar } && bar { bar_field_id() } else { cell_field_id() })
+        }
         if hit is .Cell(p) {
             if e.mods.cmd && s.refer is .Some(r) && s.refer_ends(r.1) { let _ = s.field.paste(","); s.refer = .None }
             if e.mods.shift && s.refer is .Some(r) { s.put_reference(r.2, p) } else { s.put_reference(p, p) }
@@ -151,8 +162,6 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
         return
     }
     if !s.finish() { cmds.focus(cell_field_id()); return }
-    let last_row = (calc.MAX_ROWS - 1).to_u32()
-    let last_col = (calc.MAX_COLS - 1).to_u32()
     if button is .Right {
         let inside = match hit {
             .Cell(p) => s.areas().any({ a => a.contains(p) })

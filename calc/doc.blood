@@ -452,6 +452,7 @@ pub fn Doc.area_text(d: Doc, a: Area, home: u32) -> str {
         push_col(mut out, last.local_col())
         return out
     }
+    if a.is_rows() { return "$out${a.r0 + 1}:${a.r1 + 1}" }
     out.push(a.first().name())
     if a.first() != last { out.push_byte(':'); out.push(last.name()) }
     out

@@ -318,3 +318,17 @@ test "a column's filter menu sorts the table under its header" {
         assert h.s.menu.is_none()
     }
 }
+
+test "a click on a header puts the whole line in a formula" {
+    let h = Hand.new([("A1", "1"), ("B1", "2"), ("B2", "5")])
+    let (x, y) = h.place("B2")
+    let (hx, hy) = (h.place("A2").0 - h.s.col_w(0) / 2.0 - 10.0, h.place("A1").1 - h.s.row_h(0) / 2.0 - 8.0)
+    h.click("D5")
+    h.text("=SUM(")
+    h.send(.Down { x, y: hy }); h.send(.Up { x, y: hy })
+    assert h.s.field.value == "=SUM(B:B"
+    h.send(.Down { x: hx, y }); h.send(.Up { x: hx, y })
+    assert h.s.field.value == "=SUM(2:2"
+    h.key(.Enter)
+    assert h.shown("D5") == "5"
+}

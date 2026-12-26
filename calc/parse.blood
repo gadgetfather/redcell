@@ -671,6 +671,8 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
         p.at += 1
     } else if b == '"' {
         parse_text(mut p)?
+    } else if is_digit(b) && scan_rows(p.s, p.at).is_some() {
+        parse_name(mut p)?
     } else if is_digit(b) || b == '.' {
         parse_number(mut p)?
     } else if b == '{' {
@@ -815,6 +817,11 @@ priv fn parse_name(mut p: Parser) fails { Error } {
         tab = find_tab(p.tabs, found.0) ?? NO_TAB
         qualified = true
         p.at = found.1
+    }
+    if scan_rows(p.s, p.at) is .Some((a, b)) {
+        p.at = b.end
+        p.out.ops.push(if tab == NO_TAB { .Err(.Ref) } else { .Area(Area.of(Pos.on(tab, a.row ?? 0, a.col), Pos.on(tab, b.row ?? 0, b.col))) })
+        return
     }
     if scan_ref(p.s, p.at, true) is .Some(a) {
         let ranged = a.end < p.s.len() && p.s[a.end] == ':'

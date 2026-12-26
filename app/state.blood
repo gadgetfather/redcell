@@ -369,10 +369,7 @@ fn State.can_refer(s: State) -> bool {
 /// Writes a reference to the cells from `from` to `to` at the caret, or over the one just written.
 fn State.put_reference(mut s: State, from: calc.Pos, to: calc.Pos) {
     let a = calc.Area.of(from, to)
-    let name: str = ""
-    if a.tab() != s.cursor.tab() { name.push(calc.quote_tab(s.doc.book.tab_name(a.tab()))); name.push("!") }
-    name.push(a.first().name())
-    if a.rows() > 1 || a.cols() > 1 { name.push(":"); name.push(calc.Pos.new(a.r1, a.c1).name()) }
+    let name = s.doc.area_text(a, s.cursor.tab())
     let (lo, hi) = (s.field.selection.start(), s.field.selection.end())
     if s.refer is .Some(r) { lo = r.0; hi = r.1 }
     s.field.select(lo, hi)
