@@ -1,0 +1,427 @@
+/// What a chart looks like: plain shapes, worked out here once so the window, a printed page and a
+/// picture all show the same chart.
+namespace calc
+
+/// A shape's colour, by its job. The window and the page each choose what they look like.
+@derive(Copy, Eq, Show)
+pub enum Paint { Series(u32), Text, Muted, Grid, Page }
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Center, Right }
+
+@derive(Eq, Show)
+pub enum Shape {
+    Rect { x: f32, y: f32, w: f32, h: f32, radius: f32, paint: Paint }
+    /// A three-sided patch. Slices and areas are made of these.
+    Patch { a: (f32, f32), b: (f32, f32), c: (f32, f32), paint: Paint, fade: f32 }
+    Line { a: (f32, f32), b: (f32, f32), width: f32, paint: Paint }
+    /// One line of text in the box from `x` to `x + w`, `y` being its top.
+    Label { x: f32, y: f32, w: f32, side: Side, size: f32, strong: bool, text: str, paint: Paint }
+}
+
+/// A width text surely fits in, without asking the font: wide letters count for more.
+pub fn rough_width(t: str, size: f32) -> f32 {
+    let em: f32 = 0.0
+    for c in t.chars() {
+        em += if c >= 0x2e80 { 1.05 }
+            else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 0.95 }
+            else if c >= 'A' && c <= 'Z' { 0.75 }
+            else if c == 'i' || c == 'l' || c == 'j' || c == '.' || c == ',' || c == ' ' || c == '\'' { 0.34 }
+            else { 0.65 }
+    }
+    em * size
+}
+
+/// Text cut to a width, with an ellipsis if anything went.
+fn cut(t: str, size: f32, w: f32) -> str {
+    if rough_width(t, size) <= w { return t.clone() }
+    let out: str = ""
+    let room = w - size * 0.9
+    for c in t.chars() {
+        let next = out.clone()
+        next.push_scalar(c)
+        if rough_width(next, size) > room { break }
+        out = next
+    }
+    if out.is_empty() { "" } else { "$out\u{2026}" }
+}
+
+/// Round numbers for an axis that holds everything from `lo` to `hi` in about `want` steps.
+@derive(Copy, Eq, Show)
+pub struct Scale { pub lo: f64, pub hi: f64, pub step: f64 }
+
+pub fn Scale.of(lo: f64, hi: f64, want: u64) -> Scale {
+    let (a, b) = (lo, hi)
+    if !(b - a > 0.0) { let pad = if a == 0.0 { 1.0 } else { a.abs() * 0.5 }; a -= pad; b += pad; if lo >= 0.0 && a < 0.0 { a = 0.0 } }
+    // Huge or tiny ranges would overflow the steps below.
+    if !(b - a).is_finite() || b - a < 1e-300 { return Scale { lo: a, hi: b, step: std.num.max((b - a) / 2.0, 1e-300) } }
+    let rough = (b - a) / std.num.max(want, 1).to_f64()
+    let power = std.f64.pow(10.0, std.f64.floor(std.f64.log10(rough)))
+    let part = rough / power
+    let step = power * (if part <= 1.0 { 1.0 } else if part <= 2.0 { 2.0 } else if part <= 2.5 { 2.5 } else if part <= 5.0 { 5.0 } else { 10.0 })
+    Scale { lo: std.f64.floor(a / step + 1e-9) * step, hi: -std.f64.floor(-b / step + 1e-9) * step, step }
+}
+
+/// Where a value falls, from 0 at the low end to 1 at the high end.
+pub fn Scale.at(k: Scale, x: f64) -> f64 { if k.hi > k.lo { std.num.clamp((x - k.lo) / (k.hi - k.lo), 0.0, 1.0) } else { 0.0 } }
+
+fn Scale.marks(k: Scale) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0u64..=40 {
+        let x = k.lo + k.step * i.to_f64()
+        if x > k.hi + k.step * 0.001 { break }
+        // Steps such as 0.1 add up to 0.30000000000000004 and to a zero that is not quite zero.
+        out.push(if x.abs() < k.step * 1e-6 { 0.0 } else { x })
+    }
+    out
+}
+
+/// A chart's numbers, read from the document.
+struct Table { names: Vec<str>, labels: Vec<str>, values: Vec<Vec<Option<f64>>>, along: Vec<Option<f64>>, style: Style }
+
+/// More points than this can't be told apart, so the rest are left out evenly.
+priv const MAX_POINTS: u64 = 2_000
+
+priv fn read_table(d: Doc, c: Chart) -> Table {
+    let out = Table { names: [], labels: [], values: [], along: [], style: Style {} }
+    // The places along the first series that hold anything and are not hidden.
+    let count: u64 = 0
+    for s in c.series { if d.used(s.values) is .Some(u) { count = std.num.max(count, (u.r1 - s.values.r0).to_u64() + 1 + (u.c1 - s.values.c0).to_u64()) } }
+    if c.series.is_empty() { return out }
+    let lead = c.series[0].values
+    let down = lead.cols() == 1
+    let keep: Vec<u64> = []
+    let sheet = d.layout(lead.tab())
+    for i in 0..std.num.min(count, std.num.max(lead.rows(), lead.cols())) {
+        let p = place(lead, i)
+        let gone = if down { let l = sheet.rows.line(p.row); l.hidden || l.filtered } else { sheet.cols.line(p.local_col()).hidden }
+        if !gone { keep.push(i) }
+    }
+    if keep.len() > MAX_POINTS {
+        let some: Vec<u64> = []
+        for k in 0..MAX_POINTS { some.push(keep[k * keep.len() / MAX_POINTS]) }
+        keep = some
+    }
+    for i in 0..c.series.len() {
+        let s = c.series[i].clone()
+        let name = if s.name_at is .Some(a) { d.shown(a.first()) } else { s.name.clone() }
+        out.names.push(if name.is_empty() { "Series ${i + 1}" } else { name })
+        let list: Vec<Option<f64>> = []
+        for k in keep {
+            list.push(if k < s.values.rows() * s.values.cols() && d.book.value(place(s.values, k)) is .Num(x) && x.is_finite() { .Some(x) } else { .None })
+        }
+        out.values.push(list)
+    }
+    for k in keep {
+        if c.labels is .Some(a) && k < a.rows() * a.cols() {
+            let p = place(a, k)
+            out.labels.push(d.shown(p))
+            out.along.push(if d.book.value(p) is .Num(x) && x.is_finite() { .Some(x) } else { .None })
+        } else { out.labels.push("${k + 1}"); out.along.push(.Some((k + 1).to_f64())) }
+    }
+    out.style = d.style(lead.first())
+    out
+}
+
+priv fn place(a: Area, i: u64) -> Pos { Pos.new(a.r0 + (i / a.cols()).to_u32(), a.c0 + (i % a.cols()).to_u32()) }
+
+/// A number on an axis: money and percentages stay so, without decimals that say nothing.
+priv fn mark_text(d: Doc, x: f64, step: f64, style: Style) -> str {
+    let t = style
+    let whole = step >= 1.0 && step == step.trunc()
+    match style.format {
+        .Currency | .Number => { if whole { t.decimals = 0 }; d.book.show(.Num(x), t) }
+        .Percent => { if step >= 0.01 { t.decimals = 0 }; d.book.show(.Num(x), t) }
+        .Date | .Time | .DateTime | .Code => d.book.show(.Num(x), t)
+        .General => {
+            let s: str = ""
+            if x.abs() >= 10_000.0 && x.abs() < 1e15 && whole { return d.book.show(.Num(x), Style { format: .Number, decimals: 0 }) }
+            push_general(mut s, x)
+            s
+        }
+    }
+}
+
+const LABEL: f32 = 11.0
+priv const LINE_H: f32 = 15.0
+
+priv fn write_at(mut out: Vec<Shape>, text: str, x: f32, y: f32, w: f32, side: Side, paint: Paint) {
+    if w > 4.0 && !text.is_empty() { out.push(.Label { x, y, w, side, size: LABEL, strong: false, text: text.clone(), paint }) }
+}
+
+/// Draws a chart in a box of this size.
+pub fn Doc.plot(d: Doc, c: Chart, w: f32, h: f32) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    let t = read_table(d, c)
+    let (left, right, top, bottom) = (14.0f32, w - 14.0, 12.0f32, h - 10.0)
+    if !c.title.is_empty() {
+        out.push(.Label { x: left, y: top, w: right - left, side: .Center, size: 14.0, strong: true, text: cut(c.title, 14.0, right - left), paint: .Text })
+        top += 28.0
+    }
+    if !t.values.any({ s => s.any({ x => x.is_some() }) }) {
+        write_at(mut out, "No numbers to show", left, top + (bottom - top) / 2.0 - 8.0, right - left, .Center, .Muted)
+        return out
+    }
+    if c.kind is .Pie { draw_pie(mut out, t, left, right, top, bottom); return out }
+    if t.names.len() > 1 { bottom = draw_legend(mut out, t.names, left, right, bottom) }
+    if right - left < 60.0 || bottom - top < 50.0 { return out }
+    if c.kind is .Bar { draw_bars_across(mut out, d, c, t, left, right, top, bottom) } else { draw_upright(mut out, d, c, t, left, right, top, bottom) }
+    out
+}
+
+/// Names under the chart, in rows. Answers where the plot has to end.
+priv fn draw_legend(mut out: Vec<Shape>, names: Vec<str>, left: f32, right: f32, bottom: f32) -> f32 {
+    let rows: Vec<(f32, Vec<(u64, str, f32)>)> = [(0.0, [])]
+    for i in 0..std.num.min(names.len(), 24) {
+        let text = cut(names[i], LABEL, 140.0)
+        let w = rough_width(text, LABEL) + 26.0
+        let last = rows.len() - 1
+        if rows[last].0 + w > right - left && !rows[last].1.is_empty() { if rows.len() == 3 { break }; rows.push((0.0, [])) ; last += 1 }
+        rows[last].1.push((i, text, w))
+        rows[last].0 += w
+    }
+    let y = bottom - rows.len().to_f32() * 17.0
+    let top = y
+    for r in rows {
+        let x = left + (right - left - r.0) / 2.0
+        for item in r.1 {
+            out.push(.Rect { x, y: y + 3.0, w: 9.0, h: 9.0, radius: 2.0, paint: .Series(item.0.to_u32()) })
+            write_at(mut out, item.1, x + 14.0, y, item.2 - 14.0, .Left, .Text)
+            x += item.2
+        }
+        y += 17.0
+    }
+    top - 6.0
+}
+
+/// The lowest and highest value, with series added up where they stack.
+priv fn reach(c: Chart, t: Table) -> (f64, f64) {
+    let (lo, hi) = (1e308f64, -1e308f64)
+    for i in 0..t.labels.len() {
+        let (up, down) = (0.0f64, 0.0f64)
+        for s in t.values {
+            if i >= s.len() { continue }
+            let Some(x) = s[i] else { continue }
+            if c.stacked { if x >= 0.0 { up += x } else { down += x }; lo = std.num.min(lo, down); hi = std.num.max(hi, up) }
+            else { lo = std.num.min(lo, x); hi = std.num.max(hi, x) }
+        }
+    }
+    // A filled shape's length is its value, so it has to start at zero. Lines may leave zero out
+    // when their values sit far from it.
+    let filled = c.kind is .Column | .Bar | .Area || c.stacked
+    if filled || (lo > 0.0 && hi - lo > hi * 0.17) { lo = std.num.min(lo, 0.0); hi = std.num.max(hi, 0.0) }
+    (lo, hi)
+}
+
+/// Columns, lines, areas and scatter charts: values go up.
+priv fn draw_upright(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
+    let (lo, hi) = reach(c, t)
+    let floor = bottom - LINE_H - 5.0
+    let k = Scale.of(lo, hi, std.num.clamp(((floor - top) / 40.0).to_u64(), 2, 8))
+    let wide: f32 = 0.0
+    let marks = k.marks()
+    for x in marks { wide = std.num.max(wide, rough_width(mark_text(d, x, k.step, t.style), LABEL)) }
+    wide = std.num.min(wide, (right - left) * 0.4)
+    let x0 = left + wide + 8.0
+    let rise = (floor - top - 6.0).to_f64()
+    let zero = floor
+    for x in marks {
+        let y = floor - (k.at(x) * rise).to_f32()
+        out.push(.Line { a: (x0, y), b: (right, y), width: 1.0, paint: if x == 0.0 { .Muted } else { .Grid } })
+        write_at(mut out, cut(mark_text(d, x, k.step, t.style), LABEL, wide), left, y - LINE_H / 2.0, wide, .Right, .Muted)
+        if x == 0.0 { zero = y }
+    }
+    if c.kind is .Scatter { draw_dots(mut out, d, c, t, k, x0, right, floor, rise); return }
+    let n = t.labels.len()
+    let slot = (right - x0) / n.to_f32()
+    // Names below, leaving some out when they would run into each other.
+    let widest: f32 = 0.0
+    for l in t.labels { widest = std.num.max(widest, rough_width(l, LABEL)) }
+    let room = std.num.clamp(widest, 20.0, 90.0) + 8.0
+    let every = std.num.max((room / slot).ceil().to_u64(), 1)
+    // A few names cut short say more than names left out.
+    if slot * n.to_f32() < room || (slot > 40.0 && room < slot * 1.8) { every = 1 }
+    for i in 0..n {
+        if i % every != 0 { continue }
+        let at = x0 + slot * (i.to_f32() + 0.5)
+        let w = std.num.max(slot * every.to_f32() - 4.0, 12.0)
+        write_at(mut out, cut(t.labels[i], LABEL, w), at - w / 2.0, floor + 5.0, w, .Center, .Muted)
+    }
+    let count = t.values.len()
+    if c.kind is .Column {
+        let lanes = if c.stacked { 1u64 } else { count }
+        let thick = std.num.min(slot * 0.72 / lanes.to_f32(), 46.0)
+        let gap: f32 = if thick > 5.0 { 2.0 } else { 0.0 }
+        for i in 0..n {
+            let (up, down) = (0.0f64, 0.0f64)
+            for j in 0..count {
+                let Some(x) = t.values[j][i] else { continue }
+                let from = if !c.stacked { 0.0 } else if x >= 0.0 { up } else { down }
+                if x >= 0.0 { up += x } else { down += x }
+                let a = floor - (k.at(from) * rise).to_f32()
+                let b = floor - (k.at(from + x) * rise).to_f32()
+                let lane = if c.stacked { 0.0f32 } else { j.to_f32() }
+                let at = x0 + slot * (i.to_f32() + 0.5) + (lane - lanes.to_f32() / 2.0) * thick
+                let tall = (a - b).abs() - (if c.stacked && from != 0.0 { 1.0f32 } else { 0.0 })
+                if tall > 0.0 { out.push(.Rect { x: at + gap / 2.0, y: std.num.min(a, b), w: std.num.max(thick - gap, 0.5), h: std.num.max(tall, 0.5), radius: if thick > 8.0 && !c.stacked { 2.0 } else { 0.0 }, paint: .Series(j.to_u32()) }) }
+            }
+        }
+        return
+    }
+    // Lines and areas. Stacked ones each stand on the ones before.
+    let base: Vec<f64> = Vec.filled(n, 0.0)
+    for j in 0..count {
+        let last: Option<(f32, f32, f32)> = .None
+        for i in 0..n {
+            let v = t.values[j][i]
+            if v is .None && !c.stacked { last = .None; continue }
+            let x: f64 = v ?? 0.0
+            let from = if c.stacked { base[i] } else { 0.0 }
+            if c.stacked { base[i] += x }
+            let at = x0 + slot * (i.to_f32() + 0.5)
+            let y = floor - (k.at(from + x) * rise).to_f32()
+            let under = if c.stacked { floor - (k.at(from) * rise).to_f32() } else { zero }
+            let paint: Paint = .Series(j.to_u32())
+            if last is .Some(p) {
+                if c.kind is .Area {
+                    let fade: f32 = if c.stacked { 0.8 } else { 0.3 }
+                    out.push(.Patch { a: (p.0, p.1), b: (at, y), c: (p.0, p.2), paint, fade })
+                    out.push(.Patch { a: (at, y), b: (at, under), c: (p.0, p.2), paint, fade })
+                }
+                out.push(.Line { a: (p.0, p.1), b: (at, y), width: 2.0, paint })
+            } else if n == 1 || i + 1 == n || (i + 1 < n && t.values[j][i + 1] is .None) {
+                // A point with nothing beside it has no line to show it.
+                out.push(.Rect { x: at - 3.0, y: y - 3.0, w: 6.0, h: 6.0, radius: 3.0, paint })
+            }
+            last = .Some((at, y, under))
+        }
+    }
+}
+
+priv fn draw_dots(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, k: Scale, x0: f32, right: f32, floor: f32, rise: f64) {
+    let (lo, hi) = (1e308f64, -1e308f64)
+    for x in t.along { if x is .Some(v) { lo = std.num.min(lo, v); hi = std.num.max(hi, v) } }
+    if lo > hi { return }
+    if lo > 0.0 && hi - lo > hi * 0.17 { lo = 0.0 }
+    let across = Scale.of(lo, hi, std.num.clamp(((right - x0) / 70.0).to_u64(), 2, 10))
+    let style = if c.labels is .Some(a) { d.style(a.first()) } else { Style {} }
+    let run = (right - x0 - 6.0).to_f64()
+    for x in across.marks() {
+        let at = x0 + (across.at(x) * run).to_f32()
+        out.push(.Line { a: (at, floor - rise.to_f32()), b: (at, floor), width: 1.0, paint: if x == across.lo { .Muted } else { .Grid } })
+        write_at(mut out, cut(mark_text(d, x, across.step, style), LABEL, 70.0), at - 35.0, floor + 5.0, 70.0, .Center, .Muted)
+    }
+    for j in 0..t.values.len() {
+        for i in 0..t.values[j].len() {
+            let Some(y) = t.values[j][i] else { continue }
+            let Some(x) = t.along[i] else { continue }
+            let (px, py) = (x0 + (across.at(x) * run).to_f32(), floor - (k.at(y) * rise).to_f32())
+            // A ring in the page's colour keeps dots apart where they overlap.
+            out.push(.Rect { x: px - 5.0, y: py - 5.0, w: 10.0, h: 10.0, radius: 5.0, paint: .Page })
+            out.push(.Rect { x: px - 4.0, y: py - 4.0, w: 8.0, h: 8.0, radius: 4.0, paint: .Series(j.to_u32()) })
+        }
+    }
+}
+
+/// A bar chart: values go to the right, and names stand at the left.
+priv fn draw_bars_across(mut out: Vec<Shape>, d: Doc, c: Chart, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
+    let (lo, hi) = reach(c, t)
+    let widest: f32 = 0.0
+    for l in t.labels { widest = std.num.max(widest, rough_width(l, LABEL)) }
+    widest = std.num.min(widest, (right - left) * 0.35)
+    let x0 = left + widest + 8.0
+    let floor = bottom - LINE_H - 5.0
+    let k = Scale.of(lo, hi, std.num.clamp(((right - x0) / 80.0).to_u64(), 2, 8))
+    let run = (right - x0 - 10.0).to_f64()
+    for x in k.marks() {
+        let at = x0 + (k.at(x) * run).to_f32()
+        out.push(.Line { a: (at, top), b: (at, floor), width: 1.0, paint: if x == 0.0 { .Muted } else { .Grid } })
+        write_at(mut out, cut(mark_text(d, x, k.step, t.style), LABEL, 76.0), at - 38.0, floor + 5.0, 76.0, .Center, .Muted)
+    }
+    let n = t.labels.len()
+    let count = t.values.len()
+    let slot = (floor - top) / n.to_f32()
+    let every = std.num.max((LINE_H / slot).ceil().to_u64(), 1)
+    let lanes = if c.stacked { 1u64 } else { count }
+    let thick = std.num.min(slot * 0.72 / lanes.to_f32(), 36.0)
+    let gap: f32 = if thick > 5.0 { 2.0 } else { 0.0 }
+    for i in 0..n {
+        let mid = top + slot * (i.to_f32() + 0.5)
+        if i % every == 0 { write_at(mut out, cut(t.labels[i], LABEL, widest), left, mid - LINE_H / 2.0, widest, .Right, .Muted) }
+        let (up, down) = (0.0f64, 0.0f64)
+        for j in 0..count {
+            let Some(x) = t.values[j][i] else { continue }
+            let from = if !c.stacked { 0.0 } else if x >= 0.0 { up } else { down }
+            if x >= 0.0 { up += x } else { down += x }
+            let a = x0 + (k.at(from) * run).to_f32()
+            let b = x0 + (k.at(from + x) * run).to_f32()
+            let lane = if c.stacked { 0.0f32 } else { j.to_f32() }
+            let y = mid + (lane - lanes.to_f32() / 2.0) * thick
+            let long = (a - b).abs() - (if c.stacked && from != 0.0 { 1.0f32 } else { 0.0 })
+            if long > 0.0 { out.push(.Rect { x: std.num.max(std.num.min(a, b), std.num.max(a, b) - long), y: y + gap / 2.0, w: std.num.max(long, 0.5), h: std.num.max(thick - gap, 0.5), radius: if thick > 8.0 && !c.stacked { 2.0 } else { 0.0 }, paint: .Series(j.to_u32()) }) }
+        }
+    }
+}
+
+/// Slices from the top, clockwise, with each share written beside its name.
+priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32, bottom: f32) {
+    let whole: f64 = 0.0
+    let slices: Vec<(str, f64)> = []
+    for i in 0..t.values[0].len() { if t.values[0][i] is .Some(x) && x > 0.0 { slices.push((t.labels[i].clone(), x)); whole += x } }
+    if !(whole > 0.0) || !whole.is_finite() { return }
+    // The colours run out at eight: the smallest slices share the last one.
+    if slices.len() > 8 {
+        let rest: f64 = 0.0
+        for i in 7..slices.len() { rest += slices[i].1 }
+        slices.truncate(7)
+        slices.push(("Other", rest))
+    }
+    let key = std.num.min((right - left) * 0.42, 190.0)
+    let radius = std.num.min((right - left - key - 16.0) / 2.0, (bottom - top) / 2.0 - 4.0)
+    if radius < 12.0 { return }
+    let (cx, cy) = (left + (right - left - key - 16.0) / 2.0, top + (bottom - top) / 2.0)
+    let start: f64 = 0.0
+    let edges: Vec<(f32, f32)> = []
+    for i in 0..slices.len() {
+        let turn = slices[i].1 / whole * 6.283185307179586
+        let parts = std.num.max((turn / 0.07).ceil().to_u64(), 1)
+        let from = rim(cx, cy, radius, start)
+        edges.push(from)
+        for p in 1..=parts {
+            let to = rim(cx, cy, radius, start + turn * p.to_f64() / parts.to_f64())
+            out.push(.Patch { a: (cx, cy), b: from, c: to, paint: .Series(i.to_u32()), fade: 1.0 })
+            from = to
+        }
+        start += turn
+    }
+    // Lines in the page's colour keep neighbouring slices apart.
+    if slices.len() > 1 { for e in edges { out.push(.Line { a: (cx, cy), b: e, width: 1.5, paint: .Page }) } }
+    let y = cy - slices.len().to_f32() * 10.0
+    let x = right - key
+    for i in 0..slices.len() {
+        out.push(.Rect { x, y: y + 3.0, w: 9.0, h: 9.0, radius: 2.0, paint: .Series(i.to_u32()) })
+        let share = "${std.text.fmt_f64_fixed(slices[i].1 / whole * 100.0, 0)}%"
+        write_at(mut out, cut(slices[i].0, LABEL, key - 54.0), x + 14.0, y, key - 52.0, .Left, .Text)
+        write_at(mut out, share, right - 38.0, y, 38.0, .Right, .Muted)
+        y += 20.0
+    }
+}
+
+priv fn rim(cx: f32, cy: f32, r: f32, turn: f64) -> (f32, f32) {
+    (cx + r * std.f64.sin(turn).to_f32(), cy - r * std.f64.cos(turn).to_f32())
+}
+
+/// A new chart of some cells, placed beside everything on their tab so it covers nothing. It is not in the document yet.
+pub fn Doc.new_chart(d: Doc, area: Area, kind: ChartKind) -> Chart {
+    let a = d.used(area) ?? area
+    let right = d.used(Area.all(a.tab())) ?? a
+    let s = d.layout(a.tab())
+    let id: u32 = 1
+    for c in s.charts { id = std.num.max(id, c.id + 1) }
+    Chart {
+        id
+        x: s.cols.start(right.first().local_col() + right.cols().to_u32()) + 24.0
+        y: s.rows.start(a.r0) + 24.0 + (s.charts.len() * 24).to_f64()
+        ..d.chart_of(a, kind)
+    }
+}

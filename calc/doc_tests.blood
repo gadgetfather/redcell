@@ -231,3 +231,42 @@ test "the clock moves what reads it" {
     assert d.book.value(Pos.new(1, 0)) == .Num(202.0)
     assert !d.is_changed()
 }
+
+test "axis steps are round and hold every value" {
+    assert Scale.of(0.0, 97.0, 5) == Scale { lo: 0.0, hi: 100.0, step: 20.0 }
+    assert Scale.of(-5.0, 30.0, 4) == Scale { lo: -10.0, hi: 30.0, step: 10.0 }
+    for t in [(0.0f64, 0.0f64), (5.0, 5.0), (-3.0, -3.0), (1e-9, 2e-9), (-1e300, 1e300), (0.0, 1e-320), (-1e308, 1e308), (99.98, 100.01)] {
+        let k = Scale.of(t.0, t.1, 6)
+        assert k.lo <= t.0
+        assert k.hi >= t.1
+        assert k.step > 0.0
+        assert k.marks().len() <= 41
+    }
+}
+
+test "every kind of chart draws inside its box" {
+    let d = Doc.new()
+    let list = [("A1", "Month"), ("B1", "East"), ("C1", "West"), ("A2", "Jan"), ("B2", "4"), ("C2", "-7"), ("A3", "Feb"), ("B3", "x"), ("C3", "2e9"), ("A4", "A very long name for a month"), ("B4", "12"), ("C4", "")]
+    for c in list { let _ = d.type_in(parse_pos(c.0) ?? Pos.new(0, 0), c.1) }
+    for kind in [ChartKind.Column, .Bar, .Line, .Area, .Pie, .Scatter] {
+        for stacked in [false, true] {
+            for size in [(480.0f32, 300.0f32), (120.0, 90.0), (2000.0, 100.0)] {
+                let c = Chart { stacked, title: "A chart with quite a long title", ..d.new_chart(Area.of(Pos.new(0, 0), Pos.new(3, 2)), kind) }
+                for s in d.plot(c, size.0, size.1) {
+                    let (x, y, r, b) = match s {
+                        .Rect { x, y, w, h, .. } => (x, y, x + w, y + h)
+                        .Label { x, y, w, size: z, .. } => (x, y, x + w, y + z)
+                        .Line { a, b, .. } => (a.0, a.1, b.0, b.1)
+                        .Patch { a, b, .. } => (a.0, a.1, b.0, b.1)
+                    }
+                    assert std.num.min(x, r) >= -30.0
+                    assert std.num.max(x, r) <= size.0 + 40.0
+                    assert std.num.min(y, b) >= -1.0
+                    assert std.num.max(y, b) <= size.1 + 1.0
+                }
+            }
+        }
+    }
+    // A chart whose cells hold no numbers says so.
+    assert d.plot(d.new_chart(Area.of(Pos.new(50, 0), Pos.new(60, 1)), .Line), 400.0, 300.0).len() == 1
+}
