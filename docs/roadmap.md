@@ -24,7 +24,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Hiding sheets
 - [x] Comments on cells
 - [x] Zoom
-- [ ] Selecting separate cells, rows and columns with ⌘-click
+- [x] Selecting separate cells, rows and columns with ⌘-click
 - [ ] Moving cells, rows and columns by dragging
 - [ ] Suggestions from the same column while typing
 - [ ] A list of functions with help, and one key to pin a reference

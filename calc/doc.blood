@@ -372,6 +372,9 @@ pub fn Doc.redo(mut d: Doc) -> Option<Area> {
     .Some(e.area)
 }
 
+/// How many edits were ever made. Two answers tell how many came between, for `join`.
+pub fn Doc.edits(d: Doc) -> u64 { d.next_id }
+
 /// Makes the last `n` edits undo as one.
 pub fn Doc.join(mut d: Doc, n: u64) {
     let steps: Vec<Step> = []
@@ -409,6 +412,18 @@ pub fn Doc.whole(d: Doc, a: Area) -> Area {
 }
 
 pub fn Area.overlaps(a: Area, b: Area) -> bool { a.r0 <= b.r1 && b.r0 <= a.r1 && a.c0 <= b.c1 && b.c0 <= a.c1 }
+
+/// What is left of an area without a part of it, in up to four pieces.
+pub fn Area.without(a: Area, b: Area) -> Vec<Area> {
+    if !a.overlaps(b) { return [a] }
+    let out: Vec<Area> = []
+    let (r0, r1) = (std.num.max(a.r0, b.r0), std.num.min(a.r1, b.r1))
+    if a.r0 < b.r0 { out.push(Area { r1: b.r0 - 1, ..a }) }
+    if a.c0 < b.c0 { out.push(Area { r0, r1, c0: a.c0, c1: b.c0 - 1 }) }
+    if a.c1 > b.c1 { out.push(Area { r0, r1, c0: b.c1 + 1, c1: a.c1 }) }
+    if a.r1 > b.r1 { out.push(Area { r0: b.r1 + 1, ..a }) }
+    out
+}
 
 pub fn Area.union(a: Area, b: Area) -> Area {
     Area {

@@ -202,3 +202,58 @@ test "zooming, and working in a zoomed sheet" {
     let r = h.s.rect_of(calc.Area.of(at("C400"), at("C400")))
     assert r.y > HEAD_H && r.bottom() <= h.s.grid_h + 1.0
 }
+
+/// A press with a key held, which the scene above can't make.
+fn Hand.press(mut h: Hand, move kind: ui.InputKind, x: f32, y: f32, mods: ui.Mods) {
+    let rect = h.w.rect_of(grid_id()) ?? ui.Rect.zero()
+    let c = ui.Cmds.new<Msg>()
+    update(mut h.s, .Grid(ui.InputEvent { kind, x: x - rect.x, y: y - rect.y, rect, mods, time_ns: 0 }), mut c)
+    h.show()
+}
+
+fn Hand.pick(mut h: Hand, name: str) {
+    let (x, y) = h.place(name)
+    h.press(.Down { button: .Left, clicks: 1 }, x, y, ui.Mods { cmd: true })
+    h.press(.Up { button: .Left }, x, y, ui.Mods { cmd: true })
+}
+
+test "separate cells are picked, styled as one edit, and let go" {
+    let h = Hand.new([("A1", "1"), ("B2", "2"), ("C3", "4"), ("D4", "8")])
+    h.click("A1")
+    h.pick("C3")
+    h.drag(h.place("C3"), h.place("C3"))
+    h.click("A1")
+    h.pick("B2")
+    h.pick("D4")
+    assert h.s.areas().len() == 3 && h.s.cursor == at("D4") && h.s.stats.starts_with("Sum 11")
+    h.cmd('b')
+    for name in ["A1", "B2", "D4"] { assert h.s.doc.style(at(name)).bold }
+    assert !h.s.doc.style(at("C3")).bold && h.s.areas().len() == 3
+    h.cmd('z')
+    assert !h.s.doc.style(at("A1")).bold && !h.s.doc.style(at("D4")).bold
+    // Taking one cell out of a block leaves the cells around it.
+    h.drag(h.place("C3"), h.place("A1"))
+    h.pick("B2")
+    h.key(.Delete)
+    assert h.shown("A1").is_empty() && h.shown("C3").is_empty() && h.shown("B2") == "2"
+    h.cmd('z')
+    assert h.shown("A1") == "1" && h.shown("C3") == "4"
+}
+
+test "separate rows go together, and references join with commas" {
+    let h = Hand.new([("A1", "one"), ("A2", "two"), ("A3", "three"), ("A4", "four")])
+    h.click("A1")
+    h.pick("A3")
+    let c = ui.Cmds.new<Msg>()
+    run(mut h.s, .DeleteRows, mut c)
+    assert h.shown("A1") == "two" && h.shown("A2") == "four"
+    h.cmd('z')
+    assert h.shown("A3") == "three" && h.shown("A4") == "four"
+    h.click("C1")
+    h.text("=COUNTA(")
+    h.click("A1")
+    h.pick("A3")
+    assert h.s.field.value == "=COUNTA(A1,A3"
+    h.key(.Enter)
+    assert h.shown("C1") == "2"
+}

@@ -91,9 +91,12 @@ fn State.hit(s: State, x: f32, y: f32) -> Hit {
         return .Row(row)
     }
     let r = s.rect_of(s.area)
-    if (x - r.right()).abs() < 5.0 && (y - r.bottom()).abs() < 5.0 { return .Handle }
+    if s.more.is_empty() && (x - r.right()).abs() < 5.0 && (y - r.bottom()).abs() < 5.0 { return .Handle }
     .Cell(calc.Pos.on(s.tab, s.row_at(y), s.col_at(x)))
 }
+
+/// Whether the caret is right behind the reference just written.
+priv fn State.refer_ends(s: State, at: u64) -> bool { s.field.selection.start() == at && s.field.selection.end() == at }
 
 /// Keys the grid acts on itself. Others go on to the window's shortcuts.
 fn grid_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
@@ -133,6 +136,7 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
     let hit = s.hit(e.x, e.y)
     if s.can_refer() && button is .Left {
         if hit is .Cell(p) {
+            if e.mods.cmd && s.refer is .Some(r) && s.refer_ends(r.1) { let _ = s.field.paste(","); s.refer = .None }
             if e.mods.shift && s.refer is .Some(r) { s.put_reference(r.2, p) } else { s.put_reference(p, p) }
             s.drag = .Refer
             cmds.focus(if s.editing is .Full { bar } && bar { bar_field_id() } else { cell_field_id() })
@@ -144,9 +148,9 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
     let last_col = (calc.MAX_COLS - 1).to_u32()
     if button is .Right {
         let inside = match hit {
-            .Cell(p) => s.area.contains(p)
-            .Col(c) => s.area.is_cols() && s.area.contains(calc.Pos.on(s.tab, 0, c))
-            .Row(r) => s.area.is_rows() && s.area.contains(calc.Pos.on(s.tab, r, 0))
+            .Cell(p) => s.areas().any({ a => a.contains(p) })
+            .Col(c) => s.areas().any({ a => a.is_cols() && a.contains(calc.Pos.on(s.tab, 0, c)) })
+            .Row(r) => s.areas().any({ a => a.is_rows() && a.contains(calc.Pos.on(s.tab, r, 0)) })
             _ => true
         }
         if !inside {
@@ -169,6 +173,15 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
         return
     }
     pick_chart(mut s, .None)
+    if e.mods.cmd && !e.mods.shift {
+        let picked: Option<(calc.Pos, calc.Pos, Drag)> = match hit {
+            .Cell(p) => .Some((p, p, .Select))
+            .Col(c) => .Some((calc.Pos.on(s.tab, 0, c), calc.Pos.on(s.tab, last_row, c), .Cols))
+            .Row(r) => .Some((calc.Pos.on(s.tab, r, 0), calc.Pos.on(s.tab, r, last_col), .Rows))
+            _ => .None
+        }
+        if picked is .Some(k) { pick_also(mut s, k.0, k.1, k.2); return }
+    }
     match hit {
         .Corner => s.select(calc.Pos.on(s.tab, 0, 0), calc.Pos.on(s.tab, last_row, last_col))
         .Col(c) => {
@@ -219,9 +232,29 @@ priv fn press(mut s: State, e: ui.InputEvent, button: ui.Button, clicks: u32, mu
                     return
                 }
             }
-            if e.mods.shift { let from = s.anchor; s.select(from, p) } else { s.select(p, p) }
+            if e.mods.shift { let from = s.anchor; s.aim(from, p) } else { s.select(p, p) }
             s.drag = .Select
         }
+    }
+}
+
+/// Adds cells to the selection, or takes them out if they are in it.
+priv fn pick_also(mut s: State, p: calc.Pos, to: calc.Pos, drag: Drag) {
+    if p.tab() != s.area.tab() { s.select(p, to); return }
+    let one = s.doc.whole(calc.Area.of(p, to))
+    let all = s.areas()
+    if !all.any({ a => a.contains(one.first()) && a.contains(calc.Pos.new(one.r1, one.c1)) }) {
+        s.more = all
+        s.aim(p, to)
+        s.drag = drag
+        return
+    }
+    let left: Vec<calc.Area> = []
+    for a in all { for part in a.without(one) { left.push(part) } }
+    // The last cells stay selected: something always is.
+    if left.try_pop() is .Some(a) {
+        s.select_area(a)
+        s.more = left
     }
 }
 
@@ -257,9 +290,9 @@ priv fn drag_to(mut s: State, x: f32, y: f32) {
     let row = s.row_at(std.num.clamp(y, HEAD_H, std.num.max(s.grid_h - 1.0, HEAD_H)))
     let p = calc.Pos.on(s.tab, row, col)
     match s.drag {
-        .Select => { let from = s.anchor; s.select(from, p) }
-        .Cols => { let from = s.anchor; s.select(from, calc.Pos.on(s.tab, (calc.MAX_ROWS - 1).to_u32(), col)) }
-        .Rows => { let from = s.anchor; s.select(from, calc.Pos.on(s.tab, row, (calc.MAX_COLS - 1).to_u32())) }
+        .Select => { let from = s.anchor; s.aim(from, p) }
+        .Cols => { let from = s.anchor; s.aim(from, calc.Pos.on(s.tab, (calc.MAX_ROWS - 1).to_u32(), col)) }
+        .Rows => { let from = s.anchor; s.aim(from, calc.Pos.on(s.tab, row, (calc.MAX_COLS - 1).to_u32())) }
         .Refer => { if s.refer is .Some(r) { s.put_reference(r.2, p) } }
         .Fill => {
             let a = s.area
@@ -295,16 +328,20 @@ priv fn release(mut s: State, x: f32, y: f32) {
         .SizeCol { col, .. } => {
             let sheet = s.doc.layout(s.tab)
             // Sizing one of several selected columns sizes them all.
-            let many = s.area.is_cols() && s.area.contains(calc.Pos.on(s.tab, 0, col)) && s.area.cols() < 1000
-            let (a, b) = if many { (s.area.first().local_col(), calc.Pos.new(0, s.area.c1).local_col()) } else { (col, col) }
-            sheet.cols.resize(a, b, s.sizing / s.zoom())
+            let at = calc.Pos.on(s.tab, 0, col)
+            sheet.cols.resize(col, col, s.sizing / s.zoom())
+            if s.areas().any({ a => a.is_cols() && a.contains(at) }) {
+                for a in s.areas() { if a.is_cols() && a.cols() < 1000 { sheet.cols.resize(a.first().local_col(), calc.Pos.new(0, a.c1).local_col(), s.sizing / s.zoom()) } }
+            }
             if sheet != s.doc.layout(s.tab) { let _ = s.doc.set_sheet(s.tab, sheet, s.area) }
         }
         .SizeRow { row, .. } => {
             let sheet = s.doc.layout(s.tab)
-            let many = s.area.is_rows() && s.area.contains(calc.Pos.on(s.tab, row, 0)) && s.area.rows() < 100_000
-            let (a, b) = if many { (s.area.r0, s.area.r1) } else { (row, row) }
-            sheet.rows.resize(a, b, s.sizing / s.zoom())
+            let at = calc.Pos.on(s.tab, row, 0)
+            sheet.rows.resize(row, row, s.sizing / s.zoom())
+            if s.areas().any({ a => a.is_rows() && a.contains(at) }) {
+                for a in s.areas() { if a.is_rows() && a.rows() < 100_000 { sheet.rows.resize(a.r0, a.r1, s.sizing / s.zoom()) } }
+            }
             if sheet != s.doc.layout(s.tab) { let _ = s.doc.set_sheet(s.tab, sheet, s.area) }
         }
         _ => {}
@@ -322,7 +359,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
         // With shift, the far corner moves and the active cell stays.
         let from = if mods.shift { far_corner(s) } else { s.cursor }
         let to = if mods.cmd { s.leap(from, way) } else { s.step(from, way) }
-        if mods.shift { let a = s.anchor; s.select(a, to) } else { s.select(to, to) }
+        if mods.shift { let a = s.anchor; s.aim(a, to) } else { s.select(to, to) }
         s.reveal(to)
         return
     }
@@ -330,7 +367,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
         .Enter => { if s.area == s.doc.merged(s.cursor) { s.edit(.None, .Full { bar: false }); cmds.focus(cell_field_id()) } else { update(mut s, .Commit(if mods.shift { .Up } else { .Down }), mut cmds) } }
         .Tab => update(mut s, .Commit(if mods.shift { .Left } else { .Right }), mut cmds)
         .Escape => { s.clip = .None; let c = s.cursor; s.select(c, c) }
-        .Backspace | .Delete => { let _ = s.doc.clear(s.area); s.sync_field() }
+        .Backspace | .Delete => run(mut s, .Clear, mut cmds)
         .Space => { s.edit(.Some(" "), .Quick); cmds.focus(cell_field_id()) }
         .F { .. } => { s.edit(.None, .Full { bar: false }); cmds.focus(cell_field_id()) }
         .Home | .End => {
@@ -338,7 +375,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
             let row = if key is .Home { if mods.cmd { 0 } else { s.cursor.row } } else if mods.cmd { rows.saturating_sub(1).to_u32() } else { s.cursor.row }
             let col = if key is .Home { 0 } else { cols.saturating_sub(1).to_u32() }
             let to = calc.Pos.on(s.tab, row, col)
-            if mods.shift { let a = s.anchor; s.select(a, to) } else { s.select(to, to) }
+            if mods.shift { let a = s.anchor; s.aim(a, to) } else { s.select(to, to) }
             s.reveal(to)
         }
         .PageUp | .PageDown => {
@@ -350,7 +387,7 @@ priv fn on_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg
             s.scroll_y += if key is .PageDown { page } else { -page }
             s.limit_scroll()
             let to = calc.Pos.new(row, from.col)
-            if mods.shift { let a = s.anchor; s.select(a, to) } else { s.select(to, to) }
+            if mods.shift { let a = s.anchor; s.aim(a, to) } else { s.select(to, to) }
             s.reveal(to)
         }
         _ => {}

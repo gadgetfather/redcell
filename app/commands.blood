@@ -2,6 +2,60 @@
 namespace redcell
 
 fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
+    if s.more.is_empty() { run_here(mut s, c, mut cmds); return }
+    if c is .Copy | .Cut | .Merge | .SortUp | .SortDown | .Freeze | .Paste | .PasteValues | .PasteStyles {
+        s.note = "This works on one block of cells. Select them without \u{2318}."
+        return
+    }
+    if !(c.is_for_each()) {
+        run_here(mut s, c, mut cmds)
+        return
+    }
+    if s.is_editing() && !s.finish() { return }
+    let all = s.areas()
+    let (anchor, cursor) = (s.anchor, s.cursor)
+    let before = s.doc.edits()
+    let lines = c is .DeleteRows | .DeleteCols | .RowAbove | .RowBelow | .ColBefore | .ColAfter
+    // Lines go from the end, so that each block is still in its place when its turn comes.
+    let order = if lines { from_the_end(all, c is .DeleteRows | .RowAbove | .RowBelow) } else { all.clone() }
+    for a in order {
+        s.area = a
+        run_here(mut s, c, mut cmds)
+    }
+    s.doc.join(s.doc.edits() - before)
+    if lines { s.select(cursor, cursor); return }
+    s.anchor = anchor
+    s.cursor = cursor
+    if all.try_pop() is .Some(a) { s.area = a }
+    s.more = all
+}
+
+/// Whether a command does the same to each selected area. The active cell's area comes last, so that
+/// a switch such as bold goes the same way for all of them.
+fn Cmd.is_for_each(c: Cmd) -> bool {
+    c is .Clear | .ClearAll | .Bold | .Italic | .Underline | .Strike | .Wrap | .Align(_) | .Stand(_) | .Format(_) | .Currency(_) | .MoreDecimals | .FewerDecimals
+        | .Size(_) | .Font(_) | .Fill(_) | .Ink(_) | .Border(_) | .Unmerge | .RowAbove | .RowBelow | .ColBefore | .ColAfter | .DeleteRows | .DeleteCols | .HideRows | .HideCols | .ShowHidden
+}
+
+/// The rows or columns that some areas cover, as separate blocks, the last one first.
+priv fn from_the_end(all: Vec<calc.Area>, rows: bool) -> Vec<calc.Area> {
+    let left = all.clone()
+    let out: Vec<calc.Area> = []
+    while !left.is_empty() {
+        let at: u64 = 0
+        for i in 0..left.len() { if (if rows { left[i].r1 > left[at].r1 } else { left[i].c1 > left[at].c1 }) { at = i } }
+        let a = left.remove(at) catch { std.NotFound { .. } => return out }
+        let last = out.len()
+        let b = if last > 0 { out[last - 1] } else { a }
+        if last > 0 && (if rows { a.r1 >= b.r0 } else { a.c1 >= b.c0 }) {
+            let _ = out.try_pop()
+            out.push(if rows { calc.Area { r0: std.num.min(a.r0, b.r0), ..b } } else { calc.Area { c0: std.num.min(a.c0, b.c0), ..b } })
+        } else { out.push(a) }
+    }
+    out
+}
+
+priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
     // Undo in the cell editor belongs to the editor, and everything else applies to the finished cell.
     if s.is_editing() && !(c is .Copy | .Cut | .Paste) && !s.finish() { return }
     let a = s.area
@@ -18,6 +72,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             tell(mut s, "Keyboard shortcuts", [
                 "Return, or just type: edit the cell. Escape: leave it as it was."
                 "Tab and the arrow keys: move. Hold shift to select, or \u{2318} to jump to the edge of the data."
+                "\u{2318}-click: select separate cells, rows or columns."
                 "\u{2318}C, \u{2318}X, \u{2318}V: copy, cut, paste. \u{21E7}\u{2318}V: paste only the values."
                 "\u{2318}Z, \u{21E7}\u{2318}Z: undo, redo. \u{2318}F: find."
                 "\u{2318}B, \u{2318}I, \u{2318}U: bold, italic, underline. \u{2318}] and \u{2318}[: more and fewer decimals."

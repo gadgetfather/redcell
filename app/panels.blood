@@ -131,7 +131,7 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             .Err(why) => s.note = why
             .Ok(when) => {
                 let sheet = s.doc.layout(s.tab)
-                sheet.highlights.push(calc.Highlight { area: s.area, when, fill: .Some(TINTS[s.form.tint].1) })
+                for area in s.areas() { sheet.highlights.push(calc.Highlight { area, when: when.clone(), fill: .Some(TINTS[s.form.tint].1) }) }
                 let _ = s.doc.set_sheet(s.tab, sheet, s.area)
             }
         }
@@ -143,12 +143,12 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             .Err(why) => s.note = why
             .Ok(accept) => {
                 let sheet = s.doc.layout(s.tab)
-                let area = s.area
-                sheet.inputs.retain { r => r.area != area }
-                sheet.inputs.push(calc.InputRule { area, accept, message: s.form.message.trim().clone() })
-                let _ = s.doc.set_sheet(s.tab, sheet, area)
+                let areas = s.areas()
+                sheet.inputs.retain { r => !areas.contains(r.area) }
+                for area in areas { sheet.inputs.push(calc.InputRule { area, accept: accept.clone(), message: s.form.message.trim().clone() }) }
+                let _ = s.doc.set_sheet(s.tab, sheet, s.area)
                 let odd: u64 = 0
-                s.doc.book.each_used(area) { p => if s.doc.refusal(p, s.doc.book.content(p)).is_some() { odd += 1 } }
+                for area in areas { s.doc.book.each_used(area) { p => if s.doc.refusal(p, s.doc.book.content(p)).is_some() { odd += 1 } } }
                 if odd > 0 { s.note = "$odd ${if odd == 1 { "cell already holds" } else { "cells already hold" }} something this rule doesn't allow." }
             }
         }
@@ -232,7 +232,9 @@ priv fn input_line(mut v: ui.View<Msg>, c: Colors, key: str, hint: str, text: st
 /// What the rule will be about.
 priv fn target(s: State, mut v: ui.View<Msg>, c: Colors) {
     section(mut v, c, "Cells")
-    v.text_box("cells", s.doc.area_text(s.area, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+    let names: Vec<str> = []
+    for a in s.areas() { names.push(s.doc.area_text(a, s.tab)) }
+    v.text_box("cells", std.text.join(names, ", "), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
 }
 
 fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {

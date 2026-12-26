@@ -43,14 +43,13 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 # Without REDCELL_IDENTITY (a "Developer ID Application" certificate) the app is only for this Mac.
 if [ -z "${REDCELL_IDENTITY:-}" ]; then
-  codesign --force --sign - "$app/Contents/Helpers/redcell"
+  codesign --force --sign - --identifier in.gadgetfather.redcell.cli "$app/Contents/Helpers/redcell"
   codesign --force --sign - "$app"
   echo "$app"
   exit
 fi
-for part in "$app/Contents/Helpers/redcell" "$app"; do
-  codesign --force --options runtime --timestamp --sign "$REDCELL_IDENTITY" "$part"
-done
+codesign --force --options runtime --timestamp --sign "$REDCELL_IDENTITY" --identifier in.gadgetfather.redcell.cli "$app/Contents/Helpers/redcell"
+codesign --force --options runtime --timestamp --sign "$REDCELL_IDENTITY" "$app"
 codesign --verify --deep --strict "$app"
 # REDCELL_PROFILE names a login saved with `xcrun notarytool store-credentials`. Apple checks the app and
 # its answer is attached, so that it opens on other Macs without a warning, even offline.

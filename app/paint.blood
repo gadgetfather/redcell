@@ -125,6 +125,7 @@ priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Fact
         let fill = if look.fill is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else { c.page }
         rect_mark(mut v, r.x - p.x, r.y - p.y, r.w - 1.0, r.h - 1.0, fill)
     }
+    for a in s.more { if a.tab() == s.tab { let r = s.rect_of(a); rect_mark(mut v, r.x - p.x, r.y - p.y, r.w - 1.0, r.h - 1.0, c.accent.with_alpha(0.08)) } }
     let sel = s.rect_of(s.area)
     if s.area.tab() == s.tab && (s.area.rows() > 1 || s.area.cols() > 1) {
         rect_mark(mut v, sel.x - p.x, sel.y - p.y, sel.w - 1.0, sel.h - 1.0, c.accent.with_alpha(0.08))
@@ -316,10 +317,11 @@ priv fn draw_selection(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
     if s.fill_to is .Some(a) { if a != s.area { frame(s, mut v, a, p, c.muted, false) } }
     if s.area.tab() != s.tab || (s.is_editing() && s.cursor.tab() != s.tab) { return }
     if s.chart.is_some() { return }
+    for a in s.more { frame(s, mut v, a, p, c.accent, false) }
     inner_line(s, mut v, c, p)
     frame(s, mut v, s.area, p, c.accent, false)
     if s.area != s.doc.merged(s.cursor) { frame(s, mut v, s.doc.merged(s.cursor), p, c.accent, false) }
-    if !s.is_editing() {
+    if !s.is_editing() && s.more.is_empty() {
         let r = s.rect_of(s.area)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.right() - p.x - 4.5, r.bottom() - p.y - 4.5, 7.0, 7.0), fill: c.accent, border_w: 1.0, border_color: c.page, radius: 1.5 })
     }
@@ -357,6 +359,7 @@ priv fn draw_heads(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
     let every: u32 = if s.sheet().zoom < 50 { 5 } else { 1 }
     let first = calc.Pos.on(s.tab, 0, 0).col
     let here = s.area.tab() == s.tab
+    let all = s.areas()
     for part in [0u32, 1] {
         // Scrolling letters first, then the frozen ones over them.
         let (key, x, w, a, b): (str, f32, f32, u32, u32) = if part == 0 { ("cols", p.x, p.w, p.c0, p.c1) } else { ("colsf", HEAD_W, p.x - HEAD_W, 0, fc.saturating_sub(1)) }
@@ -367,7 +370,7 @@ priv fn draw_heads(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
             let size = if s.drag is .SizeCol { col: k, .. } && k == col { s.sizing } else { s.col_w(col) }
             if size <= 0.0 { continue }
             let at = s.x_of(col) - x
-            let on = here && first + col >= s.area.c0 && first + col <= s.area.c1
+            let on = here && all.any({ a => first + col >= a.c0 && first + col <= a.c1 })
             if on { rect_mark(mut v, at, 0.0, size - 1.0, HEAD_H, c.accent.with_alpha(0.14)) }
             rect_mark(mut v, at + size - 1.0, 0.0, 1.0, HEAD_H, c.edge)
             let name: str = ""
@@ -387,7 +390,7 @@ priv fn draw_heads(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
             let size = if s.drag is .SizeRow { row: k, .. } && k == row { s.sizing } else { s.row_h(row) }
             if size <= 0.0 { continue }
             let at = s.y_of(row) - y
-            let on = here && row >= s.area.r0 && row <= s.area.r1
+            let on = here && all.any({ a => row >= a.r0 && row <= a.r1 })
             if on { rect_mark(mut v, 0.0, at, HEAD_W, size - 1.0, c.accent.with_alpha(0.14)) }
             rect_mark(mut v, 0.0, at + size - 1.0, HEAD_W, 1.0, c.edge)
             if (row + 1) % every != 0 { continue }

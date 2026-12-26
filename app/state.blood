@@ -133,6 +133,8 @@ pub struct State {
     pub cursor: calc.Pos = calc.Pos.new(0, 0)
     pub anchor: calc.Pos = calc.Pos.new(0, 0)
     pub area: calc.Area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0))
+    /// Other areas selected along with it, by ⌘-click.
+    pub more: Vec<calc.Area> = []
     pub scroll_x: f64 = 0.0
     pub scroll_y: f64 = 0.0
     /// Fonts to offer, and for each font in the book which four faces it draws with. 0 is the app's own.
@@ -189,7 +191,7 @@ pub struct State {
     pub still: bool = false
     /// Sum, average and count of the selection, for the status line.
     pub stats: str = ""
-    priv stats_for: Option<(u64, calc.Area)> = .None
+    priv stats_for: Option<(u64, Vec<calc.Area>)> = .None
 }
 
 fn State.sheet(s: State) -> view calc.Sheet { s.doc.sheet(s.tab) }
@@ -203,6 +205,15 @@ fn bar_field_id() -> ui.Id { ui.key("root").child("page").child("bar").child("fo
 
 /// Selects cells and makes `p` the active one.
 fn State.select(mut s: State, p: calc.Pos, to: calc.Pos) {
+    s.more = []
+    s.aim(p, to)
+}
+
+/// Every area that is selected. The one with the active cell comes last.
+fn State.areas(s: State) -> Vec<calc.Area> { let all = s.more.clone(); all.push(s.area); all }
+
+/// Changes the area of the active cell and keeps the others.
+fn State.aim(mut s: State, p: calc.Pos, to: calc.Pos) {
     s.tab = p.tab()
     s.anchor = p
     s.cursor = s.doc.merged(p).first()
@@ -211,6 +222,7 @@ fn State.select(mut s: State, p: calc.Pos, to: calc.Pos) {
 }
 
 fn State.select_area(mut s: State, a: calc.Area) {
+    s.more = []
     s.tab = a.tab()
     s.anchor = a.first()
     s.cursor = s.doc.merged(a.first()).first()
@@ -360,22 +372,25 @@ fn State.put_reference(mut s: State, from: calc.Pos, to: calc.Pos) {
 }
 
 fn State.update_stats(mut s: State) {
-    if s.stats_for == .Some((s.doc.rev, s.area)) { return }
-    s.stats_for = .Some((s.doc.rev, s.area))
+    let all = s.areas()
+    if s.stats_for == .Some((s.doc.rev, all.clone())) { return }
+    s.stats_for = .Some((s.doc.rev, all.clone()))
     s.stats = ""
-    if s.area.rows() * s.area.cols() < 2 { return }
+    if all.len() == 1 && s.area.rows() * s.area.cols() < 2 { return }
     let sum: f64 = 0.0
     let count: u64 = 0
     let filled: u64 = 0
     // A total looks like the numbers it adds up: the active cell, or the first number.
     let first = s.cursor
-    s.doc.book.each_used(s.area) { p =>
+    for i in 0..all.len() { s.doc.book.each_used(all[i]) { p =>
+        // Areas may overlap, and each cell counts once.
+        for k in 0..i { if all[k].contains(p) { return } }
         match s.doc.book.value(p) {
             .Empty => {}
             .Num(x) => { if count == 0 { first = p }; sum += x; count += 1; filled += 1 }
             _ => filled += 1
         }
-    }
+    } }
     if filled == 0 { return }
     if count > 0 {
         let style = s.doc.style(if s.doc.book.value(s.cursor) is .Num(_) { s.cursor } else { first })

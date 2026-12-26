@@ -152,6 +152,11 @@ fn window_size(args: Vec<str>) -> ui.app.Size {
 
 /// Opens a menu or panel by name, so a picture can show it: `--show File` or `--show Chart`.
 fn pose(mut s: State, name: str) {
+    if name == "Several" {
+        s.select(calc.Pos.on(s.tab, 4, 3), calc.Pos.on(s.tab, 5, 4))
+        s.more = [calc.Area.of(calc.Pos.on(s.tab, 1, 0), calc.Pos.on(s.tab, 2, 1)), calc.Area.of(calc.Pos.on(s.tab, 8, 0), calc.Pos.on(s.tab, 8, (calc.MAX_COLS - 1).to_u32()))]
+        return
+    }
     if name.starts_with("Zoom") { s.doc.set_zoom(s.tab, (std.num.parse_u64(name[4..name.len()].clone()) ?? 100).to_u32()); return }
     let menus: [(str, MenuKind); 9] = [
         ("Format", .Format)

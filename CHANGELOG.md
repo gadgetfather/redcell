@@ -17,6 +17,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Unsaved work comes back after a crash.
 - The window shows what another program, such as an AI agent, writes to the open file, and saving asks before it replaces that.
 - The `redcell` command comes inside the Mac app.
+- Selecting separate cells, rows and columns with ⌘-click.
 - Zoom.
 - Comments on cells, also from and to other apps' files.
 - Hiding sheets.
