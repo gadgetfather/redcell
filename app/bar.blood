@@ -26,7 +26,7 @@ priv fn bar_items(mut out: BarMenus, s: State, kind: MenuKind) {
             out.spec.push("E\n")
             continue
         }
-        out.spec.push("I\t${out.msgs.len()}\t${i.label}\t${bar_keys(i.hint)}\n")
+        out.spec.push("I\t${out.msgs.len()}\t${i.label.replace("\t", " ").replace("\n", " ")}\t${bar_keys(i.hint)}\n")
         out.marks.push(grey | (if i.on { 1u8 } else { 0u8 }))
         out.msgs.push(i.msg.clone())
     }

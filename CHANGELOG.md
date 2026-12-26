@@ -15,4 +15,5 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - PDF files, and printing on a Mac, with the paper and its direction chosen for each sheet.
 - Light and dark, following the Mac.
 - Unsaved work comes back after a crash.
+- Opening files from the Finder and the Dock, and a list of recent files.
 - The app: menu bar, grid, tabs, formatting with fonts, charts, highlights, input rules and pivot tables.

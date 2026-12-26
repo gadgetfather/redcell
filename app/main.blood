@@ -2,7 +2,8 @@
 namespace redcell
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.System, mac.Printer, mac.Faces, mac.Desk.Live, mac.Locks } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.System, mac.Files, mac.Printer, mac.Faces, mac.Desk.Live, mac.Locks } {
+        mac.Files.watch()
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.
@@ -10,6 +11,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
         let s = State { still: args.contains("--headless-render"), dark: args.contains("--dark"), look: if args.contains("--dark") { .Dark } else { .Auto } }
         let size = window_size(args)
         s.doc.tick(clock_now())
+        if !s.still { s.own = own_folder(std.sys.Env.var("HOME") ?? ""); load_recent(mut s) }
         follow_mac(mut s)
         if file_argument(args) is .Some(path) { open_path(mut s, path) }
         if after(args, "--show") is .Some(name) { pose(mut s, name) }
@@ -17,7 +19,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
         let ticked = clock_now()
         // The menu bar tells this file when someone chose a line, and holds a tick or grey for each.
         let bar_fd: i32 = -1
-        let marks: Vec<u8> = []
+        let bar = BarMenus {}
         for name in FONTS { if mac.face_name(name, false, false).is_some() { s.fonts.push(name.clone()) } }
         let known: Vec<str> = [""]
         let shown: Vec<str> = []
@@ -37,18 +39,21 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             if !started {
                 started = true
                 let _ = r.send(mut s, ui.app.MAIN, .Start, update)
-                if !s.still { let own = own_folder(std.sys.Env.var("HOME") ?? ""); if !own.is_empty() { start_keeping(mut s, "$own/Recovery") } }
-                if !s.still { bar_fd = mac.Bar.install(std.bytes.of_str(bar_menus(s).spec)) }
+                if !s.still { if !s.own.is_empty() { let own = s.own.clone(); start_keeping(mut s, "$own/Recovery") } }
+                if !s.still { bar = bar_menus(s); bar_fd = mac.Bar.install(std.bytes.of_str(bar.spec)) }
             }
             if bar_fd >= 0 {
                 loop {
                     let line = mac.Bar.next()
                     if line < 0 { break }
-                    let bar = bar_menus(s)
                     if line.to_u64() < bar.msgs.len() { let _ = r.send(mut s, ui.app.MAIN, bar.msgs[line.to_u64()].clone(), update); r.invalidate_all() }
                 }
-                let now = bar_menus(s).marks
-                if now != marks { mac.Bar.marks(now); marks = now }
+                let now = bar_menus(s)
+                if now.spec != bar.spec { let _ = mac.Bar.install(std.bytes.of_str(now.spec)) }
+                if now.marks != bar.marks { mac.Bar.marks(now.marks) }
+                bar = now
+                // One at a time, after any question has its answer.
+                if s.dialog.is_none() && s.asks.is_empty() && mac.next_file() is .Some(path) { s.coming = path; leave(mut s, .Coming); r.invalidate_all() }
             }
             if follow_mac(mut s) { r.invalidate_all() }
             let now = clock_now()

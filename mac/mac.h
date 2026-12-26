@@ -2,8 +2,8 @@
 #pragma once
 #include <stdint.h>
 
-// Adds the menus that `spec` lists to the menu bar, once the window library has made it. Answers a
-// file descriptor that becomes readable when someone chooses a line, or -1.
+// Adds the menus that `spec` lists to the menu bar, once the window library has made it, in place of
+// those of an earlier call. Answers a file descriptor that becomes readable when someone chooses a line, or -1.
 //
 // `spec` is UTF-8, one line for each step, with tabs between its parts:
 //   M <title>                    starts a menu, or goes on with the one that has this title
@@ -25,6 +25,12 @@ uint64_t redcell_face_name(const uint8_t *family, uint64_t len, uint32_t look, u
 // isn't on this computer or has no TrueType shapes. `redcell_face_take` then copies it.
 uint64_t redcell_face_load(const uint8_t *family, uint64_t len, uint32_t look);
 void redcell_face_take(uint8_t *out, uint64_t room);
+
+// Starts listening for files to open, from the Finder or the Dock. Call it before there is a window.
+void redcell_files_watch(void);
+
+// Writes the path of the next file to open, and answers its length, or 0 when there is none.
+uint64_t redcell_file_next(uint8_t *out, uint64_t room);
 
 // Takes the lock file at `path`, making it if need be, until the app ends. Answers 1, or 0 when another
 // app has it or it can't be made.

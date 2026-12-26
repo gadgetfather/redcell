@@ -35,7 +35,7 @@ test "the menu bar lists every command once, and its lines do what they say" {
     assert depth == 0
     assert keys.contains("SC-s") && keys.contains("C-o")
     assert s.doc.shown(at("A1")) == "a"
-    // Lines keep their numbers whatever the sheet holds, since the menus are only listed once.
+    // The menus are listed again only when their lines change.
     let _ = s.doc.style_area(s.area, calc.Patch { bold: .Some(true) })
     s.dialog = .Some(Dialog { title: "Save?", lines: [], buttons: [] })
     let later = bar_menus(s)

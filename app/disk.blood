@@ -3,7 +3,7 @@ namespace redcell
 
 /// What waits for an answer about unsaved changes.
 @derive(Copy, Eq)
-pub enum Next { New, Open, Quit }
+pub enum Next { New, Open, Quit, Coming }
 
 /// A question over the window. The first button is the one Return presses.
 pub struct Dialog { pub title: str, pub lines: Vec<str> = [], pub buttons: Vec<(str, Msg)> = [] }
@@ -27,7 +27,7 @@ fn leave(mut s: State, next: Next) {
 fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
     let now = s.doc.book.now
     let keeper = std.mem.replace(mut s.keeper, Keeper {})
-    s = State { doc: move d, keeper: move keeper, path: path.clone(), look: s.look, dark: s.dark, paper: s.paper, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
+    s = State { doc: move d, keeper: move keeper, own: s.own.clone(), recent: s.recent.clone(), coming: s.coming.clone(), path: path.clone(), look: s.look, dark: s.dark, paper: s.paper, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
     s.doc.tick(now)
     s.tab = s.doc.book.tabs()[0]
     let first = calc.Pos.on(s.tab, 0, 0)
@@ -42,6 +42,7 @@ fn open_path(mut s: State, path: str) needs { std.sys.Fs } {
     let d = files.open(data, path) catch { e => { tell(mut s, "Redcell can't open ${file_name(path)}.", [e.text()]); return } }
     let losses = d.losses.clone()
     s.show_doc(move d, .Some(path.clone()))
+    remember(mut s, path)
     if !losses.is_empty() {
         // Formats that only open never lose their file.
         if s.can_save() { losses.push("If you save over the file, those parts are gone. Save as another file to keep the original.") }
@@ -66,7 +67,32 @@ fn store(mut s: State, path: str, export: bool) -> bool needs { std.sys.Fs, mac.
     if export || kind is .Pdf { s.note = "Exported $name.${s.note}"; return true }
     s.path = .Some(path.clone())
     s.doc.mark_saved()
+    remember(mut s, path)
     true
+}
+
+/// How many files the app remembers.
+priv const RECENT: u64 = 12
+
+/// Puts a file at the top of the list of recent ones.
+priv fn remember(mut s: State, path: str) needs { std.sys.Fs } {
+    if s.own.is_empty() || !path.starts_with("/") || path.contains("\n") { return }
+    let list: Vec<str> = [path.clone()]
+    for p in s.recent { if p != path && list.len() < RECENT { list.push(p.clone()) } }
+    s.recent = list
+    write_recent(mut s)
+}
+
+priv fn write_recent(mut s: State) needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(s.own)?; std.sys.Fs.write_atomic("${s.own}/recent", std.bytes.of_str(std.text.join(s.recent, "\n")))? }
+    catch { std.sys.IoError { .. } => s.note = "Redcell can't write to ${s.own}." }
+}
+
+/// Reads the list. Files that are gone stay in it, since their disk may come back.
+fn load_recent(mut s: State) needs { std.sys.Fs } {
+    if s.own.is_empty() { return }
+    s.recent = []
+    for p in text_at("${s.own}/recent").split("\n") { if !p.is_empty() && s.recent.len() < RECENT { s.recent.push(p.clone()) } }
 }
 
 /// The document as pages, or nothing and a message with `trouble` for its title.
@@ -165,6 +191,8 @@ fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, 
         }
         .Save { path, then } => { s.agreed = path.clone(); finish_save(mut s, path, then) }
         .SaveThen { then, elsewhere } => save(mut s, elsewhere, then)
+        .Command(.ForgetRecent) => { s.recent = []; write_recent(mut s) }
+        .Go(.Coming) => { let path = std.mem.replace(mut s.coming, ""); open_path(mut s, path) }
         .Recover(open) => recover(mut s, open)
         .Go(.New) => s.show_doc(calc.Doc.new(), .None)
         .Go(.Open) => {

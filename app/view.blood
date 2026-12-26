@@ -275,11 +275,23 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
     let look = s.doc.style(s.cursor)
     match k {
         .File => [
-            act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), gap()
+            act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), under("Open recent", .Recent), gap()
             act("Save", "\u{2318}S", .Save), act("Save as\u{2026}", "\u{21E7}\u{2318}S", .SaveAs), gap()
             act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "", .Export(4)), gap()
             under("Page setup", .Page), act("Print\u{2026}", "\u{2318}P", .Print)
         ]
+        .Recent => {
+            let out: Vec<Item> = []
+            for i in 0..s.recent.len() {
+                let name = file_name(s.recent[i])
+                // Two files of one name are told apart by their folders.
+                let twin = s.recent.any({ p => file_name(p) == name && p != s.recent[i] })
+                let place = if twin { " \u{2013} ${file_name(folder_of(.Some(s.recent[i].clone())) ?? "")}" } else { "" }
+                out.push(act("$name$place", "", .Recent(i.to_u32())))
+            }
+            if out.is_empty() { out.push(Item { label: "No files yet" }) } else { out.push(gap()); out.push(act("Clear this list", "", .ForgetRecent)) }
+            out
+        }
         .Edit => [
             // The window library puts Undo, Redo, Cut, Copy, Paste and Select All above these.
             act("Paste values", "\u{21E7}\u{2318}V", .PasteValues), act("Paste styles", "", .PasteStyles), gap()

@@ -19,6 +19,22 @@ pub extern service System {
     fn paper() -> u32 = "redcell_paper"
 }
 
+/// Files that the Finder or the Dock asks the app to open.
+pub extern service Files {
+    @target(os = "macos", os = "linux")
+    fn watch() = "redcell_files_watch"
+    @target(os = "macos", os = "linux")
+    fn next(mut out: [u8]) -> u64 = "redcell_file_next"
+}
+
+/// The path of the next file to open.
+pub fn next_file() -> Option<str> needs { Files } {
+    let out: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Files.next(mut out[..])
+    if n == 0 { return .None }
+    .Some(std.text.from_utf8_lossy(out[0..n]))
+}
+
 /// The fonts on this computer.
 pub extern service Faces {
     @target(os = "macos", os = "linux")
