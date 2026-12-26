@@ -42,3 +42,15 @@ test "a copy nobody wants is deleted" {
         assert !next.doc.is_changed() && !std.sys.Fs.exists("/b/copies/1.redcell")?
     }
 }
+
+test "closing without saving leaves no copy behind" {
+    provide { std.sys.MemFs, std.sim.SimClockStore, std.sim.SimClock, NoPrinter } {
+        let s = typed("secret")
+        start_keeping(mut s, "/d/copies")
+        keep(mut s, 5.0)
+        assert std.sys.Fs.exists("/d/copies/1.redcell")?
+        stop_keeping(mut s)
+        keep(mut s, 6.0)
+        assert !std.sys.Fs.exists("/d/copies/1.redcell")? && !std.sys.Fs.exists("/d/copies/1.path")?
+    }
+}
