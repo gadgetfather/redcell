@@ -2,7 +2,7 @@
 namespace redcell
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, menu.Bar } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.
@@ -14,6 +14,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
         if after(args, "--show") is .Some(name) { pose(mut s, name) }
         let started = false
         let ticked = clock_now()
+        // The menu bar tells this file when someone chose a line, and holds a tick or grey for each.
+        let bar_fd: i32 = -1
+        let marks: Vec<u8> = []
         while r.next(mut s, { s, mut shell =>
             let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
             shell.window_with(ui.app.MAIN, "$name${if s.doc.is_changed() { " (edited)" } else { "" }}", ui.app.WindowSpec {
@@ -21,11 +24,23 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
                 theme: if s.dark { .Dark } else { .Light }
             })
             if !s.still { shell.on_close(.CloseWindow) }
+            if bar_fd >= 0 { shell.fd(bar_fd, .Wake) }
             shell.every("clock", std.time.seconds(20), .Wake)
         }, { _w, s, mut v => draw(s, mut v) }, update) {
             if !started {
                 started = true
                 let _ = r.send(mut s, ui.app.MAIN, .Start, update)
+                if !s.still { bar_fd = menu.Bar.install(std.bytes.of_str(bar_menus(s).spec)) }
+            }
+            if bar_fd >= 0 {
+                loop {
+                    let line = menu.Bar.next()
+                    if line < 0 { break }
+                    let bar = bar_menus(s)
+                    if line.to_u64() < bar.msgs.len() { let _ = r.send(mut s, ui.app.MAIN, bar.msgs[line.to_u64()].clone(), update); r.invalidate_all() }
+                }
+                let now = bar_menus(s).marks
+                if now != marks { menu.Bar.marks(now); marks = now }
             }
             let now = clock_now()
             // Once a minute is as often as a spreadsheet shows the time change.
@@ -77,13 +92,13 @@ fn window_size(args: Vec<str>) -> ui.app.Size {
 
 /// Opens a menu or panel by name, so a picture can show it: `--show File` or `--show Chart`.
 fn pose(mut s: State, name: str) {
-    let menus: [(str, MenuKind); 14] = [
-        ("File", .File), ("Edit", .Edit), ("Insert", .Insert), ("FormatMenu", .FormatMenu), ("Data", .Data), ("View", .View), ("Format", .Format)
+    let menus: [(str, MenuKind); 8] = [
+        ("Format", .Format)
         ("Size", .Size), ("Ink", .Ink), ("Fill", .Fill), ("Border", .Border), ("Align", .Align), ("Cell", .Cell), ("Tab", .Tab)
     ]
     for m in menus { if m.0 == name { s.menu = .Some(MenuAt { kind: m.1, x: 120.0, y: 100.0 }) } }
     let panels: [(str, Panel); 4] = [("Find", .Find), ("Highlight", .Highlight), ("Input", .Input), ("Pivot", .Pivot)]
-    for p in panels { if p.0 == name { s.panel = p.1 } }
+    for p in panels { if p.0 == name { s.panel = p.1; open_form(mut s) } }
     if name == "Chart" && !s.sheet().charts.is_empty() { let id = s.sheet().charts[0].id; pick_chart(mut s, .Some(id)); s.panel = .Chart }
     if name == "Unsaved" { let _ = s.doc.type_in(s.cursor, "Changed"); leave(mut s, .Quit) }
 }

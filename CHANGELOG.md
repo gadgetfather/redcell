@@ -9,3 +9,4 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Calculation engine with tabs, 80+ functions, references across tabs, dates and incremental recalculation.
 - Opening and saving `.xlsx`, CSV, TSV and Redcell's own JSON format, and saving Markdown.
 - The `redcell` command and MCP server.
+- The app: menu bar, grid, tabs, formatting, charts, highlights, input rules and pivot tables.

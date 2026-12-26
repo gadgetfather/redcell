@@ -1,0 +1,295 @@
+/// The panel beside the grid for highlights, input rules and pivot tables.
+namespace redcell
+
+/// What someone has filled in on the panel so far.
+@derive(Eq)
+pub struct Form {
+    /// Which of `WHENS` and of `ACCEPTS` is picked.
+    pub when: u64 = 0
+    pub accept: u64 = 0
+    pub a: str = ""
+    pub b: str = ""
+    pub message: str = ""
+    pub whole: bool = false
+    /// Which of `TINTS` colours the cells.
+    pub tint: u64 = 0
+    /// The pivot table being made, or the one on the open tab.
+    pub pivot: calc.Pivot = calc.Pivot { source: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0)), rows: [], value: 0 }
+}
+
+pub enum FormMsg {
+    When(u64), Accept(u64), A(str), B(str), Message(str), Whole, Tint(u64)
+    AddHighlight, DropHighlight(u64), AddInput, DropInput(u64), Show(calc.Area)
+    PivotRow(u32), PivotCol(u32), PivotValue(u32), PivotSummary(calc.Summary), PivotSource, PivotMake
+}
+
+const WHENS: [str; 12] = ["Greater than", "At least", "Less than", "At most", "Between", "Contains", "Is", "Is not", "Blank", "Not blank", "Repeated", "Colour scale"]
+const ACCEPTS: [str; 5] = ["A list", "A list in cells", "Number", "Date", "Checkbox"]
+const TINTS: [(str, u32); 7] = [("Red", 0xfbd5d5), ("Orange", 0xfde3c5), ("Yellow", 0xfdf3c0), ("Green", 0xd3efd8), ("Teal", 0xcdeee9), ("Blue", 0xd5e5fd), ("Purple", 0xe9d8f5)]
+/// The strong end of a colour scale, for each of `TINTS`.
+priv const DEEP: [u32; 7] = [0xf08a8a, 0xf5b06a, 0xf5d547, 0x7fcf90, 0x6fcabf, 0x86b2fa, 0xbd92e0]
+
+/// Fills in the form for a panel that opens.
+fn open_form(mut s: State) {
+    s.form = Form {}
+    if !(s.panel is .Pivot) { return }
+    if s.sheet().pivot.clone() is .Some(p) { s.form = Form { pivot: p, ..Form {} } }
+    else { s.form = Form { pivot: guess_pivot(s.doc, table_at(s)), ..Form {} } }
+}
+
+/// Rows from the first column that isn't numbers, and the sum of the last one that is.
+priv fn guess_pivot(d: calc.Doc, a: calc.Area) -> calc.Pivot {
+    let row: Option<u32> = .None
+    let value: Option<u32> = .None
+    if a.rows() > 1 {
+        for c in 0..std.num.min(a.cols(), 200).to_u32() {
+            let p = calc.Pos.new(a.r0 + 1, a.c0 + c)
+            if d.book.value(p) is .Num(_) && !d.book.is_dated(d.style(p)) { value = .Some(c) } else if row.is_none() { row = .Some(c) }
+        }
+    }
+    calc.Pivot { source: a, rows: [row ?? 0], value: value ?? (a.cols() - 1).to_u32(), summary: if value.is_none() { .Count } else { .Sum } }
+}
+
+/// A number typed as in a cell, so `10%`, `$5` and dates work.
+priv fn number_of(text: str) -> Option<f64> { if calc.parse_input(text.trim()).content is .Num(x) { .Some(x) } else { .None } }
+
+priv fn when_of(f: Form) -> Result<calc.When, str> {
+    let a = f.a.trim().clone()
+    let x = number_of(a)
+    let need = "Enter a number to compare with."
+    match f.when {
+        0 => .Ok(.Greater(x.ok_or(need)?)), 1 => .Ok(.AtLeast(x.ok_or(need)?)), 2 => .Ok(.Less(x.ok_or(need)?)), 3 => .Ok(.AtMost(x.ok_or(need)?))
+        4 => {
+            let lo = x.ok_or("Enter two numbers.")?
+            let hi = number_of(f.b).ok_or("Enter two numbers.")?
+            .Ok(.Between(std.num.min(lo, hi), std.num.max(lo, hi)))
+        }
+        5 | 6 | 7 if a.is_empty() => .Err("Enter a value to look for.")
+        5 => .Ok(.Contains(a)), 6 => .Ok(.Equal(a)), 7 => .Ok(.NotEqual(a))
+        8 => .Ok(.Blank), 9 => .Ok(.NotBlank), 10 => .Ok(.Duplicate)
+        _ => .Ok(.Scale { low: 0xffffff, high: DEEP[f.tint] })
+    }
+}
+
+priv fn accept_of(s: State) -> Result<calc.Accept, str> {
+    let f = s.form.clone()
+    match f.accept {
+        0 => {
+            let list: Vec<str> = []
+            for part in f.a.split(",") { let t = part.trim().clone(); if !t.is_empty() && !list.contains(t) { list.push(t) } }
+            if list.is_empty() { .Err("Enter the choices, with commas between them.") } else { .Ok(.OneOf(list)) }
+        }
+        1 => .Ok(.OneIn(s.doc.area_from(f.a.trim(), s.tab).ok_or("Enter the cells that hold the choices, such as A1:A9.")?))
+        2 => {
+            let lo = number_of(f.a)
+            let hi = number_of(f.b)
+            if (lo.is_none() && !f.a.trim().is_empty()) || (hi.is_none() && !f.b.trim().is_empty()) { return .Err("The lowest and highest must be numbers, or empty.") }
+            if lo is .Some(x) && hi is .Some(y) && x > y { return .Err("The lowest number is above the highest.") }
+            .Ok(.Number { min: lo, max: hi, whole: f.whole })
+        }
+        3 => .Ok(.Date)
+        _ => .Ok(.Checkbox)
+    }
+}
+
+fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .When(i) => { s.form.when = i }
+        .Accept(i) => { if i != s.form.accept { s.form.a = ""; s.form.b = "" }; s.form.accept = i }
+        .A(t) => s.form.a = t
+        .B(t) => s.form.b = t
+        .Message(t) => s.form.message = t
+        .Whole => s.form.whole = !s.form.whole
+        .Tint(i) => s.form.tint = i
+        .AddHighlight => match when_of(s.form) {
+            .Err(why) => s.note = why
+            .Ok(when) => {
+                let sheet = s.doc.layout(s.tab)
+                sheet.highlights.push(calc.Highlight { area: s.area, when, fill: .Some(TINTS[s.form.tint].1) })
+                let _ = s.doc.set_sheet(s.tab, sheet, s.area)
+            }
+        }
+        .DropHighlight(i) => {
+            let sheet = s.doc.layout(s.tab)
+            if i < sheet.highlights.len() { let _ = sheet.highlights.remove(i) catch { std.NotFound { .. } => return }; let _ = s.doc.set_sheet(s.tab, sheet, s.area) }
+        }
+        .AddInput => match accept_of(s) {
+            .Err(why) => s.note = why
+            .Ok(accept) => {
+                let sheet = s.doc.layout(s.tab)
+                let area = s.area
+                sheet.inputs.retain { r => r.area != area }
+                sheet.inputs.push(calc.InputRule { area, accept, message: s.form.message.trim().clone() })
+                let _ = s.doc.set_sheet(s.tab, sheet, area)
+                let odd: u64 = 0
+                s.doc.book.each_used(area) { p => if s.doc.refusal(p, s.doc.book.content(p)).is_some() { odd += 1 } }
+                if odd > 0 { s.note = "$odd ${if odd == 1 { "cell already holds" } else { "cells already hold" }} something this rule doesn't allow." }
+            }
+        }
+        .DropInput(i) => {
+            let sheet = s.doc.layout(s.tab)
+            if i < sheet.inputs.len() { let _ = sheet.inputs.remove(i) catch { std.NotFound { .. } => return }; let _ = s.doc.set_sheet(s.tab, sheet, s.area) }
+        }
+        .Show(a) => { s.select_area(a); s.reveal(s.cursor); cmds.focus(grid_id()) }
+        .PivotRow(c) => {
+            let p = s.form.pivot.clone()
+            if p.rows.contains(c) { p.rows.retain { x => x != c } } else { p.rows.push(c); p.cols.retain { x => x != c } }
+            set_pivot(mut s, p)
+        }
+        .PivotCol(c) => {
+            let p = s.form.pivot.clone()
+            if p.cols.contains(c) { p.cols.retain { x => x != c } } else { p.cols.push(c); p.rows.retain { x => x != c } }
+            set_pivot(mut s, p)
+        }
+        .PivotValue(c) => { let p = s.form.pivot.clone(); p.value = c; set_pivot(mut s, p) }
+        .PivotSummary(x) => { let p = s.form.pivot.clone(); p.summary = x; set_pivot(mut s, p) }
+        .PivotSource => s.form.pivot = guess_pivot(s.doc, table_at(s))
+        .PivotMake => {
+            if s.form.pivot.rows.is_empty() { s.note = "Choose at least one column for the rows."; return }
+            if s.doc.add_pivot(s.form.pivot) is .Some(t) { go_to_tab(mut s, t); s.panel = .Pivot; open_form(mut s); cmds.focus(grid_id()) }
+            else { s.note = "Select a table with names in its first row, then try again." }
+        }
+    }
+    s.sync_field()
+}
+
+/// Keeps the choice, and applies it at once if the open tab holds the pivot table.
+priv fn set_pivot(mut s: State, p: calc.Pivot) {
+    s.form.pivot = p.clone()
+    if s.sheet().pivot.is_none() { return }
+    if !s.doc.set_pivot(s.tab, p) && p.rows.is_empty() { s.note = "Choose at least one column for the rows." }
+}
+
+priv fn plain(d: calc.Doc, x: f64) -> str { d.book.show(.Num(x), calc.Style {}) }
+
+/// `Greater than 100`, for the list of highlights.
+priv fn when_text(d: calc.Doc, w: calc.When) -> str {
+    match w {
+        .Greater(x) => "Greater than ${plain(d, x)}", .AtLeast(x) => "At least ${plain(d, x)}", .Less(x) => "Less than ${plain(d, x)}", .AtMost(x) => "At most ${plain(d, x)}"
+        .Between(x, y) => "${plain(d, x)} to ${plain(d, y)}", .Contains(t) => "Contains \"$t\"", .Equal(t) => "Is \"$t\"", .NotEqual(t) => "Is not \"$t\""
+        .Blank => "Blank", .NotBlank => "Not blank", .Duplicate => "Repeated", .Scale { .. } => "Colour scale"
+    }
+}
+
+priv fn accept_text(d: calc.Doc, a: calc.Accept, home: u32) -> str {
+    match a {
+        .OneOf(list) => std.text.join(list, ", "), .OneIn(x) => "List in ${d.area_text(x, home)}", .Date => "Date", .Checkbox => "Checkbox"
+        .Number { min, max, whole } => {
+            let kind = if whole { "Whole number" } else { "Number" }
+            match (min, max) {
+                (.Some(x), .Some(y)) => "$kind, ${plain(d, x)} to ${plain(d, y)}", (.Some(x), .None) => "$kind, at least ${plain(d, x)}"
+                (.None, .Some(y)) => "$kind, at most ${plain(d, y)}", (.None, .None) => kind
+            }
+        }
+    }
+}
+
+/// One rule that is already there: press it to see its cells, or the cross to remove it.
+priv fn rule_line(s: State, mut v: ui.View<Msg>, c: Colors, key: str, i: u64, what: str, area: calc.Area, swatch: Option<u32>, move drop: Msg) {
+    let card = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, hover_bg: .Some(c.hover) })
+    v.row_at(key, i, ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: card }) { mut v =>
+        v.on_click(.Form(.Show(area)))
+        if swatch is .Some(rgb) { v.rect("swatch", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: 3.0, border_w: 1.0, border: .Some(c.edge) }) }) }
+        v.col("text", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.text_box("what", what, .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, 0) }))
+            v.text_box("where", s.doc.area_text(area, s.tab), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
+        }
+        tool(mut v, c, mut 0.0, "drop", "\u{2715}", 24.0, false, 0, move drop)
+    }
+}
+
+priv fn input_line(mut v: ui.View<Msg>, c: Colors, key: str, hint: str, text: str, move enter: FormMsg, f: |move str| -> Msg) {
+    v.field(key, hint, text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, text) }, { move t => f(move t) })
+    v.on_key(.Enter, ui.Mods {}, .Form(enter))
+}
+
+/// What the rule will be about.
+priv fn target(s: State, mut v: ui.View<Msg>, c: Colors) {
+    section(mut v, c, "Cells")
+    v.text_box("cells", s.doc.area_text(s.area, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+}
+
+fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    target(s, mut v, c)
+    section(mut v, c, "Highlight when")
+    let list: Vec<Pick> = []
+    for i in 0..WHENS.len() { list.push(Pick { label: WHENS[i], on: s.form.when == i, msg: .Form(.When(i)) }) }
+    choices(mut v, c, "when", 2, list)
+    if s.form.when < 8 { input_line(mut v, c, "a", if s.form.when == 4 { "From" } else { "Value" }, s.form.a, .AddHighlight, { move t => .Form(.A(t)) }) }
+    if s.form.when == 4 { input_line(mut v, c, "b", "To", s.form.b, .AddHighlight, { move t => .Form(.B(t)) }) }
+    section(mut v, c, "Colour")
+    let scale = s.form.when == 11
+    v.row("tints", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0 }) { mut v =>
+        for i in 0..TINTS.len() {
+            let on = s.form.tint == i
+            let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(if scale { DEEP[i] } else { TINTS[i].1 }, 1.0)), radius: 6.0, border_w: if on { 2.0 } else { 1.0 }, border: .Some(if on { c.accent } else { c.edge }) })
+            v.stack(TINTS[i].0, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: st }) { mut v => v.on_click(.Form(.Tint(i))); named(mut v, TINTS[i].0) }
+        }
+    }
+    ui.kit.button(mut v, "add", "Add highlight", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme_of(s.dark), .Form(.AddHighlight))
+    if s.sheet().highlights.is_empty() { return }
+    section(mut v, c, "On this sheet")
+    for i in 0..s.sheet().highlights.len() {
+        let h = s.sheet().highlights[i].clone()
+        rule_line(s, mut v, c, "rule", i, when_text(s.doc, h.when), h.area, if h.when is .Scale { high, .. } { .Some(high) } else { h.fill }, .Form(.DropHighlight(i)))
+    }
+}
+
+fn draw_input_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    target(s, mut v, c)
+    section(mut v, c, "Allow only")
+    let list: Vec<Pick> = []
+    for i in 0..ACCEPTS.len() { list.push(Pick { label: ACCEPTS[i], on: s.form.accept == i, msg: .Form(.Accept(i)) }) }
+    choices(mut v, c, "accept", 2, list)
+    match s.form.accept {
+        0 => input_line(mut v, c, "a", "Small, Medium, Large", s.form.a, .AddInput, { move t => .Form(.A(t)) })
+        1 => input_line(mut v, c, "a", "A1:A9", s.form.a, .AddInput, { move t => .Form(.A(t)) })
+        2 => {
+            input_line(mut v, c, "a", "Lowest (optional)", s.form.a, .AddInput, { move t => .Form(.A(t)) })
+            input_line(mut v, c, "b", "Highest (optional)", s.form.b, .AddInput, { move t => .Form(.B(t)) })
+            tick(mut v, c, "whole", "Whole numbers only", s.form.whole, .Form(.Whole))
+        }
+        _ => {}
+    }
+    if s.form.accept < 4 {
+        section(mut v, c, "If something else is typed")
+        input_line(mut v, c, "message", "Message (optional)", s.form.message, .AddInput, { move t => .Form(.Message(t)) })
+    }
+    ui.kit.button(mut v, "add", "Add rule", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme_of(s.dark), .Form(.AddInput))
+    if s.sheet().inputs.is_empty() { return }
+    section(mut v, c, "On this sheet")
+    for i in 0..s.sheet().inputs.len() {
+        let r = s.sheet().inputs[i].clone()
+        rule_line(s, mut v, c, "rule", i, accept_text(s.doc, r.accept, s.tab), r.area, .None, .Form(.DropInput(i)))
+    }
+}
+
+fn draw_pivot_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let p = s.form.pivot.clone()
+    let made = s.sheet().pivot.is_some()
+    section(mut v, c, "Table")
+    v.text_box("source", s.doc.area_text(p.source, s.tab), .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+    if !made { ui.kit.button(mut v, "use", "Use the selected cells", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.PivotSource)) }
+    section(mut v, c, "Use each column for")
+    let count = std.num.min(p.source.cols(), 200).to_u32()
+    for i in 0..count {
+        v.row_at("field", i.to_u64(), ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
+            let name = s.doc.shown(calc.Pos.new(p.source.r0, p.source.c0 + i))
+            v.text_box("name", if name.is_empty() { "Column ${i + 1}" } else { calc.cut(name, 13.0, PANEL_W - 180.0) }, .Fill, .Fixed(18.0), ui.StyleId.none())
+            let picks: [(str, bool, FormMsg); 3] = [("Rows", p.rows.contains(i), .PivotRow(i)), ("Cols", p.cols.contains(i), .PivotCol(i)), ("Value", p.value == i, .PivotValue(i))]
+            for k in picks {
+                let st = v.style(ui.Style {
+                    pad: ui.Insets.xy(0.0, 0.0), radius: 6.0, border_w: 1.0, border: .Some(if k.1 { c.accent } else { c.edge }), font: ui.Font.aligned(12.0, if k.1 { ui.FACE_MEDIUM } else { 0 }, .Center)
+                    color: .Some(if k.1 { c.accent } else { c.muted }), bg: .Some(if k.1 { c.accent.with_alpha(0.1) } else { c.page }), hover_bg: .Some(c.hover)
+                })
+                v.button_box(k.0, k.0, .Fixed(44.0), .Fixed(24.0), st, .Form(k.2.clone()))
+            }
+        }
+    }
+    section(mut v, c, "Show the")
+    let list: Vec<Pick> = []
+    let kinds: [(str, calc.Summary); 5] = [("Sum", .Sum), ("Count", .Count), ("Average", .Average), ("Lowest", .Min), ("Highest", .Max)]
+    for k in kinds { list.push(Pick { label: k.0, on: p.summary == k.1, msg: .Form(.PivotSummary(k.1)) }) }
+    choices(mut v, c, "summary", 3, list)
+    if !made { ui.kit.button(mut v, "make", "Create pivot table", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme_of(s.dark), .Form(.PivotMake)) }
+}

@@ -158,7 +158,7 @@ priv fn draw_shapes(mut v: ui.View<Msg>, shapes: Vec<calc.Shape>, c: Colors, dar
 fn draw_chart_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let Some(chart) = s.picked_chart() else { return }
     section(mut v, c, "Title")
-    v.field("title", "Chart title", s.title, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c) }, { move t => .ChartTitle(t) })
+    v.field("title", "Chart title", s.title, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.title) }, { move t => .ChartTitle(t) })
     v.on_key(.Enter, ui.Mods {}, .ChartTitled)
     section(mut v, c, "Kind")
     let kinds: [(str, calc.ChartKind); 6] = [("Column", .Column), ("Bar", .Bar), ("Line", .Line), ("Area", .Area), ("Pie", .Pie), ("Scatter", .Scatter)]

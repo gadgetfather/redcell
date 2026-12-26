@@ -111,7 +111,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             let _ = s.doc.move_tab(tab, if c is .TabLeft { at.saturating_sub(1) } else { at + 1 })
         }
         .Dark => s.dark = !s.dark
-        .Panel(p) => s.panel = if s.panel == p { .None } else { p }
+        .Panel(p) => { s.panel = if s.panel == p { .None } else { p }; open_form(mut s) }
         .Chart(k) => insert_chart(mut s, k)
         .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })
         .ChartStack => change_chart(mut s, { x => calc.Chart { stacked: !x.stacked, ..x.clone() } })
@@ -141,6 +141,8 @@ priv fn show_change(mut s: State, a: calc.Area) {
     let order = s.doc.book.tabs()
     let t = if order.contains(a.tab()) { a.tab() } else { order[0] }
     if t != a.tab() || !order.contains(s.tab) {
+        pick_chart(mut s, .None)
+        if s.panel is .Pivot { s.panel = .None }
         s.tab = t
         let first = calc.Pos.on(t, 0, 0)
         s.select(first, first)
@@ -151,6 +153,8 @@ priv fn show_change(mut s: State, a: calc.Area) {
     if t != s.tab { go_to_tab(mut s, t) }
     s.select_area(a)
     s.reveal(s.cursor)
+    if s.panel is .Pivot { open_form(mut s) }
+    if s.panel is .Chart { let id: Option<u32> = if s.picked_chart().is_some() { s.chart } else { .None }; pick_chart(mut s, id) }
 }
 
 priv fn shape(mut s: State, m: calc.Move) {

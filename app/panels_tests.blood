@@ -1,0 +1,90 @@
+/// Fills in the panels as someone would, and checks the sheet.
+namespace redcell
+
+fn Hand.form(mut h: Hand, move m: FormMsg) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Form(move m), mut cmds)
+    h.show()
+}
+
+fn Hand.panel(mut h: Hand, p: Panel) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut h.s, .Do(.Panel(p)), mut cmds)
+    h.show()
+}
+
+test "highlights: add, refuse, remove, undo" {
+    let h = Hand.new([("A1", "5"), ("A2", "50"), ("A3", "x")])
+    h.drag(h.place("A1"), h.place("A3"))
+    h.panel(.Highlight)
+    h.form(.AddHighlight)
+    assert h.s.sheet().highlights.is_empty() && !h.s.note.is_empty()
+    h.form(.A("10"))
+    h.form(.Tint(3))
+    h.form(.AddHighlight)
+    assert h.s.sheet().highlights == [calc.Highlight { area: calc.Area.of(at("A1"), at("A3")), when: .Greater(10.0), fill: .Some(0xd3efd8) }]
+    for i in 4u64..12 { h.form(.When(i)); h.form(.A("20")); h.form(.B("$$3")); h.form(.AddHighlight) }
+    assert h.s.sheet().highlights.len() == 9
+    // The smaller number comes first, however they were typed.
+    assert h.s.sheet().highlights[1].when == .Between(3.0, 20.0)
+    h.form(.DropHighlight(0))
+    assert h.s.sheet().highlights.len() == 8
+    h.cmd('z')
+    assert h.s.sheet().highlights.len() == 9
+}
+
+test "input rules: every kind, and what the cell then takes" {
+    let h = Hand.new([("A1", "7"), ("D1", "Red"), ("D2", "Blue")])
+    h.click("A1")
+    h.panel(.Input)
+    h.form(.A(" Yes, No,,Yes "))
+    h.form(.Message("Yes or no?"))
+    h.form(.AddInput)
+    assert h.s.sheet().inputs.len() == 1
+    // The 7 that is already there stays, and the note says so.
+    assert h.s.note.starts_with("1 cell already") && h.shown("A1") == "7"
+    assert h.s.doc.choices(at("A1")) == ["Yes", "No"]
+    assert h.s.doc.type_in(at("A1"), "Maybe") == .Some("Yes or no?")
+    h.form(.Accept(1))
+    h.form(.A("D1:D2"))
+    h.form(.AddInput)
+    // A new rule for the same cells takes the old one's place.
+    assert h.s.sheet().inputs.len() == 1 && h.s.doc.choices(at("A1")) == ["Red", "Blue"]
+    h.form(.Accept(2))
+    h.form(.A("9"))
+    h.form(.B("1"))
+    h.form(.AddInput)
+    assert h.s.sheet().inputs[0].accept is .OneIn(_)
+    h.form(.B(""))
+    h.form(.Whole)
+    h.form(.AddInput)
+    assert h.s.sheet().inputs[0].accept == .Number { min: .Some(9.0), max: .None, whole: true }
+    h.form(.Accept(4))
+    h.form(.AddInput)
+    assert h.s.sheet().inputs[0].accept is .Checkbox
+    h.form(.DropInput(0))
+    assert h.s.sheet().inputs.is_empty()
+}
+
+test "pivot tables: made from the table around the cell, then changed" {
+    let h = Hand.new([("A1", "Region"), ("B1", "Item"), ("C1", "Sold"), ("A2", "East"), ("B2", "Pen"), ("C2", "4"), ("A3", "West"), ("B3", "Ink"), ("C3", "5"), ("A4", "East"), ("B4", "Ink"), ("C4", "6")])
+    h.click("B3")
+    h.panel(.Pivot)
+    assert h.s.form.pivot.rows == [0] && h.s.form.pivot.value == 2
+    h.form(.PivotMake)
+    assert h.s.tab == 1
+
+    assert h.s.doc.shown(calc.Pos.on(1, 1, 0)) == "East" && h.s.doc.shown(calc.Pos.on(1, 1, 1)) == "10"
+    h.form(.PivotCol(1))
+    assert h.s.doc.shown(calc.Pos.on(1, 0, 1)) == "Ink" && h.s.doc.shown(calc.Pos.on(1, 1, 1)) == "6"
+    h.form(.PivotSummary(.Max))
+    assert h.s.doc.shown(calc.Pos.on(1, 3, 3)) == "6"
+    // No rows: it says so, and the table stays as it was.
+    h.form(.PivotRow(0))
+    assert !h.s.note.is_empty() && h.s.doc.shown(calc.Pos.on(1, 1, 0)) == "East"
+    h.cmd('z')
+    assert h.s.doc.shown(calc.Pos.on(1, 3, 3)) == "15"
+    h.cmd('z')
+    h.cmd('z')
+    assert h.s.doc.book.tabs().len() == 1 && h.s.panel is .None
+}

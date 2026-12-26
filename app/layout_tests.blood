@@ -16,7 +16,7 @@ test "the toolbar fits, and leaves room for the window's own buttons" {
     for w in [600.0f32, 640.0, 699.0, 700.0, 735.0, 819.0, 820.0, 1180.0, 1470.0, 2560.0] {
         let scene = shown_at(State {}, w, 700.0)
         let last: f32 = 0.0
-        for id in [page.child("menubar").child("View"), page.child("tools").child("align"), page.child("tools").child("undo"), page.child("tools").child("find"), page.child("menubar").child("File")] {
+        for id in [page.child("tools").child("align"), page.child("tools").child("undo"), page.child("tools").child("find"), page.child("tools").child("format")] {
             // Buttons that made room are not there at all.
             let Some(r) = scene.rect_of(id) else { continue }
             assert r.right() <= w - 4.0
@@ -38,4 +38,23 @@ test "panels stay inside a small window" {
         assert r.w > 200.0
         assert r.right() <= 600.5
     }
+}
+
+test "nothing overlaps, is cut off or is too small to read" {
+    let s = State {}
+    for c in [("A1", "A very long name for a column, much too long"), ("B1", "Sold"), ("A2", "x"), ("B2", "4")] { let _ = s.doc.type_in(at(c.0), c.1) }
+    insert_chart(mut s, .Column)
+    let found: Vec<str> = []
+    for w in [600.0f32, 735.0, 1180.0] {
+        for p in [Panel.None, .Find, .Highlight, .Input, .Pivot, .Chart] {
+            s.panel = p
+            open_form(mut s)
+            for f in ui.lint_layout(shown_at(s, w, 700.0), ui.LayoutLintConfig {}) {
+                // The names that only VoiceOver reads.
+                if f.rect.w <= 1.0 || f.rect.h <= 1.0 { continue }
+                found.push("$w, $p: ${f.rule.slug()} ${f.detail} at ${f.rect.x},${f.rect.y} ${f.rect.w}x${f.rect.h}")
+            }
+        }
+    }
+    assert std.text.join(found, "\n") == ""
 }
