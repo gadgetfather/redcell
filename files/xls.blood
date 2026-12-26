@@ -743,7 +743,7 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
                     boxes.push((last_box, r.chars(count, false)))
                 }
             }
-            0x1B8 => p.lose("Links on cells")
+            0x1B8 => add_links(mut p, mut s, old_area(tab, r.u16(0), r.u16(2), r.u16(4), r.u16(6)), old_link(mut p, r))
             0xB0 => p.lose("Pivot tables, which keep their values")
             0x9D => for n in old.names {
                 if n.0 == "_xlnm.13" && n.2 == number + 1 && old.formula_at(n.3[..], 0, n.3.len(), 0, 0) is .Some(t) { filter = .Some(Node { attrs: [("ref", t)] }) }
@@ -783,6 +783,34 @@ priv fn read_old_sheet(mut d: calc.Doc, mut p: Pack, old: Old, all: [u8], number
     for n in old.names {
         if (n.0 == "_xlnm.6" || n.0 == "_xlnm.7") && n.2 == number + 1 && old.formula_at(n.3[..], 0, n.3.len(), 0, 0) is .Some(t) { read_print(mut d, mut p, n.0 == "_xlnm.7", t) }
     }
+}
+
+/// Where an old link leads: to an address, to a place in the document, or both.
+priv fn old_link(mut p: Pack, r: Rec) -> str {
+    let r = r.clone()
+    let flags = le(r.data[..], 28, 4)
+    r.at = 32
+    // The text that shows, and the frame to open it in.
+    for bit in [0x10u64, 0x80] { if flags & bit != 0 { let _ = long_text(mut r) } }
+    let to: str = ""
+    if flags & 1 != 0 {
+        if flags & 0x100 != 0 { to = long_text(mut r) }
+        else if r.at + 20 <= r.data.len() && le(r.data[..], r.at, 4) == 0x79EAC9E0 {
+            r.at += 16
+            let end = r.take(4) + r.at
+            to = r.chars(std.num.min(end - r.at, 100_000) / 2, true)
+            r.at = end
+        } else { p.lose("Links to files"); return "" }
+    }
+    to = to[..to.find("\0") ?? to.len()].clone()
+    if flags & 8 != 0 { let place = long_text(mut r); if !place.is_empty() { to.push("#$place") } }
+    to
+}
+
+/// A text of wide characters after how many there are, with the zero that ends it.
+priv fn long_text(mut r: Rec) -> str {
+    let t = r.chars(std.num.min(r.take(4), 100_000), true)
+    t[..t.find("\0") ?? t.len()].clone()
 }
 
 priv fn Pack.old_look(p: Pack, i: u64) -> u32 { if i < p.looks.len() { p.looks[i] } else { 0 } }

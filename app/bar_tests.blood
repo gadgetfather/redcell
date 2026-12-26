@@ -83,3 +83,21 @@ test "the page panel sets margins, a size, headers and the cells to print" {
     tap(mut s, .Form(.PageArea(true)))
     assert s.sheet().page.area == .Some(s.area)
 }
+
+test "a link is set in its panel, and one to cells goes there" {
+    let s = State {}
+    let _ = s.doc.type_in(at("A1"), "Go")
+    let _ = s.doc.add_tab("Two")
+    s.select(at("A1"), at("A1"))
+    tap(mut s, .Do(.Panel(.Link)))
+    tap(mut s, .Form(.A("example.com")))
+    tap(mut s, .Form(.SetLink))
+    assert s.doc.own_link(at("A1")) == .Some("https://example.com") && s.form.a == "https://example.com"
+    // The browser is asked for by the window's loop.
+    tap(mut s, .Do(.OpenLink))
+    assert s.asks.len() == 1
+    tap(mut s, .Form(.A("Two!C3")))
+    tap(mut s, .Form(.SetLink))
+    tap(mut s, .Do(.OpenLink))
+    assert s.asks.len() == 1 && s.tab == 1 && s.cursor == calc.Pos.on(1, 2, 2)
+}

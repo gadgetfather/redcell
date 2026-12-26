@@ -90,6 +90,13 @@ fn read_print(mut d: calc.Doc, mut p: Pack, titles: bool, text: str) {
     d.load_sheet(areas[0].tab(), s)
 }
 
+/// Puts a file's link on every cell it covers.
+fn add_links(mut p: Pack, mut s: calc.Sheet, a: calc.Area, to: str) {
+    if to.is_empty() || to == "#" { return }
+    if a.rows() * a.cols() > 10_000 { p.lose("Links on whole rows, columns or large areas"); return }
+    for r in a.r0..=a.r1 { for c in a.c0..=a.c1 { s.put_link(calc.Link { at: calc.Pos.new(r, c), to: to.clone() }) } }
+}
+
 /// References apart, split at commas or spaces outside quotes.
 priv fn split_refs(t: str) -> Vec<str> {
     let out: Vec<str> = []

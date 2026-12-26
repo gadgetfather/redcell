@@ -42,6 +42,7 @@ fn sample() -> calc.Doc {
     s.merges = [calc.Area.of(calc.Pos.new(10, 0), calc.Pos.new(11, 2))]
     s.filter = .Some(calc.Filter { area: calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(4, 3)), hidden: [(0, ["North"])] })
     let col = calc.Area.of(calc.Pos.new(1, 2), calc.Pos.new(4, 2))
+    for l in [(1u32, "https://example.com/a?b=1&c=\"2\""), (2, "mailto:me@example.com"), (3, "#Sheet1!A1"), (4, "https://example.com/#part")] { s.put_link(calc.Link { at: calc.Pos.new(l.0, 0), to: l.1 }) }
     s.highlights = [
         calc.Highlight { area: col, when: .Greater(10.0), fill: .Some(0xC6EFCE), ink: .Some(0x006100), bold: true }
         calc.Highlight { area: col, when: .Between(-5.0, 0.5), fill: .Some(0xFFC7CE) }
@@ -123,6 +124,7 @@ fn difference(a: calc.Doc, b: calc.Doc) -> str {
         if s.zoom != t.zoom { return "tab $i: its zoom changed" }
         if s.comments != t.comments { return "tab $i: ${s.comments} became ${t.comments}" }
         if s.hidden != t.hidden { return "tab $i: it was hidden or shown" }
+        if s.links != t.links { return "tab $i: ${s.links} became ${t.links}" }
         if s.page != t.page { return "tab $i: ${s.page} became ${t.page}" }
         if s.merges != t.merges { return "tab $i: ${s.merges} became ${t.merges}" }
         if s.filter != t.filter { return "tab $i: ${s.filter} became ${t.filter}" }

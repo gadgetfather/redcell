@@ -188,6 +188,7 @@ pub struct Clip {
     priv cells: Vec<Saved> = []
     priv merges: Vec<Area> = []
     priv comments: Vec<Comment> = []
+    priv links: Vec<Link> = []
 }
 
 /// An area as lines of tab-separated text, the way spreadsheets put it on the clipboard.
@@ -224,7 +225,9 @@ pub fn Doc.clip(d: Doc, area: Area, cut: bool) -> Clip {
     for m in d.sheet(a.tab()).merges { if a.contains(m.first()) { merges.push(m) } }
     let comments: Vec<Comment> = []
     for c in d.sheet(a.tab()).comments { if a.contains(c.at) { comments.push(c.clone()) } }
-    Clip { text: d.tsv(a), area: a, asked: area, cut, cells, merges, comments }
+    let links: Vec<Link> = []
+    for l in d.sheet(a.tab()).links { if a.contains(l.at) { links.push(l.clone()) } }
+    Clip { text: d.tsv(a), area: a, asked: area, cut, cells, merges, comments, links }
 }
 
 @derive(Copy, Eq, Show)
@@ -254,9 +257,10 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
     if clip.cut {
         source.merges.retain { m => !clip.area.contains(m.first()) }
         source.comments.retain { c => !clip.area.contains(c.at) }
+        source.links.retain { l => !clip.area.contains(l.at) }
     }
     let sheet = if same { source.clone() } else { d.layout(target.tab()) }
-    if what is .All { sheet.comments.retain { c => !target.contains(c.at) } }
+    if what is .All { sheet.comments.retain { c => !target.contains(c.at) }; sheet.links.retain { l => !target.contains(l.at) } }
     // Where the first of what was asked for lands, which is above the target if only part of it is in use.
     let moved_by = (clip.asked, Pos.new(first.row.saturating_sub(clip.area.r0 - clip.asked.r0), first.col.saturating_sub(clip.area.c0 - clip.asked.c0)))
     let m = Move.Relocate { area: moved_by.0, to: moved_by.1 }
@@ -279,6 +283,7 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
             }
             if what is .All {
                 for c in clip.comments { sheet.comments.push(Comment { at: Pos.new((c.at.row.to_i64() + by.0).to_u32(), (c.at.col.to_i64() + by.1).to_u32()), ..c.clone() }) }
+                for l in clip.links { sheet.links.push(Link { at: Pos.new((l.at.row.to_i64() + by.0).to_u32(), (l.at.col.to_i64() + by.1).to_u32()), to: l.to.clone() }) }
             }
             if !(what is .Values) {
                 for m in clip.merges {
@@ -291,6 +296,7 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
         }
     }
     steps.push(.Cells(cells))
+    sheet.sort_links()
     if !merges.is_empty() {
         sheet.merges.retain { m => !m.overlaps(target) }
         sheet.merges.append_copy(merges)
@@ -706,13 +712,18 @@ pub fn Doc.sort(mut d: Doc, area: Area, keys: Vec<(u32, bool)>) -> bool {
     if cells.is_empty() { return true }
     let steps: Vec<Step> = [.Cells(cells)]
     let sheet = d.layout(a.tab())
-    if sheet.comments.any({ c => a.contains(c.at) }) {
+    if sheet.comments.any({ c => a.contains(c.at) }) || sheet.links.any({ l => a.contains(l.at) }) {
         let places: Vec<u32> = Vec.filled(rows.len(), 0u32)
         for i in 0..rows.len() { places[rows[i].to_u64()] = i.to_u32() }
         for i in 0..sheet.comments.len() {
             let at = sheet.comments[i].at
             if a.contains(at) { sheet.comments[i].at = Pos.new(a.r0 + places[(at.row - a.r0).to_u64()], at.col) }
         }
+        for i in 0..sheet.links.len() {
+            let at = sheet.links[i].at
+            if a.contains(at) { sheet.links[i].at = Pos.new(a.r0 + places[(at.row - a.r0).to_u64()], at.col) }
+        }
+        sheet.sort_links()
         steps.push(.Layout { tab: a.tab(), sheet })
     }
     d.apply(steps, a)
@@ -968,6 +979,7 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
         sheet.filter = .Some(Filter { area: f.area.on_tab(new), hidden, rules, any: f.any })
     }
     for i in 0..sheet.comments.len() { sheet.comments[i].at = Pos.on(new, sheet.comments[i].at.row, sheet.comments[i].at.local_col()) }
+    for i in 0..sheet.links.len() { sheet.links[i].at = Pos.on(new, sheet.links[i].at.row, sheet.links[i].at.local_col()) }
     for i in 0..sheet.highlights.len() { sheet.highlights[i].area = sheet.highlights[i].area.on_tab(new) }
     for i in 0..sheet.inputs.len() { sheet.inputs[i].area = sheet.inputs[i].area.on_tab(new) }
     for i in 0..sheet.inputs.len() { if sheet.inputs[i].accept is .OneIn(a) { sheet.inputs[i].accept = .OneIn(moved_tab(tab, new, a)) } }

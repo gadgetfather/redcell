@@ -1,0 +1,55 @@
+namespace calc
+
+priv fn cell(t: str) -> Pos { parse_pos(t) ?? Pos.new(0, 0) }
+
+test "what is typed as a link is completed or refused" {
+    let d = Doc.new()
+    let _ = d.add_tab("Year 2")
+    for c in [
+        ("example.com", "https://example.com"), (" http://a.b/c d ", "http://a.b/c d"), ("sub.example.com/x?y=1", "https://sub.example.com/x?y=1"), ("me@example.com", "mailto:me@example.com")
+        ("mailto:me@example.com", "mailto:me@example.com"), ("B2:C3", "#'Sheet 1'!B2:C3"), ("'Year 2'!A1", "#'Year 2'!A1"), ("#Year 2", "#Year 2"), ("localhost:80/x.y", "")
+        ("javascript:alert(1)", ""), ("file:///etc/passwd", ""), ("ssh://a.b", ""), ("hello", ""), ("two words.com", ""), ("#Nowhere", ""), ("https://", ""), ("", "")
+    ] {
+        let got = d.link_from(c.0, 0) ?? ""
+        std.test.assert_eq(c.0, got, c.1)
+    }
+    assert !opens("file:///a") && !opens("https://") && !opens("#A1") && opens("HTTPS://a.b")
+}
+
+test "a cell opens its own link, one from HYPERLINK, or its text" {
+    let d = Doc.new()
+    for c in [("A1", "Home"), ("A2", "=HYPERLINK(\"https://a.b/\"&B2,\"Go, (now)\")"), ("B2", "7"), ("A3", "https://c.d"), ("A4", "see https://c.d"), ("A5", "=HYPERLINK(\"https://e.f\")")] { let _ = d.type_in(cell(c.0), c.1) }
+    assert d.set_link(cell("A1"), .Some("https://x.y"))
+    assert d.link_at(cell("A1")) == .Some("https://x.y") && d.style(cell("A1")).underline
+    assert d.shown(cell("A2")) == "Go, (now)" && d.link_at(cell("A2")) == .Some("https://a.b/7")
+    assert d.link_at(cell("A3")) == .Some("https://c.d") && d.link_at(cell("A4")).is_none() && d.link_at(cell("A5")) == .Some("https://e.f")
+    assert d.style_shown(cell("A3"), [], []).ink == .Some(LINK_INK) && d.style(cell("A3")).ink.is_none()
+    // An empty cell gets a text, and undo takes both away.
+    assert d.set_link(cell("C1"), .Some("https://x.y/z/")) && d.shown(cell("C1")) == "x.y/z"
+    let _ = d.undo()
+    assert d.shown(cell("C1")) == "" && d.own_link(cell("C1")).is_none()
+    assert d.set_link(cell("A1"), .None) && d.link_at(cell("A1")).is_none() && !d.style(cell("A1")).underline
+}
+
+/// Whether a tab has `n` links, each naming the number in its cell.
+priv fn right(d: Doc, tab: u32, n: u64) -> bool {
+    let s = d.sheet(tab)
+    s.links.len() == n && s.links.all({ l => l.to == "https://x.y/${d.shown(l.at)}" && d.own_link(l.at) == .Some(l.to.clone()) })
+}
+
+test "links follow their cells" {
+    let d = Doc.new()
+    for i in 0u32..6 { let _ = d.type_in(Pos.new(i, 0), "${9 - i}"); if i % 2 == 0 { let _ = d.set_link(Pos.new(i, 0), .Some("https://x.y/${9 - i}")) } }
+    let all = Area.of(Pos.new(0, 0), Pos.new(5, 0))
+    assert right(d, 0, 3)
+    assert d.sort(all, [(0, false)]) && right(d, 0, 3)
+    assert d.reshape(0, .InsertRows { at: 2, count: 3 }) && right(d, 0, 3)
+    let copy = d.clip(Area.of(Pos.new(0, 0), Pos.new(9, 0)), false)
+    assert d.paste(Area.of(Pos.new(0, 4), Pos.new(0, 4)), copy, .All).is_some() && right(d, 0, 6)
+    let cut = d.clip(Area.of(Pos.new(0, 0), Pos.new(9, 0)), true)
+    assert d.paste(Area.of(Pos.new(20, 1), Pos.new(20, 1)), cut, .All).is_some() && right(d, 0, 6)
+    let new = d.copy_tab(0) ?? 0
+    assert right(d, new, 6)
+    assert d.reshape(0, .DeleteCols { at: 4, count: 1 }) && right(d, 0, 3)
+    assert d.drop_links(Area.all(0)) && d.sheet(0).links.is_empty()
+}

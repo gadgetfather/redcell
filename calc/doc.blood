@@ -28,6 +28,8 @@ pub struct Sheet {
     pub charts: Vec<Chart> = []
     /// At most one for each cell.
     pub comments: Vec<Comment> = []
+    /// At most one for each cell, by row and then column.
+    pub links: Vec<Link> = []
     /// Set on a tab that a pivot table fills.
     pub pivot: Option<Pivot> = .None
 }
@@ -231,6 +233,9 @@ priv fn reshape_sheet(mut s: Sheet, m: Move) {
     let comments: Vec<Comment> = []
     for c in s.comments { if Area.of(c.at, c.at).after(m) is .Some(a) { comments.push(Comment { at: a.first(), ..c.clone() }) } }
     s.comments = comments
+    let links: Vec<Link> = []
+    for l in s.links { if Area.of(l.at, l.at).after(m) is .Some(a) { links.push(Link { at: a.first(), to: l.to.clone() }) } }
+    s.links = links
 }
 
 /// Moves what a layout reads from `tab`, which can be another tab. Answers whether any of it moved.

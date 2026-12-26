@@ -3,7 +3,7 @@
 namespace files
 
 /// The edits, in a few lines, for an agent that has not read `docs/agents.md`.
-pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. page {paper: A4|Letter|A3|A5|Legal|Tabloid, orientation: portrait|landscape, fitWidth, scale: percent, margins: {top, right, bottom, left} in points, header and footer: {left, middle, right} with words such as {page} {pages} {date} {sheet} {file} in braces, area: the only cells to print}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
+pub const EDITS_HELP: str = "Each edit is an object with an op; most take a range such as B2:C9 or Sheet!A1, and sheet to pick a sheet by name. set {cell, value} or {range, values: rows of cells} or {cells: {A1: 5}}: text is read as typed, so \"=A1*2\" is a formula. clear {range}. format {range, bold, italic, size, fill: \"#rrggbb\", color, align, wrap, format: number|currency|percent|date or a code such as \"0.00\", decimals, currency, border: all|outside|none}. insertRows, deleteRows {at: 3, count}. insertColumns, deleteColumns {at: \"C\", count}. addSheet {name}. renameSheet {sheet, name}. deleteSheet, copySheet, moveSheet {sheet}. merge, unmerge {range}. fill {from, to}. sort {range, by: [{column, descending}], header}. filter {range, show or hide: {column: [texts]}, rules: [{column, when, and the rest as in highlight}], match: all|any}. clearFilter. replace {find, with, range}. freeze {rows, columns}. size {row or column, to, size, hidden}. page {paper: A4|Letter|A3|A5|Legal|Tabloid, orientation: portrait|landscape, fitWidth, scale: percent, margins: {top, right, bottom, left} in points, header and footer: {left, middle, right} with words such as {page} {pages} {date} {sheet} {file} in braces, area: the only cells to print}. link {cell, to: a web or mail address or cells such as Sheet2!A1, text: what the cell says; an empty to removes it}. chart {range, kind: column|bar|line|area|pie|scatter, title, labels: a range when the names are not beside the numbers, stacked, shares: true for 100%, labelAxis and valueAxis: names, min, max, gridlines, values: true to write each number, legend: none|top|right|bottom, colors: [\"#rrggbb\"]}. pivot {range, rows: [columns], columns, value, summary: sum|count|average|min|max}. highlight {range, when, fill, color, bold, italic, underline, strike}, where when is greater|less|atLeast|atMost {value}, between {value, to}, equal|notEqual|contains|notContains|startsWith|endsWith {text}, top|bottom {count, percent}, aboveAverage, belowAverage, blank, notBlank, duplicate, unique, during {period: today|yesterday|tomorrow|last7Days|thisWeek|lastWeek|nextWeek|thisMonth|...|nextYear}, formula {formula: written for the first cell, such as \"=B2>$$C2\"} or scale {low, high}. inputRule {range, accept: list|listFrom|number|whole|date|checkbox, items, from, min, max, message}. Columns can be named by letters or by header text."
 
 /// What a document holds, in one JSON object: its sheets, how far each is used, and what it lost.
 pub fn describe(d: calc.Doc) -> str {
@@ -71,7 +71,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             let shown = d.shown(p)
             let plain = v.show_as(calc.Style {})
             let from = d.book.filled_by(p)
-            if !full || (from.is_none() && d.comment_at(p).is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
+            if !full || (from.is_none() && d.comment_at(p).is_none() && d.link_at(p).is_none() && !(content is .Formula(_)) && !(v is .Err(_)) && shown == plain) {
                 if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
                 continue
             }
@@ -83,6 +83,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             if content is .Formula(src) { o.str("formula", src) }
             if d.explain(p) is .Some(why) { o.str("why", why) }
             if d.comment_at(p) is .Some(c) { o.str("comment", c.text) }
+            if d.link_at(p) is .Some(to) { o.str("link", to) }
             if from is .Some(q) { o.str("filledBy", q.name()) }
             if shown != plain { o.str("shown", shown) }
             o.b.push_byte('}')
@@ -193,6 +194,7 @@ priv fn keys_of(op: str) -> str {
         "freeze" => "rows columns"
         "size" => "row column to size hidden"
         "comment" => "cell! text! author"
+        "link" => "cell! to! text"
         "page" => "paper orientation fitWidth scale margins header footer area"
         "chart" => "range! kind! labels title stacked x y width height shares labelAxis valueAxis min max gridlines values legend colors"
         "pivot" => "range! rows! columns value! summary name"
@@ -349,6 +351,16 @@ priv fn run_edit(mut d: calc.Doc, e: std.json.DocNode) fails { Error } {
         "comment" => {
             let at = find_area(d, text(e, "cell"), sheet)?.first()
             let _ = d.set_comment(calc.Comment { at, text: text(e, "text"), author: text(e, "author") })
+        }
+        "link" => {
+            let at = find_area(d, text(e, "cell"), sheet)?.first()
+            let to = text(e, "to")
+            if !text(e, "text").is_empty() { let _ = d.put_all([(at, .Text(text(e, "text")))]) }
+            if to.is_empty() { let _ = d.set_link(at, .None) } else {
+                let link = d.link_from(to, at.tab())
+                done(link.is_some(), "A link is a web address, a mail address, or cells such as Sheet2!A1.")?
+                let _ = d.set_link(at, link)
+            }
         }
         "page" => {
             let tab = find_area(d, "", sheet)?.tab()

@@ -626,6 +626,15 @@ pub fn Book.is_true(s: Book, src: str, at: Pos) -> bool {
     match eval(s, program, at, mut stack, mut found) { .Bool(b) => b, .Num(x) => x != 0.0, _ => false }
 }
 
+/// What a formula that no cell holds would answer at a cell.
+pub fn Book.answer(s: Book, src: str, at: Pos) -> Value {
+    let program = compile(src, s.tabs, at.tab())
+    if program.refused is .Some(e) { return .Err(e) }
+    let stack: Vec<Value> = []
+    let found: Vec<Area> = []
+    eval(s, program, at, mut stack, mut found)
+}
+
 /// Why a formula did not compile, if it did not.
 pub fn Book.refused(s: Book, p: Pos) -> Option<Error> { s.formulas[own_formula(read_cell(s, p)).to_u64()].program.refused }
 

@@ -69,6 +69,7 @@ fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
         draw_heads(s, mut v, c, main)
         if !s.is_editing() && !(s.panel is .Comment) && s.menu.is_none() && s.doc.comment_at(s.cursor) is .Some(k) { draw_comment(s, mut v, c, k, w, h) }
         else if !s.is_editing() && s.menu.is_none() && s.doc.explain(s.cursor) is .Some(why) && s.doc.book.value(s.cursor) is .Err(e) { draw_comment(s, mut v, c, calc.Comment { at: s.cursor, text: why, author: e.text() }, w, h) }
+        if !s.is_editing() && s.menu.is_none() && !(s.panel is .Link) && s.area == s.doc.merged(s.cursor) && s.doc.link_at(s.cursor) is .Some(to) { draw_link(s, mut v, c, to, w, h) }
         if s.editing is .Quick | .Full { bar: false } { if s.cursor.tab() == s.tab { draw_editor(s, mut v, c, w) } }
         if s.is_editing() { draw_assist(s, mut v, c, w, h) }
     }
@@ -308,6 +309,12 @@ priv fn draw_cell(
         .Right => ui.Rect.new(at.right() - 20000.0, at.y, 20000.0, at.h)
         .Center => ui.Rect.new(at.x + at.w / 2.0 - 10000.0, at.y, 20000.0, at.h)
     }
+    // Lines under and through the text go on with it.
+    let whole = v.measure_text(text, font)
+    let from = match align { .Left => at.x, .Right => at.right() - whole, .Center => at.x + (at.w - whole) / 2.0 }
+    let (a, b) = (std.num.max(from, box.x), std.num.min(from + whole, box.right()))
+    if look.underline && b > a { rect_mark(mut v, a, y + size * 1.12, b - a, 1.0, ink) }
+    if look.strike && b > a { rect_mark(mut v, a, y + size * 0.68, b - a, 1.0, ink) }
     longs.push(Long { x: box.x, y: box.y, w: box.w, h: box.h, text, at: long_at, font, ink })
 }
 
@@ -449,6 +456,28 @@ priv fn draw_comment(s: State, mut v: ui.View<Msg>, c: Colors, k: calc.Comment, 
             if !k.author.is_empty() { v.text_box("author", k.author, .Fill, .Fixed(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })) }
             text_lines(mut v, k.text, wide - 24.0, 10)
         }
+    }
+}
+
+/// A button beside a cell with a link, which says where the link leads before anyone goes there.
+priv fn draw_link(s: State, mut v: ui.View<Msg>, c: Colors, to: str, w: f32, h: f32) {
+    let r = s.rect_of(s.doc.merged(s.cursor))
+    if r.x > w || r.y > h || r.right() < HEAD_W || r.bottom() < HEAD_H { return }
+    let text = "\u{2197} ${calc.cut(calc.short_link(to), 13.0, 260.0)}"
+    let wide = calc.rough_width(text, 13.0) + 26.0
+    // Past the text, which may run on over the next cells. Without room there, under the cell.
+    let look = s.doc.style(s.cursor)
+    let past = std.num.max(r.right(), r.x + calc.rough_width(s.doc.shown(s.cursor), look.px() * s.zoom()) + 10.0) + 6.0
+    let beside = past + wide + 6.0 < w
+    let x = if beside { past } else { std.num.clamp(r.x, HEAD_W + 4.0, std.num.max(w - wide - 6.0, HEAD_W + 4.0)) }
+    let y = if beside { std.num.max(r.y + r.h / 2.0 - 14.0, 0.0) } else if r.bottom() + 36.0 < h { r.bottom() + 5.0 } else { r.y - 33.0 }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let skin = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(c.page), hover_bg: .Some(c.hover), radius: 7.0, border_w: 1.0, border: .Some(c.edge), color: .Some(c.text)
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), pad: ui.Insets.xy(0.0, 0.0), shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.16
+    })
+    v.stack("link", ui.Box { w: .Fill, h: .Fill, style: over, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.button_box("open", text, .Fixed(wide), .Fixed(28.0), skin, .Do(.OpenLink))
     }
 }
 

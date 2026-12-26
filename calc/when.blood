@@ -156,6 +156,7 @@ pub fn Doc.style_shown(d: Doc, p: Pos, rules: Vec<Highlight>, facts: Vec<Facts>)
         if rules[i].underline { out.underline = true }
         if rules[i].strike { out.strike = true }
     }
+    if out.ink.is_none() && d.link_at(p).is_some() { out.ink = .Some(LINK_INK); out.underline = true }
     out
 }
 

@@ -451,7 +451,7 @@ priv fn joined_down(list: Vec<calc.Area>) -> Vec<calc.Area> {
 }
 
 /// What a cell element holds.
-priv struct Held { text: str = "", any: bool = false }
+priv struct Held { text: str = "", any: bool = false, link: str = "" }
 
 /// Reads a row's cells, up to its end tag, and puts them in `count` rows.
 priv fn read_row(
@@ -493,6 +493,11 @@ priv fn read_row(
             s.merges.push(calc.Area.of(at, end))
         }
         if (empty && look == 0) || (empty && much) { continue }
+        if !held.link.is_empty() {
+            // Places in the document read `#Sheet.A1` there.
+            let to = if held.link.starts_with("#") && held.link.contains(".") { "#${plain_ref(held.link[1..].clone())}" } else { held.link.clone() }
+            add_links(mut p, mut s, calc.Area.of(at, calc.Pos.new(at.row + (count - 1).to_u32(), at.col + (wide - 1).to_u32())), to)
+        }
         if much { fail Error.Broken("it repeats one cell too many times") }
         let value: calc.Value = match kind {
             "float" | "currency" | "percentage" => .Num(n.num("value") ?? 0.0)
@@ -544,7 +549,7 @@ priv fn read_held(mut p: Pack, mut r: Reader, mut s: calc.Sheet, mut frames: Vec
             "p" => {
                 if out.any { out.text.push("\n") }
                 out.any = true
-                if t.kind is .StartTag { read_line(mut p, mut r, mut out.text)? }
+                if t.kind is .StartTag { read_line(mut p, mut r, mut out)? }
             }
             "annotation" => { let n = r.node(t, 0)?; add_comment(mut s, at, n.at("creator").text, note_text(n)) }
             "frame" => frames.push((r.node(t, 0)?, at))
@@ -556,24 +561,27 @@ priv fn read_held(mut p: Pack, mut r: Reader, mut s: calc.Sheet, mut frames: Vec
 }
 
 /// Reads a line of text, up to its end tag.
-priv fn read_line(mut p: Pack, mut r: Reader, mut out: str) fails { Error } {
+priv fn read_line(mut p: Pack, mut r: Reader, mut held: Held) fails { Error } {
     let depth: u64 = 1
     while r.next()? is .Some(t) {
         match t.kind {
             .EndTag => { depth -= 1; if depth == 0 { break } }
             .StartTag | .EmptyTag => {
                 match r.name(t) {
-                    "s" => { for _i in 0..std.num.clamp(number_of(r.attr(t, "c") ?? "1") ?? 1.0, 0.0, 10000.0).to_u64() { out.push(" ") } }
-                    "tab" => out.push("\t")
-                    "line-break" => out.push("\n")
+                    "s" => { for _i in 0..std.num.clamp(number_of(r.attr(t, "c") ?? "1") ?? 1.0, 0.0, 10000.0).to_u64() { held.text.push(" ") } }
+                    "tab" => held.text.push("\t")
+                    "line-break" => held.text.push("\n")
                     "span" => p.lose("Mixed formatting inside a cell's text")
-                    "a" => p.lose("Links on cells")
+                    "a" => {
+                        let to = r.attr(t, "href") ?? ""
+                        if !held.link.is_empty() && held.link != to { p.lose("Second links in a cell") } else { held.link = to }
+                    }
                     _ => {}
                 }
                 if t.kind is .StartTag { depth += 1 }
             }
-            .Text => { let b = std.bytes.Bytes.new(); xml.decode_into(t.content(r.scan.buffer()), mut b); out.push(b.into_str_lossy()) }
-            .Cdata => out.push(std.text.from_utf8_lossy(t.content(r.scan.buffer())))
+            .Text => { let b = std.bytes.Bytes.new(); xml.decode_into(t.content(r.scan.buffer()), mut b); held.text.push(b.into_str_lossy()) }
+            .Cdata => held.text.push(std.text.from_utf8_lossy(t.content(r.scan.buffer())))
             _ => {}
         }
     }

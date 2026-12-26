@@ -45,7 +45,7 @@ pub enum FormMsg {
     When(u64), Accept(u64), A(str), B(str), Message(str), Whole, Tint(u64), Ink(u64), Bold, Italic, Underline, Strike
     Topic(u64)
     AddHighlight, DropHighlight(u64), AddInput, DropInput(u64), Show(calc.Area)
-    AddComment, DropComment
+    AddComment, DropComment, SetLink, DropLink
     Column(u32), AddRule, DropRule(u64), MatchAny(bool), DropFilter
     SortBy(u32), SortFlip(u64), SortDrop(u64), SortHead, SortGo
     Kind(u64), Money(u64), Code(str), UseCode
@@ -79,6 +79,12 @@ fn open_form(mut s: State) {
         // One line can be changed in place. Longer ones only get more lines.
         s.form.at = .Some(s.cursor)
         if s.doc.comment_at(s.cursor) is .Some(c) && !c.text.contains("\n") { s.form.a = c.text }
+    }
+    if s.panel is .Link {
+        s.form.at = .Some(s.cursor)
+        let to = s.doc.link_at(s.cursor) ?? ""
+        s.form.a = if to.starts_with("#") { calc.short_link(to) } else { to }
+        return
     }
     if s.panel is .Fill | .Ink | .Border {
         let look = s.doc.style(s.cursor)
@@ -230,6 +236,14 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(grid_id())
         }
         .DropComment => { let _ = s.doc.set_comment(calc.Comment { at: s.cursor, text: "" }); open_form(mut s) }
+        .SetLink => {
+            if s.form.a.trim().is_empty() { return }
+            let Some(to) = s.doc.link_from(s.form.a, s.tab) else { tell(mut s, "That doesn't look like a link.", ["Use a web address such as example.com, a mail address, or cells such as Sheet 2!A1."]); return }
+            let _ = s.doc.set_link(s.cursor, .Some(to))
+            open_form(mut s)
+            cmds.focus(grid_id())
+        }
+        .DropLink => { let _ = s.doc.set_link(s.cursor, .None); open_form(mut s) }
         .Kind(k) => s.form.kind = k
         .Money(k) => {
             // A cell that shows money already changes its currency at once, and keeps the rest of its look.
@@ -755,6 +769,25 @@ fn draw_input_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     for i in 0..s.sheet().inputs.len() {
         let r = s.sheet().inputs[i].clone()
         rule_line(s, mut v, c, "rule", i, accept_text(s.doc, r.accept, s.tab), r.area, .None, .Form(.DropInput(i)))
+    }
+}
+
+fn draw_link_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    section(mut v, c, "Cell ${s.doc.area_text(calc.Area.of(s.cursor, s.cursor), s.tab)}")
+    input_line(mut v, c, "a", "example.com or Sheet 2!A1", s.form.a, .SetLink, { move t => .Form(.A(t)) })
+    main_button(mut v, c, "set", if s.doc.own_link(s.cursor).is_some() { "Save" } else { "Add link" }, .Fill, .Form(.SetLink))
+    if s.doc.link_at(s.cursor).is_some() { ui.kit.button(mut v, "open", "Open link", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Do(.OpenLink)) }
+    if s.doc.own_link(s.cursor).is_some() { ui.kit.button(mut v, "drop", "Remove link", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .Form(.DropLink)) }
+    if s.sheet().links.is_empty() { return }
+    section(mut v, c, "On this sheet")
+    for i in 0..std.num.min(s.sheet().links.len(), 200) {
+        let k = s.sheet().links[i].clone()
+        let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, hover_bg: .Some(c.hover) })
+        v.col_at("link", i, ui.Box { w: .Fill, h: .Fixed(40.0), justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Form(.Show(calc.Area.of(k.at, k.at))))
+            v.text_box("text", calc.cut(calc.short_link(k.to), 12.5, PANEL_W - 60.0), .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, 0) }))
+            v.text_box("where", k.at.name(), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
+        }
     }
 }
 

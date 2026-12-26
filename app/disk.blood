@@ -237,6 +237,10 @@ fn carry_out(mut s: State, a: Ask) -> bool needs { std.sys.Fs, ui.desktop.Host, 
                 if mac.Desk.print(data, std.bytes.of_str(title)) < 0 { tell(mut s, "The print window didn't open.", ["Export a PDF and print that instead."]) }
             }
         }
+        .Command(.OpenLink) => {
+            let to = s.doc.link_at(s.cursor) ?? ""
+            if calc.opens(to) { ui.desktop.open_url(to) catch { e => tell(mut s, "The link didn't open.", [to, "$e"]) } }
+        }
         .Command(.Support) => {
             let page = "https://buymeacoffee.com/gadgetfather"
             ui.desktop.open_url(page) catch { e => tell(mut s, "Your browser didn't open.", [page, "$e"]) }

@@ -15,7 +15,7 @@ pub enum Cmd {
     SortUp, SortDown, SortTable { col: u32, down: bool }, Filter, RuleFor(u32)
     NewTab, CopyTab, DeleteTab, RenameTab, HideTab, ShowTab(u32), TabLeft, TabRight
     Zoom(u32), ZoomIn, ZoomOut, Look(Look), Paper(calc.PaperKind), Turn(calc.Turn), FitWidth
-    Panel(Panel), Pin, Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
+    Panel(Panel), OpenLink, Pin, Chart(calc.ChartKind), ChartKind(calc.ChartKind), ChartStack, ChartData, ChartDelete
 }
 
 /// Light, dark, or whichever the Mac is.
@@ -23,7 +23,7 @@ pub enum Cmd {
 pub enum Look { Auto, Light, Dark }
 
 @derive(Copy, Eq, Show)
-pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number, Fill, Ink, Border, Page }
+pub enum Panel { None, Find, Highlight, Input, Pivot, Chart, Comment, Functions, Filter, Sort, Number, Fill, Ink, Border, Page, Link }
 
 @derive(Copy, Eq)
 pub enum MenuKind { File, Recent, HiddenTabs, Edit, FormatMenu, Format, Size, Font, Fill, Ink, Border, Align, Insert, Data, View, Help, Page, Look, Zoom, Cell, Tab, Choice, Filter }
@@ -255,7 +255,7 @@ fn State.select_area(mut s: State, a: calc.Area) {
 /// Shows the active cell's content in the formula bar.
 fn State.sync_field(mut s: State) {
     if s.is_editing() { return }
-    if s.panel is .Comment && s.form.at != .Some(s.cursor) { open_form(mut s) }
+    if s.panel is .Comment | .Link && s.form.at != .Some(s.cursor) { open_form(mut s) }
     if s.panel is .Page && (s.form.seen != s.doc.edits() || s.form.at != .Some(calc.Pos.on(s.tab, 0, 0))) { fill_page_form(mut s) }
     let text = s.doc.edit_text(s.cursor)
     if s.field.value != text { s.field.set(text) }

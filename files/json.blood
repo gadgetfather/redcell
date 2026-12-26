@@ -279,6 +279,20 @@ priv fn write_sheet(mut o: Out, d: calc.Doc, tab: u32, slots: Map<u32, u32>) {
     let looks: Map<u32, u32> = Map.new()
     for item in s.col_looks { looks.insert(item.0, slots.get(item.1) ?? 0) }
     write_axis(mut o, s.cols, looks, false)
+    if !s.links.is_empty() {
+        o.key("links")
+        o.open('[')
+        for l in s.links {
+            o.key("")
+            o.b.push_byte('{')
+            o.first = true
+            o.str("cell", l.at.name())
+            o.str("to", l.to)
+            o.b.push_byte('}')
+            o.first = false
+        }
+        o.shut(']')
+    }
     if !s.comments.is_empty() {
         o.key("comments")
         o.open('[')
@@ -641,6 +655,10 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
     each<Error>(n, "comments", { x =>
         let Some(p) = calc.parse_pos(text(x, "cell")) else { fail Error.Broken("a comment is on no cell") }
         add_comment(mut s, calc.Pos.on(tab, p.row, p.local_col()), text(x, "author"), text(x, "text"))
+    })?
+    each<Error>(n, "links", { x =>
+        let Some(p) = calc.parse_pos(text(x, "cell")) else { fail Error.Broken("a link is on no cell") }
+        if !text(x, "to").is_empty() { s.put_link(calc.Link { at: calc.Pos.on(tab, p.row, p.local_col()), to: text(x, "to") }) }
     })?
     let cols: Vec<calc.Line> = []
     each<Error>(n, "columns", { x =>

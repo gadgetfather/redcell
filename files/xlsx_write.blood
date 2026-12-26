@@ -94,7 +94,7 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
             xml.escape_text(mut names, lines)
             names.push_str("</definedName>")
         }
-        if d.sheet(tab).charts.is_empty() && d.sheet(tab).comments.is_empty() { continue }
+        if s.charts.is_empty() && s.comments.is_empty() && !s.links.any({ l => !l.to.starts_with("#") }) { continue }
         let sheet_rels = std.bytes.Bytes.new()
         sheet_rels.push_str("$HEAD<Relationships xmlns=\"$PACK_REL\">")
         if !d.sheet(tab).charts.is_empty() { sheet_rels.push_str("<Relationship Id=\"rId1\" Type=\"$REL/drawing\" Target=\"../drawings/drawing$n.xml\"/>") }
@@ -103,6 +103,12 @@ fn write_xlsx(d: calc.Doc, kind: Kind) -> Vec<u8> fails { Error } {
             put_part(mut z, "xl/comments$n.xml", write_notes(d.layout(tab)))?
             put_part(mut z, "xl/drawings/notes$n.vml", write_note_boxes(d.layout(tab)))?
             types.push_str("<Override PartName=\"/xl/comments$n.xml\" ContentType=\"$spread.comments+xml\"/>")
+        }
+        for k in 0..s.links.len() {
+            if s.links[k].to.starts_with("#") { continue }
+            sheet_rels.push_str("<Relationship Id=\"rId${k + 10}\" Type=\"$REL/hyperlink\"")
+            put_attr(mut sheet_rels, "Target", s.links[k].to)
+            sheet_rels.push_str(" TargetMode=\"External\"/>")
         }
         sheet_rels.push_str("</Relationships>")
         put_part(mut z, "xl/worksheets/_rels/sheet$n.xml.rels", sheet_rels)?
@@ -350,6 +356,16 @@ priv fn write_sheet_part(d: calc.Doc, tab: u32, mut styles: Styles, mut strings:
         // The first rule that covers a cell wins there, and the last one here.
         for i in 0..s.inputs.len() { write_validation(mut o, d, s.inputs[s.inputs.len() - 1 - i], tab) }
         o.push_str("</dataValidations>")
+    }
+    if !s.links.is_empty() {
+        o.push_str("<hyperlinks>")
+        for k in 0..s.links.len() {
+            let l = s.links[k].clone()
+            o.push_str("<hyperlink ref=\"${l.at.name()}\"")
+            if l.to.starts_with("#") { put_attr(mut o, "location", l.to[1..]) } else { o.push_str(" r:id=\"rId${k + 10}\"") }
+            o.push_str("/>")
+        }
+        o.push_str("</hyperlinks>")
     }
     let edge = s.page.margins ?? calc.Margins { left: 50.4, right: 50.4, top: 54.0, bottom: 54.0 }
     o.push_str("<pageMargins")

@@ -143,7 +143,7 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
             if used > 1 && !(kind is .Markdown) { out.push("Only one sheet is saved.") }
             if d.book.formula_count() > 0 { out.push("Formulas are saved as their values.") }
             out.push("Formatting is not saved.")
-            let extras: [(str, bool); 5] = [("Charts", false), ("Comments", false), ("Filters", false), ("Highlights", false), ("Input rules", false)]
+            let extras: [(str, bool); 6] = [("Charts", false), ("Comments", false), ("Filters", false), ("Highlights", false), ("Input rules", false), ("Links", false)]
             for tab in d.book.tabs() {
                 let s = d.sheet(tab)
                 extras[0].1 = extras[0].1 || !s.charts.is_empty()
@@ -151,6 +151,7 @@ pub fn save_losses(d: calc.Doc, kind: Kind) -> Vec<str> {
                 extras[2].1 = extras[2].1 || s.filter.is_some()
                 extras[3].1 = extras[3].1 || !s.highlights.is_empty()
                 extras[4].1 = extras[4].1 || !s.inputs.is_empty()
+                extras[5].1 = extras[5].1 || !s.links.is_empty()
             }
             for x in extras { if x.1 { out.push("${x.0} are not saved.") } }
             out

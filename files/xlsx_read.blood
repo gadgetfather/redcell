@@ -65,10 +65,8 @@ priv fn Pack.links(p: Pack, part: str) -> Vec<Link> fails { Error } {
     for n in p.tree(path)?.kids {
         let kind = n.attr("Type")
         let last = kind.split("/")
-        out.push(Link {
-            id: n.attr("Id"), kind: last[last.len() - 1].clone(), path: join_path(folder, n.attr("Target"))
-            outside: n.attr("TargetMode") == "External"
-        })
+        let outside = n.attr("TargetMode") == "External"
+        out.push(Link { id: n.attr("Id"), kind: last[last.len() - 1].clone(), path: if outside { n.attr("Target") } else { join_path(folder, n.attr("Target")) }, outside })
     }
     out
 }
@@ -470,7 +468,13 @@ priv fn read_sheet_part(mut d: calc.Doc, mut p: Pack, path: str, tab: u32) fails
             }
             "dataValidations" => for v in r.node(t, 0)?.kids { read_validation(d, mut p, mut s, v, tab) }
             "drawing" => { let id = r.attr(t, "id") ?? ""; for l in links { if l.id == id { drawings.push(l.path.clone()) } } }
-            "hyperlinks" => for _k in r.node(t, 0)?.kids { p.lose("Links on cells") }
+            "hyperlinks" => for k in r.node(t, 0)?.kids {
+                let to: str = ""
+                if k.has("id") { for l in links { if l.id == k.attr("id") { to = l.path.clone() } } }
+                // A place inside another file goes after its address.
+                if k.has("location") { to = "$to#${k.attr("location")}" }
+                if d.area_from(k.attr("ref"), tab) is .Some(a) { add_links(mut p, mut s, a, to) }
+            }
             "sheetProtection" => { let _ = r.node(t, 0)?; p.lose("Sheet protection") }
             "extLst" => {
                 let n = r.node(t, 0)?

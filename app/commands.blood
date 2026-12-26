@@ -93,7 +93,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .PasteValues => s.asks.push(.PasteClipboard { styles: .Values })
         .PasteStyles => s.asks.push(.PasteClipboard { styles: .Styles })
         .Clear => { let _ = s.doc.clear(a) }
-        .ClearAll => { let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, s.pen) }
+        .ClearAll => { let n = s.doc.edits(); let _ = s.doc.drop_links(a); let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, s.pen); if s.doc.edits() > n + 1 { s.doc.join(s.doc.edits() - n) } }
         .SelectAll => s.select_area(calc.Area.all(tab))
         .Find => if s.panel is .Find { s.panel = .None } else { s.panel = .Find; cmds.focus(find_field_id()); return }
         .Bold => { let on = !s.doc.style(s.cursor).bold; let _ = s.doc.style_area(a, calc.Patch { bold: .Some(on) }) }
@@ -210,11 +210,23 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .Paper(k) => set_page(mut s, calc.PageSetup { paper: k, ..s.sheet().page.clone() })
         .Turn(t) => set_page(mut s, calc.PageSetup { turn: t, ..s.sheet().page.clone() })
         .FitWidth => set_page(mut s, calc.PageSetup { fit: !s.sheet().page.fit, scale: .None, ..s.sheet().page.clone() })
-        .Panel(.Comment) => {
-            s.panel = .Comment
+        .Panel(.Comment | .Link) => {
+            s.panel = if c is .Panel(.Link) { .Link } else { .Comment }
             open_form(mut s)
             cmds.focus(ui.key("root").child("page").child("body").child("panel").child("body").child("a"))
             return
+        }
+        .OpenLink => {
+            let Some(to) = s.doc.link_at(s.cursor) else { return }
+            if calc.opens(to) { s.asks.push(.Command(c)); return }
+            let Some(place) = s.doc.link_place(to, tab) else {
+                tell(mut s, if to.starts_with("#") { "The cells this link leads to aren't here." } else { "Redcell opens links to web pages, mail addresses and cells." }, [to])
+                return
+            }
+            if s.doc.sheet(place.tab()).hidden { let _ = s.doc.hide_tab(place.tab(), false) }
+            go_to_tab(mut s, place.tab())
+            s.select_area(place)
+            s.reveal(s.cursor)
         }
         .Pin => { s.pin(); return }
         .Panel(p) => { s.panel = if s.panel == p { .None } else { p }; open_form(mut s) }
