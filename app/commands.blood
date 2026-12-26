@@ -1,0 +1,175 @@
+/// What each command does.
+namespace redcell
+
+fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
+    // Undo in the cell editor belongs to the editor, and everything else applies to the finished cell.
+    if s.is_editing() && !(c is .Copy | .Cut | .Paste) && !s.finish() { return }
+    let a = s.area
+    let tab = s.tab
+    let col = a.first().local_col()
+    let rows = a.rows().to_u32()
+    let cols = a.cols().to_u32()
+    match c {
+        .New | .Open | .Save | .SaveAs | .Export(_) | .Print => { s.asks.push(.Command(c)); return }
+        .Undo => { if s.doc.undo() is .Some(at) { show_change(mut s, at) } }
+        .Redo => { if s.doc.redo() is .Some(at) { show_change(mut s, at) } }
+        .Copy | .Cut => {
+            if a.rows() * a.cols() > 5_000_000 && s.doc.used(a) is .Some(u) && u.rows() * u.cols() > 5_000_000 { s.note = "That is too much to copy at once."; return }
+            let clip = s.doc.clip(a, c is .Cut)
+            s.asks.push(.WriteClipboard(clip.text.clone()))
+            s.clip = .Some(clip)
+        }
+        .Paste => s.asks.push(.PasteClipboard { styles: .All })
+        .PasteValues => s.asks.push(.PasteClipboard { styles: .Values })
+        .PasteStyles => s.asks.push(.PasteClipboard { styles: .Styles })
+        .Clear => { let _ = s.doc.clear(a) }
+        .ClearAll => { let _ = s.doc.clear(a); let _ = s.doc.style_area(a, plain_patch()); let _ = s.doc.border(a, .None, 0) }
+        .SelectAll => s.select_area(calc.Area.all(tab))
+        .Find => s.panel = if s.panel is .Find { .None } else { .Find }
+        .Bold => { let on = !s.doc.style(s.cursor).bold; let _ = s.doc.style_area(a, calc.Patch { bold: .Some(on) }) }
+        .Italic => { let on = !s.doc.style(s.cursor).italic; let _ = s.doc.style_area(a, calc.Patch { italic: .Some(on) }) }
+        .Underline => { let on = !s.doc.style(s.cursor).underline; let _ = s.doc.style_area(a, calc.Patch { underline: .Some(on) }) }
+        .Strike => { let on = !s.doc.style(s.cursor).strike; let _ = s.doc.style_area(a, calc.Patch { strike: .Some(on) }) }
+        .Wrap => { let on = !s.doc.style(s.cursor).wrap; let _ = s.doc.style_area(a, calc.Patch { wrap: .Some(on) }) }
+        .Align(x) => { let _ = s.doc.style_area(a, calc.Patch { align: .Some(x) }) }
+        .Format(f) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) }
+        .Currency(x) => { let _ = s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) }
+        .MoreDecimals | .FewerDecimals => {
+            let now = s.doc.style(s.cursor)
+            let d = if now.format is .General { 0 } else { now.decimals }
+            let next = if c is .MoreDecimals { std.num.min(d + 1, 9) } else { d.saturating_sub(1) }
+            let _ = s.doc.style_area(a, calc.Patch { decimals: .Some(next), format: if now.format is .General { .Some(.Number) } else { .None } })
+        }
+        .Size(n) => {
+            let _ = s.doc.style_area(a, calc.Patch { size: .Some(n) })
+            grow_rows(mut s, a, n)
+        }
+        .Fill(x) => { let _ = s.doc.style_area(a, calc.Patch { fill: .Some(x) }) }
+        .Ink(x) => { let _ = s.doc.style_area(a, calc.Patch { ink: .Some(x) }) }
+        .Border(e) => { let _ = s.doc.border(a, e, 0x444444) }
+        .Merge => { if !s.doc.merge(a, true) { s.note = "Select more than one cell to merge." } else { s.select_area(a) } }
+        .Unmerge => { let _ = s.doc.merge(a, false) }
+        .RowAbove => shape(mut s, .InsertRows { at: a.r0, count: rows })
+        .RowBelow => { shape(mut s, .InsertRows { at: a.r1 + 1, count: rows }) }
+        .ColBefore => shape(mut s, .InsertCols { at: col, count: cols })
+        .ColAfter => shape(mut s, .InsertCols { at: col + cols, count: cols })
+        .DeleteRows => { if a.is_cols() { s.note = "A sheet needs at least one row." } else { shape(mut s, .DeleteRows { at: a.r0, count: rows }) } }
+        .DeleteCols => { if a.is_rows() { s.note = "A sheet needs at least one column." } else { shape(mut s, .DeleteCols { at: col, count: cols }) } }
+        .HideRows => {
+            if rows > 100_000 { s.note = "That would hide every row."; return }
+            let sheet = s.doc.layout(tab)
+            sheet.rows.hide(a.r0, a.r1, true)
+            let _ = s.doc.set_sheet(tab, sheet, a)
+        }
+        .HideCols => {
+            if a.is_rows() { s.note = "That would hide every column."; return }
+            let sheet = s.doc.layout(tab)
+            sheet.cols.hide(col, col + cols - 1, true)
+            let _ = s.doc.set_sheet(tab, sheet, a)
+        }
+        .ShowHidden => {
+            let sheet = s.doc.layout(tab)
+            for l in sheet.rows.lines() { if l.hidden && l.ix + 1 >= a.r0 && l.ix <= a.r1.saturating_add(1) { sheet.rows.hide(l.ix, l.ix, false) } }
+            for l in sheet.cols.lines() { if l.hidden && l.ix + 1 >= col && l.ix <= col + cols { sheet.cols.hide(l.ix, l.ix, false) } }
+            if sheet != s.doc.layout(tab) { let _ = s.doc.set_sheet(tab, sheet, a) }
+        }
+        .Freeze => {
+            let sheet = s.doc.layout(tab)
+            sheet.frozen_rows = if a.is_cols() { 0 } else { s.cursor.row }
+            sheet.frozen_cols = if a.is_rows() { 0 } else { s.cursor.local_col() }
+            if sheet.frozen_rows > 50 || sheet.frozen_cols > 20 { s.note = "Choose a cell nearer the top left to freeze there."; return }
+            if sheet.frozen_rows == 0 && sheet.frozen_cols == 0 { s.note = "Select the first cell that should scroll, then freeze."; return }
+            let _ = s.doc.set_sheet(tab, sheet, a)
+        }
+        .Unfreeze => {
+            let sheet = s.doc.layout(tab)
+            sheet.frozen_rows = 0
+            sheet.frozen_cols = 0
+            let _ = s.doc.set_sheet(tab, sheet, a)
+        }
+        .SortUp | .SortDown => sort(mut s, c is .SortDown)
+        .Filter => {
+            if s.sheet().filter.is_some() { let _ = s.doc.set_filter(tab, .None) }
+            else {
+                let area = table_at(s)
+                if area.rows() < 2 { s.note = "Select a table with a header row to filter."; return }
+                let _ = s.doc.set_filter(tab, .Some(calc.Filter { area }))
+            }
+        }
+        .NewTab => { if s.doc.add_tab("Sheet ${s.doc.book.tabs().len() + 1}") is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
+        .CopyTab => { if s.doc.copy_tab(tab) is .Some(t) { go_to_tab(mut s, t) } else { s.note = "This document has as many sheets as it can hold." } }
+        .DeleteTab => {
+            let order = s.doc.book.tabs()
+            let at = order.index_of(tab) ?? 0
+            if s.doc.remove_tab(tab) { go_to_tab(mut s, if at > 0 { order[at - 1] } else { order[1] }) } else { s.note = "A document needs at least one sheet." }
+        }
+        .RenameTab => { s.renaming = .Some((tab, s.doc.book.tab_name(tab))); cmds.focus(ui.key("root").child("page").child("tabs").child("rename")); return }
+        .TabLeft | .TabRight => {
+            let at = s.doc.book.tabs().index_of(tab) ?? 0
+            let _ = s.doc.move_tab(tab, if c is .TabLeft { at.saturating_sub(1) } else { at + 1 })
+        }
+        .Dark => s.dark = !s.dark
+        .Panel(p) => s.panel = if s.panel == p { .None } else { p }
+        .Chart(_) => {}
+    }
+    s.sync_field()
+    s.limit_scroll()
+    if !s.is_editing() { cmds.focus(grid_id()) }
+}
+
+priv fn plain_patch() -> calc.Patch {
+    calc.Patch {
+        bold: .Some(false), italic: .Some(false), underline: .Some(false), strike: .Some(false), wrap: .Some(false)
+        size: .Some(0), align: .Some(.Auto), format: .Some(.General), decimals: .Some(2), fill: .Some(.None), ink: .Some(.None)
+    }
+}
+
+/// Moves to what an undo or redo changed. The tab may be gone.
+priv fn show_change(mut s: State, a: calc.Area) {
+    let order = s.doc.book.tabs()
+    let t = if order.contains(a.tab()) { a.tab() } else { order[0] }
+    if t != a.tab() || !order.contains(s.tab) {
+        s.tab = t
+        let first = calc.Pos.on(t, 0, 0)
+        s.select(first, first)
+        s.scroll_x = 0.0
+        s.scroll_y = 0.0
+        return
+    }
+    if t != s.tab { go_to_tab(mut s, t) }
+    s.select_area(a)
+    s.reveal(s.cursor)
+}
+
+priv fn shape(mut s: State, m: calc.Move) {
+    if !s.doc.reshape(s.tab, m) { s.note = "There is no room: cells would fall off the end of the sheet."; return }
+    if m is .InsertRows { at, .. } { s.select_area(calc.Area { r0: at, r1: at + (s.area.r1 - s.area.r0), ..s.area }) }
+    s.clip = .None
+}
+
+/// Makes rows tall enough for a text size, and never shorter than they were.
+priv fn grow_rows(mut s: State, a: calc.Area, size: u32) {
+    let need = size.to_f32() * 1.35 + 7.0
+    if a.is_cols() || a.rows() > 10_000 { return }
+    let sheet = s.doc.layout(s.tab)
+    let before = sheet.clone()
+    for r in a.r0..=a.r1 { if sheet.rows.size(r) > 0.0 && sheet.rows.size(r) < need { sheet.rows.resize(r, r, need) } }
+    if sheet != before { let _ = s.doc.set_sheet(s.tab, sheet, a) }
+}
+
+/// The filled region around the active cell, or the selection if it has more than one cell.
+fn table_at(s: State) -> calc.Area {
+    if s.area.rows() * s.area.cols() > 1 && s.area != s.doc.merged(s.cursor) { return s.doc.used(s.area) ?? s.area }
+    s.doc.region(s.cursor)
+}
+
+priv fn sort(mut s: State, down: bool) {
+    let a = table_at(s)
+    let key = s.cursor.col
+    // A first row of plain text over a column of anything else is a header.
+    let head = a.rows() > 1 && s.doc.has_header(a)
+    let body = if head { calc.Area { r0: a.r0 + 1, ..a } } else { a }
+    if !s.doc.sort(body, [(key, down)]) { s.note = "Split the merged cells before sorting."; return }
+    let filter = s.doc.layout(s.tab).filter
+    if filter is .Some(f) { let _ = s.doc.set_filter(s.tab, .Some(f)) }
+}

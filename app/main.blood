@@ -1,2 +1,37 @@
+/// The window's main loop, which carries out what `update` asks for.
 namespace redcell
-pub fn main() -> u8 { 0 }
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        let s = State {}
+        let started = false
+        while r.next(mut s, { s, mut shell =>
+            let name = if s.path is .Some(p) { file_name(p) } else { "Untitled" }
+            shell.window_with(ui.app.MAIN, "$name${if s.doc.is_changed() { " (edited)" } else { "" }}", ui.app.WindowSpec {
+                kind: .Standard { initial_size: ui.app.Size.new(1180.0, 760.0), min: .Some(ui.app.Size.new(640.0, 400.0)) }
+                theme: if s.dark { .Dark } else { .Light }
+            })
+        }, { _w, s, mut v => draw(s, mut v) }, update) {
+            if !started {
+                started = true
+                let _ = r.send(mut s, ui.app.MAIN, .Start, update)
+            }
+            if s.asks.is_empty() { continue }
+            let asks = std.mem.replace(mut s.asks, [])
+            for a in asks {
+                match a {
+                    .WriteClipboard(t) => { let _ = ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), t) }
+                    .PasteClipboard { styles } => {
+                        let text = ui.engine.host_clipboard_read(r.window_handle(ui.app.MAIN)) ?? ""
+                        let _ = r.send(mut s, ui.app.MAIN, .Pasted(text, styles), update)
+                    }
+                    _ => {}
+                }
+            }
+            r.invalidate_all()
+        }
+        0
+    }
+}

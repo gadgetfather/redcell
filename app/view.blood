@@ -1,0 +1,373 @@
+/// The window around the grid: toolbar, formula bar, tabs, menus and panels.
+namespace redcell
+
+const TOOL_H: f32 = 42.0
+const BAR_H: f32 = 32.0
+const TABS_H: f32 = 32.0
+const PANEL_W: f32 = 270.0
+
+fn theme_of(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
+
+/// Draws the whole window.
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let c = colors(s.dark)
+    let w = v.width()
+    let h = v.height()
+    let root = v.style(ui.Style { bg: .Some(c.panel), color: .Some(c.text), font: ui.Font.sized(13.0, 0) })
+    let side = if s.panel is .None { 0.0 } else { PANEL_W }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        shortcuts(mut v)
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_tools(s, mut v, c)
+            draw_bar(s, mut v, c)
+            v.row("body", ui.Box { w: .Fill, h: .Fixed(std.num.max(h - TOOL_H - BAR_H - TABS_H, 0.0)) }) { mut v =>
+                draw_grid(s, mut v, std.num.max(w - side, 80.0), std.num.max(h - TOOL_H - BAR_H - TABS_H, 60.0))
+                if !(s.panel is .None) { draw_panel(s, mut v, c) }
+            }
+            draw_tabs(s, mut v, c)
+        }
+        if !s.note.is_empty() { draw_note(s, mut v, c) }
+        if s.menu is .Some(m) { draw_menu(s, mut v, c, m, w, h) }
+    }
+}
+
+priv fn shortcuts(mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    let shift = ui.Mods { cmd: true, shift: true }
+    let plain: [(u32, Cmd); 17] = [
+        ('n', .New), ('o', .Open), ('s', .Save), ('z', .Undo), ('x', .Cut), ('c', .Copy), ('v', .Paste), ('a', .SelectAll), ('f', .Find),
+        ('b', .Bold), ('i', .Italic), ('u', .Underline), ('p', .Print), ('y', .Redo), ('t', .NewTab), (']', .MoreDecimals), ('[', .FewerDecimals),
+    ]
+    for k in plain { v.key(.Char { ch: k.0 }, cmd, .Do(k.1)) }
+    let more: [(u32, Cmd); 4] = [('z', .Redo), ('s', .SaveAs), ('v', .PasteValues), ('x', .Strike)]
+    for k in more { v.key(.Char { ch: k.0 }, shift, .Do(k.1)) }
+    v.key(.Escape, ui.Mods {}, .CloseMenu)
+}
+
+/// A flat button that lights up under the pointer.
+priv fn flat(mut v: ui.View<Msg>, c: Colors, on: bool, face: u8, w: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        radius: 6.0, pad: ui.Insets.xy(0.0, 0.0), font: ui.Font.aligned(13.0, face, .Center)
+        color: .Some(if on { c.accent } else { c.text })
+        bg: .Some(if on { c.accent.with_alpha(0.12) } else { c.panel }), hover_bg: .Some(c.hover), pressed_bg: .Some(c.edge)
+    })
+}
+
+/// One toolbar button. `x` runs along the toolbar, so a menu knows where to hang.
+priv fn tool(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str, label: str, w: f32, on: bool, face: u8, move msg: Msg) {
+    let st = flat(mut v, c, on, face, w)
+    v.button_box(key, label, .Fixed(w), .Fixed(28.0), st, move msg)
+    x += w + 2.0
+}
+
+priv fn split(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str) {
+    let st = v.style(ui.Style { bg: .Some(c.edge) })
+    v.spacer("${key}a", .Fixed(5.0), .Fixed(1.0))
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: st })
+    v.spacer("${key}b", .Fixed(5.0), .Fixed(1.0))
+    x += 17.0
+}
+
+fn format_name(s: calc.Style) -> str {
+    match s.format {
+        .General => "Automatic", .Number => "Number", .Currency => "Currency", .Percent => "Percent"
+        .Date => "Date", .Time => "Time", .DateTime => "Date and time"
+    }
+}
+
+priv fn draw_tools(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let look = s.doc.style(s.cursor)
+    let line = v.style(ui.Style { bg: .Some(c.panel) })
+    v.row("tools", ui.Box { w: .Fill, h: .Fixed(TOOL_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: line }) { mut v =>
+        let x: f32 = 8.0
+        let menus: [(MenuKind, str, f32); 5] = [(.File, "File", 44.0), (.Edit, "Edit", 44.0), (.Insert, "Insert", 52.0), (.Data, "Data", 46.0), (.View, "View", 48.0)]
+        for m in menus {
+            tool(mut v, c, mut x, m.1, m.1, m.2, is_open(s, m.0), 0, .Menu(MenuAt { kind: m.0, x, y: TOOL_H - 4.0 }))
+        }
+        split(mut v, c, mut x, "s1")
+        tool(mut v, c, mut x, "undo", "\u{21B6}", 28.0, false, 0, .Do(.Undo))
+        tool(mut v, c, mut x, "redo", "\u{21B7}", 28.0, false, 0, .Do(.Redo))
+        split(mut v, c, mut x, "s2")
+        tool(mut v, c, mut x, "format", "${format_name(look)} \u{25BE}", 118.0, is_open(s, .Format), 0, .Menu(MenuAt { kind: .Format, x, y: TOOL_H - 4.0 }))
+        tool(mut v, c, mut x, "less", ".0", 28.0, false, 0, .Do(.FewerDecimals))
+        tool(mut v, c, mut x, "more", ".00", 32.0, false, 0, .Do(.MoreDecimals))
+        split(mut v, c, mut x, "s3")
+        tool(mut v, c, mut x, "bold", "B", 28.0, look.bold, ui.FACE_BOLD, .Do(.Bold))
+        tool(mut v, c, mut x, "italic", "I", 28.0, look.italic, ui.FACE_USER, .Do(.Italic))
+        tool(mut v, c, mut x, "underline", "U", 28.0, look.underline, 0, .Do(.Underline))
+        tool(mut v, c, mut x, "size", "${text_size(look).to_u32()} \u{25BE}", 42.0, is_open(s, .Size), 0, .Menu(MenuAt { kind: .Size, x, y: TOOL_H - 4.0 }))
+        tool(mut v, c, mut x, "ink", "Text \u{25BE}", 52.0, is_open(s, .Ink), 0, .Menu(MenuAt { kind: .Ink, x, y: TOOL_H - 4.0 }))
+        tool(mut v, c, mut x, "fill", "Fill \u{25BE}", 48.0, is_open(s, .Fill), 0, .Menu(MenuAt { kind: .Fill, x, y: TOOL_H - 4.0 }))
+        tool(mut v, c, mut x, "border", "Borders \u{25BE}", 76.0, is_open(s, .Border), 0, .Menu(MenuAt { kind: .Border, x, y: TOOL_H - 4.0 }))
+        tool(mut v, c, mut x, "align", "Align \u{25BE}", 60.0, is_open(s, .Align), 0, .Menu(MenuAt { kind: .Align, x, y: TOOL_H - 4.0 }))
+        split(mut v, c, mut x, "s4")
+        tool(mut v, c, mut x, "filter", "Filter", 50.0, s.sheet().filter.is_some(), 0, .Do(.Filter))
+        tool(mut v, c, mut x, "find", "Find", 44.0, s.panel is .Find, 0, .Do(.Find))
+    }
+}
+
+priv fn is_open(s: State, k: MenuKind) -> bool { s.menu is .Some(m) && m.kind == k }
+
+priv fn draw_bar(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let bg = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge) })
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed(BAR_H), align: .Center, style: bg, pad: ui.Insets.xy(4.0, 0.0), gap: 4.0 }) { mut v =>
+        let name = v.style(ui.Style { bg: .Some(c.page), color: .Some(c.text), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(6.0, 0.0) })
+        let shown = s.jump ?? area_name(s)
+        v.field("name", "Go to cell", shown, ui.FieldSpec { w: .Fixed(86.0), h: .Fixed(26.0), style: name }, { move t => .Jump(t) })
+        v.on_key(.Enter, ui.Mods {}, .JumpGo)
+        let rule = v.style(ui.Style { bg: .Some(c.edge) })
+        v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: rule })
+        let fx = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.aligned(13.0, ui.FACE_USER, .Center) })
+        v.text_box("fx", "fx", .Fixed(24.0), .Hug, fx)
+        let st = v.style(ui.Style { bg: .Some(c.page), color: .Some(c.text), font: ui.Font.sized(13.0, 0), pad: ui.Insets.xy(4.0, 0.0) })
+        v.text_field("formula", "Formula", s.field, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: st }, { move ch => .Field(ch, true) })
+        editor_keys(mut v, false)
+    }
+}
+
+priv fn area_name(s: State) -> str {
+    let a = s.area
+    let first = a.first()
+    let last = calc.Pos.new(a.r1, a.c1)
+    if a == s.doc.merged(s.cursor) { return s.cursor.name() }
+    if a.is_cols() {
+        let out: str = ""
+        calc.push_col(mut out, first.local_col())
+        out.push(":")
+        calc.push_col(mut out, last.local_col())
+        return out
+    }
+    if a.is_rows() { return "${a.r0 + 1}:${a.r1 + 1}" }
+    "${first.name()}:${last.name()}"
+}
+
+priv fn draw_tabs(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed(TABS_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: bg }) { mut v =>
+        tool(mut v, c, mut 0.0, "add", "+", 26.0, false, 0, .Do(.NewTab))
+        for t in s.doc.book.tabs() {
+            let name = s.doc.book.tab_name(t)
+            if s.renaming is .Some(r) && r.0 == t {
+                let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.accent), radius: 5.0, pad: ui.Insets.xy(6.0, 0.0) })
+                v.field("rename", "Sheet name", r.1, ui.FieldSpec { w: .Fixed(130.0), h: .Fixed(24.0), style: st }, { move x => .TabName(x) })
+                v.on_key(.Enter, ui.Mods {}, .TabNamed)
+                v.on_key(.Escape, ui.Mods {}, .TabNamed)
+                continue
+            }
+            let on = t == s.tab
+            let st = v.style(ui.Style {
+                radius: 6.0, font: ui.Font.aligned(12.5, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center), pad: ui.Insets.xy(12.0, 4.0)
+                color: .Some(if on { c.accent } else { c.text }), bg: .Some(if on { c.page } else { c.panel }), hover_bg: .Some(if on { c.page } else { c.hover })
+            })
+            v.col_at("tab", t.to_u64(), ui.Box { w: .Hug, h: .Fixed(25.0), max_w: 180.0, style: st }) { mut v => v.text("name", name, ui.StyleId.none()) }
+            v.on_input({ move e =>
+                match e.kind {
+                    .Down { button, clicks } => {
+                        if button is .Right { .Send(.TabMenu(t, e.rect.x)) }
+                        else if clicks >= 2 { .Send(.Do(.RenameTab)) }
+                        else { .Send(.Tab(t)) }
+                    }
+                    _ => .Pass
+                }
+            })
+        }
+        v.space()
+        let muted = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, 0) })
+        v.text("stats", s.stats, muted)
+    }
+}
+
+/// A short message over the bottom of the grid.
+priv fn draw_note(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let card = v.style(ui.Style { bg: .Some(c.text), color: .Some(c.page), radius: 8.0, pad: ui.Insets.xy(14.0, 9.0), overlay: true, blocks_input: false, shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.2 })
+    v.col("notes", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: TABS_H + 16.0 } }) { mut v =>
+        v.row("note", ui.Box { w: .Hug, h: .Hug, style: card, gap: 14.0, align: .Center }) { mut v =>
+            v.text("text", s.note, v.style(ui.Style { color: .Some(c.page) }))
+            v.button_styled("ok", "OK", v.style(ui.Style { color: .Some(c.page), bg: .Some(c.text), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) }), .HideNote)
+        }
+    }
+}
+
+/// A line of a menu. An empty label draws a divider.
+struct Item { label: str, hint: str = "", msg: Msg = .CloseMenu, on: bool = false, swatch: Option<u32> = .None }
+
+priv fn act(label: str, hint: str, cmd: Cmd) -> Item { Item { label: label.clone(), hint: hint.clone(), msg: .Do(cmd) } }
+priv fn gap() -> Item { Item { label: "" } }
+
+const PALETTE: [(str, u32); 14] = [
+    ("Red", 0xe5484d), ("Orange", 0xf28c28), ("Yellow", 0xf5d547), ("Green", 0x46a758), ("Teal", 0x12a594), ("Blue", 0x3b82f6), ("Purple", 0x8e4ec6),
+    ("Light red", 0xfbd5d5), ("Light orange", 0xfde3c5), ("Light yellow", 0xfdf3c0), ("Light green", 0xd3efd8), ("Light teal", 0xcdeee9), ("Light blue", 0xd5e5fd), ("Light purple", 0xe9d8f5),
+]
+
+priv fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
+    let look = s.doc.style(s.cursor)
+    match k {
+        .File => [
+            act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), gap()
+            act("Save", "\u{2318}S", .Save), act("Save as\u{2026}", "\u{21E7}\u{2318}S", .SaveAs), gap()
+            act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "\u{2318}P", .Export(4))
+        ]
+        .Edit => [
+            act("Undo", "\u{2318}Z", .Undo), act("Redo", "\u{21E7}\u{2318}Z", .Redo), gap()
+            act("Cut", "\u{2318}X", .Cut), act("Copy", "\u{2318}C", .Copy), act("Paste", "\u{2318}V", .Paste), act("Paste values", "\u{21E7}\u{2318}V", .PasteValues), act("Paste styles", "", .PasteStyles), gap()
+            act("Clear content", "\u{232B}", .Clear), act("Clear content and style", "", .ClearAll), act("Select all", "\u{2318}A", .SelectAll), act("Find and replace", "\u{2318}F", .Find)
+        ]
+        .Insert => [
+            act("Row above", "", .RowAbove), act("Row below", "", .RowBelow), act("Column before", "", .ColBefore), act("Column after", "", .ColAfter), act("Sheet", "\u{2318}T", .NewTab), gap()
+            act("Column chart", "", .Chart(.Column)), act("Bar chart", "", .Chart(.Bar)), act("Line chart", "", .Chart(.Line)), act("Area chart", "", .Chart(.Area)), act("Pie chart", "", .Chart(.Pie)), act("Scatter chart", "", .Chart(.Scatter)), gap()
+            act("Pivot table\u{2026}", "", .Panel(.Pivot))
+        ]
+        .Data => [
+            act("Sort A to Z", "", .SortUp), act("Sort Z to A", "", .SortDown)
+            Item { on: s.sheet().filter.is_some(), ..act("Filter", "", .Filter) }, gap()
+            act("Highlight cells\u{2026}", "", .Panel(.Highlight)), act("Input rules\u{2026}", "", .Panel(.Input))
+        ]
+        .View => [
+            act("Freeze above and left of this cell", "", .Freeze), act("Unfreeze", "", .Unfreeze), gap()
+            act("Show hidden rows and columns", "", .ShowHidden), gap()
+            Item { on: s.dark, ..act("Dark", "", .Dark) }
+        ]
+        .Format => [
+            Item { on: look.format is .General, ..act("Automatic", "", .Format(.General)) }, Item { on: look.format is .Number, ..act("Number", "1,234.50", .Format(.Number)) }
+            Item { on: look.format is .Percent, ..act("Percent", "12%", .Format(.Percent)) }, gap()
+            act("Dollar", "$$", .Currency('$')), act("Euro", "\u{20AC}", .Currency(0x20AC)), act("Pound", "\u{A3}", .Currency(0xA3)), act("Rupee", "\u{20B9}", .Currency(0x20B9)), act("Yen", "\u{A5}", .Currency(0xA5)), gap()
+            Item { on: look.format is .Date, ..act("Date", "2026-12-26", .Format(.Date)) }, Item { on: look.format is .Time, ..act("Time", "14:30:00", .Format(.Time)) }, Item { on: look.format is .DateTime, ..act("Date and time", "", .Format(.DateTime)) }
+        ]
+        .Size => {
+            let out: Vec<Item> = []
+            for n in [9u32, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48] { out.push(Item { on: text_size(look).to_u32() == n, ..act("$n", "", .Size(n)) }) }
+            out
+        }
+        .Fill | .Ink => {
+            let fill = k is .Fill
+            let now = if fill { look.fill } else { look.ink }
+            let out = [Item { on: now.is_none(), ..act(if fill { "No fill" } else { "Automatic" }, "", if fill { .Fill(.None) } else { .Ink(.None) }) }]
+            for p in PALETTE {
+                let rgb: Option<u32> = .Some(p.1)
+                if !fill && p.0.starts_with("Light") { continue }
+                out.push(Item { on: now == rgb, swatch: rgb, ..act(p.0, "", if fill { .Fill(rgb) } else { .Ink(rgb) }) })
+            }
+            for p in [("Gray", 0x8d8589u32), ("Light gray", 0xe6e3e4), ("Black", 0x1d1a1b), ("White", 0xffffff)] {
+                let rgb: Option<u32> = .Some(p.1)
+                out.push(Item { on: now == rgb, swatch: rgb, ..act(p.0, "", if fill { .Fill(rgb) } else { .Ink(rgb) }) })
+            }
+            out
+        }
+        .Border => [
+            act("All borders", "", .Border(.All)), act("Outside", "", .Border(.Outside)), act("Top", "", .Border(.Top)), act("Bottom", "", .Border(.Bottom))
+            act("Left", "", .Border(.Left)), act("Right", "", .Border(.Right)), gap(), act("No borders", "", .Border(.None))
+        ]
+        .Align => [
+            Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
+            Item { on: look.align is .Center, ..act("Center", "", .Align(.Center)) }, Item { on: look.align is .Right, ..act("Right", "", .Align(.Right)) }, gap()
+            Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
+            act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge)
+        ]
+        .Cell => {
+            let rows = s.area.is_rows()
+            let cols = s.area.is_cols()
+            let out = [act("Cut", "\u{2318}X", .Cut), act("Copy", "\u{2318}C", .Copy), act("Paste", "\u{2318}V", .Paste), act("Clear content", "", .Clear), gap()]
+            if !cols { out.push(act("Insert row above", "", .RowAbove)); out.push(act("Insert row below", "", .RowBelow)); out.push(act(if s.area.rows() > 1 { "Delete rows" } else { "Delete row" }, "", .DeleteRows)); out.push(act("Hide", "", .HideRows)) }
+            if !cols && !rows { out.pop() ?? gap(); out.push(gap()) }
+            if !rows { out.push(act("Insert column before", "", .ColBefore)); out.push(act("Insert column after", "", .ColAfter)); out.push(act(if s.area.cols() > 1 { "Delete columns" } else { "Delete column" }, "", .DeleteCols)) }
+            if cols && !rows { out.push(act("Hide", "", .HideCols)) }
+            out.push(gap())
+            out.push(act("Sort A to Z", "", .SortUp))
+            out.push(act("Sort Z to A", "", .SortDown))
+            out
+        }
+        .Tab => [act("Rename", "", .RenameTab), act("Duplicate", "", .CopyTab), act("Move left", "", .TabLeft), act("Move right", "", .TabRight), gap(), act("Delete", "", .DeleteTab)]
+        .Choice => {
+            let out: Vec<Item> = []
+            for t in s.doc.choices(s.cursor) { out.push(Item { label: t.clone(), msg: .Choose(t.clone()) }) }
+            if out.is_empty() { out.push(Item { label: "The list is empty" }) }
+            out
+        }
+        .Filter => {
+            let out: Vec<Item> = []
+            if s.filter is .Some(f) {
+                let all = f.on.all({ x => x })
+                out.push(Item { label: "Show all", on: all, msg: .Tick(.None) })
+                out.push(gap())
+                for i in 0..std.num.min(f.texts.len(), 500) { out.push(Item { label: if f.texts[i].is_empty() { "(Blank)" } else { f.texts[i].clone() }, on: f.on[i], msg: .Tick(.Some(i)) }) }
+            }
+            out
+        }
+    }
+}
+
+priv fn draw_menu(s: State, mut v: ui.View<Msg>, c: Colors, m: MenuAt, w: f32, h: f32) {
+    let items = menu_items(s, m.kind)
+    let tall: f32 = 12.0
+    for i in items { tall += if i.label.is_empty() { 9.0 } else { 26.0 } }
+    let foot: f32 = if m.kind is .Filter { 42.0 } else { 0.0 }
+    let height = std.num.min(tall, h - 60.0 - foot)
+    let width: f32 = match m.kind { .Size => 90.0, .View => 260.0, .Border => 150.0, _ => 220.0 }
+    let x = std.num.clamp(m.x, 4.0, std.num.max(w - width - 8.0, 4.0))
+    let y = std.num.clamp(m.y, 4.0, std.num.max(h - height - foot - 8.0, 4.0))
+    // A sheet of nothing over the window: a press outside the menu closes it.
+    let veil = v.style(ui.Style { overlay: true })
+    v.stack("veil", ui.Box { w: .Fill, h: .Fill, style: veil }) { mut v => v.on_click(.CloseMenu) }
+    let card = v.style(ui.Style { overlay: true, bg: .Some(c.page), radius: 9.0, border_w: 1.0, border: .Some(c.edge), clip_children: true, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.22 })
+    let row = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(8.0, 4.0), hover_bg: .Some(c.accent.with_alpha(0.12)), bg: .Some(c.page), font: ui.Font.sized(13.0, 0) })
+    let hint = v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.0, 0) })
+    let tick = v.style(ui.Style { color: .Some(c.accent), font: ui.Font.sized(12.0, ui.FACE_BOLD) })
+    let rule = v.style(ui.Style { bg: .Some(c.line) })
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("menus", ui.Box { w: .Fill, h: .Fill, style: place, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("menu", ui.Box { w: .Fixed(width), h: .Fixed(height + foot), style: card }) { mut v =>
+            v.scroll("list", ui.Box { w: .Fill, h: .Fixed(height), pad: ui.Insets.all(6.0) }) { mut v =>
+                for i in 0..items.len() {
+                    let .Some(item) = items.get_view(i) else { continue }
+                    if item.label.is_empty() {
+                        v.col_at("gap", i, ui.Box { h: .Fixed(9.0), pad: ui.Insets.xy(8.0, 4.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: rule }) }
+                        continue
+                    }
+                    v.row_at("item", i, ui.Box { h: .Fixed(26.0), align: .Center, gap: 6.0, style: row }) { mut v =>
+                        v.on_click(item.msg.clone())
+                        v.text_box("on", if item.on { "\u{2713}" } else { "" }, .Fixed(12.0), .Hug, tick)
+                        if item.swatch is .Some(rgb) {
+                            let sw = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: 3.0, border_w: 1.0, border: .Some(c.edge) })
+                            v.rect("swatch", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: sw })
+                        }
+                        v.text("label", item.label, ui.StyleId.none())
+                        v.space()
+                        if !item.hint.is_empty() { v.text("hint", item.hint, hint) }
+                    }
+                }
+            }
+            if m.kind is .Filter {
+                v.row("foot", ui.Box { h: .Fixed(foot), pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+                    ui.kit.button(mut v, "apply", "Apply", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, theme_of(s.dark), .FilterGo)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
+    let bg = v.style(ui.Style { bg: .Some(c.panel), border_w: 1.0, border: .Some(c.edge) })
+    let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) })
+    let field = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(c.edge), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
+    let name = match s.panel { .Find => "Find and replace", .Highlight => "Highlight cells", .Input => "Input rules", .Pivot => "Pivot table", .None => "" }
+    v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fill, style: bg, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            v.text("title", name, title)
+            v.space()
+            tool(mut v, c, mut 0.0, "close", "\u{2715}", 24.0, false, 0, .Do(.Panel(.None)))
+        }
+        match s.panel {
+            .Find => {
+                v.field("find", "Find", s.find.text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field }, { move t => .FindText(t) })
+                v.on_key(.Enter, ui.Mods {}, .FindNext)
+                v.field("with", "Replace with", s.with, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field }, { move t => .WithText(t) })
+                ui.kit.switch(mut v, "case", "Match case", s.find.match_case, .FindCase, theme_of(s.dark))
+                let st = ui.kit.ButtonStyle { fill: true }
+                ui.kit.button(mut v, "next", "Find next", st, theme_of(s.dark), .FindNext)
+                ui.kit.button(mut v, "one", "Replace", st, theme_of(s.dark), .ReplaceOne)
+                ui.kit.button(mut v, "all", "Replace all", st, theme_of(s.dark), .ReplaceAll)
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,483 @@
+/// Drawing the grid. Cells are marks on a few groups rather than nodes of their own, so a frame's
+/// cost depends on what is on screen and never on the size of the sheet.
+namespace redcell
+
+pub const ACCENT: u32 = 0xc8102e
+
+@derive(Copy)
+pub struct Colors {
+    pub page: ui.Color
+    pub panel: ui.Color
+    pub head: ui.Color
+    pub line: ui.Color
+    pub edge: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub hover: ui.Color
+}
+
+fn colors(dark: bool) -> Colors {
+    if dark {
+        Colors {
+            page: ui.Color.from_rgb(0x1c1c1e, 1.0), panel: ui.Color.from_rgb(0x2a2a2d, 1.0), head: ui.Color.from_rgb(0x252528, 1.0)
+            line: ui.Color.from_rgb(0x333337, 1.0), edge: ui.Color.from_rgb(0x45454a, 1.0), text: ui.Color.from_rgb(0xf2f2f4, 1.0)
+            muted: ui.Color.from_rgb(0xa5a5ad, 1.0), accent: ui.Color.from_rgb(0xff4d62, 1.0), hover: ui.Color.from_rgb(0x3a3a3f, 1.0)
+        }
+    } else {
+        Colors {
+            page: ui.Color.from_rgb(0xffffff, 1.0), panel: ui.Color.from_rgb(0xf6f5f5, 1.0), head: ui.Color.from_rgb(0xf6f5f5, 1.0)
+            line: ui.Color.from_rgb(0xe3e1e2, 1.0), edge: ui.Color.from_rgb(0xcfcccd, 1.0), text: ui.Color.from_rgb(0x1d1a1b, 1.0)
+            muted: ui.Color.from_rgb(0x6d6769, 1.0), accent: ui.Color.from_rgb(ACCENT, 1.0), hover: ui.Color.from_rgb(0xe8e5e6, 1.0)
+        }
+    }
+}
+
+fn text_size(s: calc.Style) -> f32 { if s.size == 0 { 13.0 } else { s.size.to_f32() } }
+
+/// A width text surely fits in, without asking the font: wide letters count for more.
+fn rough_width(t: str, size: f32) -> f32 {
+    let em: f32 = 0.0
+    for c in t.chars() {
+        em += if c >= 0x2e80 { 1.05 }
+            else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 0.95 }
+            else if c >= 'A' && c <= 'Z' { 0.75 }
+            else if c == 'i' || c == 'l' || c == 'j' || c == '.' || c == ',' || c == ' ' || c == '\'' { 0.34 }
+            else { 0.65 }
+    }
+    em * size
+}
+
+fn cell_font(s: calc.Style, align: ui.TextAlign) -> ui.Font {
+    let face = if s.italic { ui.FACE_USER } else if s.bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    ui.Font { size_pt: text_size(s), face, align, explicit_face: true, tabular_digits: true }
+}
+
+/// Part of the grid that scrolls together: the lines it shows, and where it sits.
+@derive(Copy)
+priv struct Pane { x: f32, y: f32, w: f32, h: f32, c0: u32, c1: u32, r0: u32, r1: u32 }
+
+/// Text that needs its own clip because it does not fit its cell.
+priv struct Long { x: f32, y: f32, w: f32, h: f32, text: str, at: ui.Rect, font: ui.Font, ink: ui.Color }
+
+fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let c = colors(s.dark)
+    let g = s.geo(w, h)
+    let (fw, fh) = (g.frozen_w.to_f32(), g.frozen_h.to_f32())
+    let (fc, fr) = (s.sheet().frozen_cols, s.sheet().frozen_rows)
+    let x0 = HEAD_W + fw
+    let y0 = HEAD_H + fh
+    let c0 = s.sheet().cols.at(g.frozen_w + s.scroll_x)
+    let c1 = s.sheet().cols.at(g.frozen_w + s.scroll_x + (w - x0).to_f64())
+    let r0 = s.sheet().rows.at(g.frozen_h + s.scroll_y)
+    let r1 = s.sheet().rows.at(g.frozen_h + s.scroll_y + (h - y0).to_f64())
+    let facts: Vec<calc.Facts> = []
+    for i in 0..s.sheet().highlights.len() { facts.push(s.doc.facts(s.sheet().highlights[i])) }
+    let page = v.style(ui.Style { bg: .Some(c.page), clip_children: true })
+    v.stack("grid", ui.Box { w: .Fixed(w), h: .Fixed(h), style: page }) { mut v =>
+        let main = Pane { x: x0, y: y0, w: w - x0, h: h - y0, c0, c1, r0, r1 }
+        draw_pane(s, mut v, c, facts, "cells", main)
+        if fr > 0 { draw_pane(s, mut v, c, facts, "top", Pane { y: HEAD_H, h: fh, r0: 0, r1: fr - 1, ..main }) }
+        if fc > 0 { draw_pane(s, mut v, c, facts, "left", Pane { x: HEAD_W, w: fw, c0: 0, c1: fc - 1, ..main }) }
+        if fr > 0 && fc > 0 { draw_pane(s, mut v, c, facts, "corner", Pane { x: HEAD_W, y: HEAD_H, w: fw, h: fh, r0: 0, r1: fr - 1, c0: 0, c1: fc - 1 }) }
+        draw_heads(s, mut v, c, main)
+        if s.editing is .Quick | .Full { bar: false } { if s.cursor.tab() == s.tab { draw_editor(s, mut v, c, w) } }
+    }
+    v.on_input({ move e =>
+        match e.kind {
+            .Move => if s.drag is .None { .Pass } else { .Send(.Grid(e)) }
+            .Down { .. } | .Up { .. } | .Cancel | .Wheel { .. } | .Text { .. } => .Send(.Grid(e))
+            .Key { key, .. } => if grid_takes(key, e.mods) { .Send(.Grid(e)) } else { .Pass }
+            _ => .Pass
+        }
+    })
+}
+
+priv fn rect_mark(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color) {
+    if w > 0.0 && h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill }) }
+}
+
+/// A group at a place inside the grid that clips what it draws.
+priv fn open_at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32) -> (ui.Group, ui.Group) {
+    let outer = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
+    let clip = v.style(ui.Style { clip_children: true })
+    let inner = v.open_stack("in", ui.Box { w: .Fixed(std.num.max(w, 0.0)), h: .Fixed(std.num.max(h, 0.0)), style: clip })
+    (outer, inner)
+}
+
+priv fn draw_pane(s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Facts>, key: str, p: Pane) {
+    if p.w <= 0.0 || p.h <= 0.0 { return }
+    let (outer, inner) = open_at(mut v, key, p.x, p.y, p.w, p.h)
+    let longs: Vec<Long> = []
+    // Where the shown lines start, so each cell needs no search.
+    let xs: Vec<(u32, f32, f32)> = []
+    for col in p.c0..=p.c1 { let w = s.sheet().cols.size(col); if w > 0.0 { xs.push((col, s.x_of(col) - p.x, w)) } }
+    let ys: Vec<(u32, f32, f32)> = []
+    for row in p.r0..=p.r1 { let h = s.sheet().rows.size(row); if h > 0.0 { ys.push((row, s.y_of(row) - p.y, h)) } }
+    rect_mark(mut v, 0.0, 0.0, p.w, p.h, c.page)
+    for l in xs { rect_mark(mut v, l.1 + l.2 - 1.0, 0.0, 1.0, p.h, c.line) }
+    for l in ys { rect_mark(mut v, 0.0, l.1 + l.2 - 1.0, p.w, 1.0, c.line) }
+    // Fills, then the selection's tint over them, then borders, then text.
+    let merges: Vec<calc.Area> = []
+    for m in s.sheet().merges {
+        let shown = m.r1 >= p.r0 && m.r0 <= p.r1 && calc.Pos.new(0, m.c1).local_col() >= p.c0 && calc.Pos.new(0, m.c0).local_col() <= p.c1
+        if shown { merges.push(m) }
+    }
+    for y in ys {
+        for x in xs {
+            let pos = calc.Pos.on(s.tab, y.0, x.0)
+            if s.doc.look(pos) == 0 && facts.is_empty() { continue }
+            if merges.any({ m => m.contains(pos) }) { continue }
+            let (look, _) = cell_look(s, pos, facts)
+            if look.fill is .Some(rgb) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, x.2 + 1.0, y.2 + 1.0, ui.Color.from_rgb(rgb, 1.0)) }
+        }
+    }
+    for m in merges {
+        let r = s.rect_of(m)
+        let (look, _) = cell_look(s, m.first(), facts)
+        let fill = if look.fill is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else { c.page }
+        rect_mark(mut v, r.x - p.x, r.y - p.y, r.w - 1.0, r.h - 1.0, fill)
+    }
+    let sel = s.rect_of(s.area)
+    if s.area.tab() == s.tab && (s.area.rows() > 1 || s.area.cols() > 1) {
+        rect_mark(mut v, sel.x - p.x, sel.y - p.y, sel.w - 1.0, sel.h - 1.0, c.accent.with_alpha(0.08))
+    }
+    for y in ys {
+        for x in xs {
+            let pos = calc.Pos.on(s.tab, y.0, x.0)
+            if s.doc.look(pos) == 0 { continue }
+            let t = s.doc.style(pos)
+            if t.top is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, x.2 + 1.0, 1.0, border_ink(k, s.dark)) }
+            if t.bottom is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 + y.2 - 1.0, x.2 + 1.0, 1.0, border_ink(k, s.dark)) }
+            if t.left is .Some(k) { rect_mark(mut v, x.1 - 1.0, y.1 - 1.0, 1.0, y.2 + 1.0, border_ink(k, s.dark)) }
+            if t.right is .Some(k) { rect_mark(mut v, x.1 + x.2 - 1.0, y.1 - 1.0, 1.0, y.2 + 1.0, border_ink(k, s.dark)) }
+        }
+    }
+    for y in ys {
+        for x in xs {
+            let pos = calc.Pos.on(s.tab, y.0, x.0)
+            if s.doc.book.is_blank(pos) && s.sheet().inputs.is_empty() && s.sheet().filter.is_none() { continue }
+            if merges.any({ m => m.contains(pos) }) { continue }
+            draw_cell(s, mut v, c, facts, mut longs, p, pos, ui.Rect.new(x.1, y.1, x.2, y.2))
+        }
+    }
+    // A long text may start left of the pane and reach into it.
+    if p.c0 > 0 {
+        for y in ys {
+            let col = p.c0
+            let look: u32 = 0
+            while col > 0 && look < 30 {
+                col -= 1
+                look += 1
+                let pos = calc.Pos.on(s.tab, y.0, col)
+                if s.doc.book.is_blank(pos) { continue }
+                if s.doc.book.is_blank(calc.Pos.on(s.tab, y.0, p.c0)) && s.sheet().cols.size(col) > 0.0 && !merges.any({ m => m.contains(pos) }) {
+                    draw_cell(s, mut v, c, facts, mut longs, p, pos, ui.Rect.new(s.x_of(col) - p.x, y.1, s.sheet().cols.size(col), y.2))
+                }
+                break
+            }
+        }
+    }
+    for m in merges {
+        let r = s.rect_of(m)
+        draw_cell(s, mut v, c, facts, mut longs, p, m.first(), ui.Rect.new(r.x - p.x, r.y - p.y, r.w, r.h))
+    }
+    draw_selection(s, mut v, c, p)
+    for i in 0..longs.len() {
+        let l = longs.get_view(i)
+        if l is .Some(k) {
+            let x = std.num.max(k.x, 0.0)
+            let y = std.num.max(k.y, 0.0)
+            let (a, b) = open_at(mut v, "long$i", x, y, k.x + k.w - x, k.y + k.h - y)
+            let _ = v.paint_text(k.text, ui.PaintText { at: ui.Rect.new(k.at.x - x, k.at.y - y, k.at.w, k.at.h), color: k.ink, font: k.font })
+            v.end(move b)
+            v.end(move a)
+        }
+    }
+    v.end(move inner)
+    v.end(move outer)
+}
+
+priv fn border_ink(rgb: u32, dark: bool) -> ui.Color {
+    // The usual dark gray would vanish on a dark page.
+    if dark && rgb == 0x444444 { ui.Color.from_rgb(0xb0b0b6, 1.0) } else { ui.Color.from_rgb(rgb, 1.0) }
+}
+
+/// A cell's style with the highlights that match it, and whether a highlight set its fill.
+priv fn cell_look(s: State, p: calc.Pos, facts: Vec<calc.Facts>) -> (calc.Style, bool) {
+    let out = s.doc.style(p)
+    let set = false
+    for i in 0..facts.len() {
+        if !s.sheet().highlights[i].area.contains(p) { continue }
+        if facts.get_view(i) is .Some(f) && s.sheet().highlights[i].check(s.doc.book.value(p), s.doc.shown(p), f) is .Some(fill) {
+            if fill.is_some() { out.fill = fill; set = true }
+            if s.sheet().highlights[i].ink.is_some() { out.ink = s.sheet().highlights[i].ink }
+            if s.sheet().highlights[i].bold { out.bold = true }
+        }
+    }
+    (out, set)
+}
+
+/// Black or white, whichever reads better on a fill.
+priv fn ink_on(rgb: u32) -> ui.Color {
+    let r = ((rgb >> 16) & 255).to_f32()
+    let g = ((rgb >> 8) & 255).to_f32()
+    let b = (rgb & 255).to_f32()
+    ui.Color.from_rgb(if r * 0.299 + g * 0.587 + b * 0.114 > 140.0 { 0x1d1a1b } else { 0xffffff }, 1.0)
+}
+
+priv fn draw_cell(
+    s: State, mut v: ui.View<Msg>, c: Colors, facts: Vec<calc.Facts>, mut longs: Vec<Long>, p: Pane, pos: calc.Pos, r: ui.Rect,
+) {
+    let (look, _) = cell_look(s, pos, facts)
+    let value = s.doc.book.value(pos)
+    let text = value.show_as(look)
+    let room = r.w - 9.0
+    let ink = if look.ink is .Some(k) { ui.Color.from_rgb(k, 1.0) } else if look.fill is .Some(k) { ink_on(k) } else if value is .Err(_) { c.accent } else { c.text }
+    let extra: f32 = 0.0
+    if s.filter_button(pos) {
+        let _ = v.paint_text("\u{25BE}", ui.PaintText { at: ui.Rect.new(r.right() - 18.0, r.y + 4.0, 14.0, 16.0), color: c.muted, font: ui.Font.aligned(11.0, 0, .Center) })
+        extra = 16.0
+    } else if !s.sheet().inputs.is_empty() && s.doc.input_rule(pos) is .Some(rule) {
+        match rule.accept {
+            .Checkbox => {
+                let on = value == .Bool(true)
+                let x = r.x + r.w / 2.0 - 7.0
+                let y = r.y + r.h / 2.0 - 7.5
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, 14.0, 14.0), fill: if on { c.accent } else { c.page }, radius: 3.0, border_w: 1.0, border_color: if on { c.accent } else { c.muted } })
+                if on { let _ = v.paint_text("\u{2713}", ui.PaintText { at: ui.Rect.new(x, y - 1.0, 14.0, 16.0), color: ui.Color.from_rgb(0xffffff, 1.0), font: ui.Font.aligned(11.0, ui.FACE_BOLD, .Center) }) }
+                return
+            }
+            .OneOf(_) | .OneIn(_) => {
+                let _ = v.paint_text("\u{25BE}", ui.PaintText { at: ui.Rect.new(r.right() - 18.0, r.y + 4.0, 14.0, 16.0), color: c.muted, font: ui.Font.aligned(11.0, 0, .Center) })
+                extra = 16.0
+            }
+            _ => {}
+        }
+    }
+    if text.is_empty() { return }
+    let size = text_size(look)
+    let align: ui.TextAlign = match look.align {
+        .Left => .Left
+        .Center => .Center
+        .Right => .Right
+        .Auto => match value { .Num(_) => .Right, .Bool(_) | .Err(_) => .Center, _ => .Left }
+    }
+    let font = cell_font(look, align)
+    let line = size * 1.3
+    let y = if r.h < ROOMY { r.y + (r.h - line) / 2.0 - 0.5 } else { r.y + 3.0 }
+    let at = ui.Rect.new(r.x + 4.0, y, room - extra, line)
+    let wide = rough_width(text, size)
+    let fits = wide <= at.w || v.measure_text(text, font) <= at.w
+    if look.underline || look.strike {
+        let w = std.num.min(v.measure_text(text, font), at.w)
+        let x = match align { .Left => at.x, .Center => at.x + (at.w - w) / 2.0, .Right => at.right() - w }
+        if look.underline { rect_mark(mut v, x, y + size * 1.12, w, 1.0, ink) }
+        if look.strike { rect_mark(mut v, x, y + size * 0.68, w, 1.0, ink) }
+    }
+    if look.wrap && !fits {
+        longs.push(Long { x: r.x, y: r.y, w: r.w - 1.0, h: r.h - 1.0, text, at: ui.Rect.new(at.x, r.y + 3.0, at.w, std.num.max(r.h - 4.0, size * 2.3)), font, ink })
+        return
+    }
+    if fits {
+        if r.y >= 0.0 || r.h < ROOMY || y + line > 0.0 { let _ = v.paint_text(text, ui.PaintText { at, color: ink, font }) }
+        return
+    }
+    if value is .Num(x) {
+        // A number that is cut short would read as another number.
+        let short = "####"
+        if look.format is .General {
+            for digits in [9u64, 7, 5, 3, 2] {
+                let t = brief(x, digits)
+                if v.measure_text(t, font) <= at.w { short = t; break }
+            }
+        }
+        longs.push(Long { x: r.x, y: r.y, w: r.w - 1.0, h: r.h, text: short, at, font, ink })
+        return
+    }
+    // Text runs on over blank cells beside it.
+    let left = r.x
+    let right = r.right()
+    if value is .Text(_) && extra == 0.0 && s.doc.merged(pos).cols() == 1 {
+        let need = v.measure_text(text, font) + 8.0
+        let col = pos.local_col()
+        if !(align is .Right) {
+            let k = col + 1
+            while right - r.x < need && k < calc.MAX_COLS.to_u32() && right < p.w && open_cell(s, pos.row, k) { right += s.sheet().cols.size(k); k += 1 }
+        }
+        if !(align is .Left) {
+            let k = col
+            while r.right() - left < need && k > 0 && left > 0.0 && open_cell(s, pos.row, k - 1) { k -= 1; left -= s.sheet().cols.size(k) }
+        }
+    }
+    let box = ui.Rect.new(left, r.y, right - left - 1.0, r.h)
+    let long_at = match align {
+        .Left => ui.Rect.new(at.x, at.y, 20000.0, at.h)
+        .Right => ui.Rect.new(at.right() - 20000.0, at.y, 20000.0, at.h)
+        .Center => ui.Rect.new(at.x + at.w / 2.0 - 10000.0, at.y, 20000.0, at.h)
+    }
+    longs.push(Long { x: box.x, y: box.y, w: box.w, h: box.h, text, at: long_at, font, ink })
+}
+
+/// Rows at least this tall align their text to the top.
+priv const ROOMY: f32 = 34.0
+
+priv fn open_cell(s: State, row: u32, col: u32) -> bool {
+    let p = calc.Pos.on(s.tab, row, col)
+    s.doc.book.is_blank(p) && s.doc.merged(p) == calc.Area.of(p, p)
+}
+
+/// A number in few digits, for narrow columns.
+priv fn brief(x: f64, digits: u64) -> str {
+    let out: str = ""
+    if x.abs() < 1e12 && x.abs() >= 1e-4 {
+        let whole = x.abs().trunc()
+        let used: u64 = 1
+        while whole >= 10.0 { whole /= 10.0; used += 1 }
+        if used <= digits {
+            let t = std.text.fmt_f64_fixed(x, digits - used)
+            if t.contains(".") {
+                let end = t.len()
+                while end > 0 && t.byte(end - 1) == '0' { end -= 1 }
+                if end > 0 && t.byte(end - 1) == '.' { end -= 1 }
+                return t[0..end].clone()
+            }
+            return t
+        }
+        if x == x.trunc() { return std.text.fmt_f64_fixed(x, 0) }
+    }
+    std.text.fmt_f64_sci(x, digits - 1)
+}
+
+priv fn draw_selection(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
+    // References in the formula being typed show where they point.
+    if s.is_editing() && s.field.value.starts_with("=") {
+        if s.refer is .Some(r) && r.0 < r.1 && r.1 <= s.field.value.len() {
+            let name: str = s.field.value[r.0..r.1].clone()
+            let bare = name.split("!")
+            let parts = bare[bare.len() - 1].split(":")
+            if calc.parse_pos(parts[0]) is .Some(a) && calc.parse_pos(parts[parts.len() - 1]) is .Some(b) {
+                frame(s, mut v, calc.Area.of(calc.Pos.on(s.tab, a.row, a.col), calc.Pos.on(s.tab, b.row, b.col)), p, ui.Color.from_rgb(0x2f6fde, 1.0), true)
+            }
+        }
+    }
+    if s.clip is .Some(k) && k.area.tab() == s.tab { frame(s, mut v, k.area, p, c.muted, false) }
+    if s.fill_to is .Some(a) { if a != s.area { frame(s, mut v, a, p, c.muted, false) } }
+    if s.area.tab() != s.tab || (s.is_editing() && s.cursor.tab() != s.tab) { return }
+    frame(s, mut v, s.area, p, c.accent, false)
+    if s.area != s.doc.merged(s.cursor) { frame(s, mut v, s.doc.merged(s.cursor), p, c.accent, false) }
+    if !s.is_editing() {
+        let r = s.rect_of(s.area)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.right() - p.x - 4.5, r.bottom() - p.y - 4.5, 7.0, 7.0), fill: c.accent, border_w: 1.0, border_color: c.page, radius: 1.5 })
+    }
+}
+
+/// Outlines an area, two points thick.
+priv fn frame(s: State, mut v: ui.View<Msg>, a: calc.Area, p: Pane, ink: ui.Color, tint: bool) {
+    let r = s.rect_of(a)
+    let (x, y) = (r.x - p.x - 1.0, r.y - p.y - 1.0)
+    // Only the part near the pane: a whole column is millions of points tall.
+    let x1 = std.num.min(x + r.w + 1.0, p.w + 10.0)
+    let y1 = std.num.min(y + r.h + 1.0, p.h + 10.0)
+    let x0 = std.num.max(x, -10.0)
+    let y0 = std.num.max(y, -10.0)
+    if x1 <= x0 || y1 <= y0 { return }
+    if tint { rect_mark(mut v, x0, y0, x1 - x0, y1 - y0, ink.with_alpha(0.1)) }
+    rect_mark(mut v, x0, y0, x1 - x0, 2.0, ink)
+    rect_mark(mut v, x0, y1 - 1.0, x1 - x0, 2.0, ink)
+    rect_mark(mut v, x0, y0, 2.0, y1 - y0, ink)
+    rect_mark(mut v, x1 - 1.0, y0, 2.0, y1 - y0 + 1.0, ink)
+}
+
+/// Column letters and row numbers.
+priv fn draw_heads(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
+    let (fc, fr) = (s.sheet().frozen_cols, s.sheet().frozen_rows)
+    let font = ui.Font.aligned(11.0, 0, .Center)
+    let first = calc.Pos.on(s.tab, 0, 0).col
+    let here = s.area.tab() == s.tab
+    for part in [0u32, 1] {
+        // Scrolling letters first, then the frozen ones over them.
+        let (key, x, w, a, b): (str, f32, f32, u32, u32) = if part == 0 { ("cols", p.x, p.w, p.c0, p.c1) } else { ("colsf", HEAD_W, p.x - HEAD_W, 0, fc.saturating_sub(1)) }
+        if w <= 0.0 { continue }
+        let (o, i) = open_at(mut v, key, x, 0.0, w, HEAD_H)
+        rect_mark(mut v, 0.0, 0.0, w, HEAD_H, c.head)
+        for col in a..=b {
+            let size = if s.drag is .SizeCol { col: k, .. } && k == col { s.sizing } else { s.sheet().cols.size(col) }
+            if size <= 0.0 { continue }
+            let at = s.x_of(col) - x
+            let on = here && first + col >= s.area.c0 && first + col <= s.area.c1
+            if on { rect_mark(mut v, at, 0.0, size - 1.0, HEAD_H, c.accent.with_alpha(0.14)) }
+            rect_mark(mut v, at + size - 1.0, 0.0, 1.0, HEAD_H, c.edge)
+            let name: str = ""
+            calc.push_col(mut name, col)
+            let _ = v.paint_text(name, ui.PaintText { at: ui.Rect.new(at, 5.0, size, 15.0), color: if on { c.accent } else { c.muted }, font })
+        }
+        rect_mark(mut v, 0.0, HEAD_H - 1.0, w, 1.0, c.edge)
+        v.end(move i)
+        v.end(move o)
+    }
+    for part in [0u32, 1] {
+        let (key, y, h, a, b): (str, f32, f32, u32, u32) = if part == 0 { ("rows", p.y, p.h, p.r0, p.r1) } else { ("rowsf", HEAD_H, p.y - HEAD_H, 0, fr.saturating_sub(1)) }
+        if h <= 0.0 { continue }
+        let (o, i) = open_at(mut v, key, 0.0, y, HEAD_W, h)
+        rect_mark(mut v, 0.0, 0.0, HEAD_W, h, c.head)
+        for row in a..=b {
+            let size = if s.drag is .SizeRow { row: k, .. } && k == row { s.sizing } else { s.sheet().rows.size(row) }
+            if size <= 0.0 { continue }
+            let at = s.y_of(row) - y
+            let on = here && row >= s.area.r0 && row <= s.area.r1
+            if on { rect_mark(mut v, 0.0, at, HEAD_W, size - 1.0, c.accent.with_alpha(0.14)) }
+            rect_mark(mut v, 0.0, at + size - 1.0, HEAD_W, 1.0, c.edge)
+            let _ = v.paint_text("${row + 1}", ui.PaintText { at: ui.Rect.new(0.0, at + (std.num.min(size, ROOMY) - 15.0) / 2.0, HEAD_W, 15.0), color: if on { c.accent } else { c.muted }, font })
+        }
+        rect_mark(mut v, HEAD_W - 1.0, 0.0, 1.0, h, c.edge)
+        v.end(move i)
+        v.end(move o)
+    }
+    let (o, i) = open_at(mut v, "all", 0.0, 0.0, HEAD_W, HEAD_H)
+    rect_mark(mut v, 0.0, 0.0, HEAD_W, HEAD_H, c.head)
+    rect_mark(mut v, HEAD_W - 1.0, 0.0, 1.0, HEAD_H, c.edge)
+    rect_mark(mut v, 0.0, HEAD_H - 1.0, HEAD_W, 1.0, c.edge)
+    v.end(move i)
+    v.end(move o)
+    // Where a line being resized will end, and the edges of the frozen part.
+    let (o2, i2) = open_at(mut v, "guides", 0.0, 0.0, p.x + p.w, p.y + p.h)
+    if fc > 0 { rect_mark(mut v, p.x - 1.0, 0.0, 1.0, p.y + p.h, c.muted) }
+    if fr > 0 { rect_mark(mut v, 0.0, p.y - 1.0, p.x + p.w, 1.0, c.muted) }
+    if s.drag is .SizeCol { col, .. } { rect_mark(mut v, s.x_of(col) + s.sizing - 1.0, 0.0, 1.0, p.y + p.h, c.accent) }
+    if s.drag is .SizeRow { row, .. } { rect_mark(mut v, 0.0, s.y_of(row) + s.sizing - 1.0, p.x + p.w, 1.0, c.accent) }
+    v.end(move i2)
+    v.end(move o2)
+}
+
+/// The text field over the cell being edited. It grows with its text, up to the grid's edge.
+priv fn draw_editor(s: State, mut v: ui.View<Msg>, c: Colors, grid_w: f32) {
+    let r = s.rect_of(s.doc.merged(s.cursor))
+    let look = s.doc.style(s.cursor)
+    let font = ui.Font { size_pt: text_size(look), face: if look.bold { ui.FACE_SEMIBOLD } else { 0 }, explicit_face: true }
+    let want = std.num.max(r.w + 1.0, rough_width(s.field.value, text_size(look)) + 24.0)
+    let w = std.num.max(std.num.min(want, grid_w - r.x - 4.0), std.num.min(r.w, 60.0))
+    let box = ui.Style { bg: .Some(c.page), border: .Some(c.accent), border_w: 2.0, font, color: .Some(c.text), pad: ui.Insets.xy(3.0, 0.0) }
+    v.stack("over", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(r.x - 1.0, 0.0), top: std.num.max(r.y - 1.0, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("edit", ui.Box { w: .Fixed(w), h: .Fixed(r.h + 1.0) }) { mut v =>
+            let st = v.style(box)
+            v.text_field("cell", "Cell ${s.cursor.name()}", s.field, ui.FieldSpec { w: .Fill, h: .Fill, style: st }, { move ch => .Field(ch, false) })
+            editor_keys(mut v, s.editing is .Quick)
+        }
+    }
+}
+
+/// What finishes an edit, on the cell's field and the formula bar alike.
+fn editor_keys(mut v: ui.View<Msg>, arrows: bool) {
+    v.on_key(.Enter, ui.Mods {}, .Commit(.Down))
+    v.on_key(.Enter, ui.Mods { shift: true }, .Commit(.Up))
+    v.on_key(.Tab, ui.Mods {}, .Commit(.Right))
+    v.on_key(.Tab, ui.Mods { shift: true }, .Commit(.Left))
+    v.on_key(.Escape, ui.Mods {}, .CancelEdit)
+    if arrows {
+        v.on_key(.Down, ui.Mods {}, .Commit(.Down))
+        v.on_key(.Up, ui.Mods {}, .Commit(.Up))
+        v.on_key(.Left, ui.Mods {}, .Commit(.Left))
+        v.on_key(.Right, ui.Mods {}, .Commit(.Right))
+    }
+}

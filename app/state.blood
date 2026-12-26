@@ -1,0 +1,492 @@
+/// What the window knows, and how each action changes it. No drawing and no I/O: requests for
+/// those wait in `State.asks` until the main loop carries them out.
+namespace redcell
+
+/// An action by name, shared by menus, buttons and shortcuts.
+@derive(Copy, Eq)
+pub enum Cmd {
+    New, Open, Save, SaveAs, Export(u32), Print
+    Undo, Redo, Cut, Copy, Paste, PasteValues, PasteStyles, Clear, ClearAll, SelectAll, Find
+    Bold, Italic, Underline, Strike, Wrap
+    Align(calc.Align), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32)
+    Fill(Option<u32>), Ink(Option<u32>), Border(calc.Edges)
+    Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
+    HideRows, HideCols, ShowHidden, Freeze, Unfreeze
+    SortUp, SortDown, Filter
+    NewTab, CopyTab, DeleteTab, RenameTab, TabLeft, TabRight
+    Dark, Panel(Panel), Chart(calc.ChartKind)
+}
+
+@derive(Copy, Eq)
+pub enum Panel { None, Find, Highlight, Input, Pivot }
+
+@derive(Copy, Eq)
+pub enum MenuKind { File, Edit, Format, Size, Fill, Ink, Border, Align, Insert, Data, View, Cell, Tab, Choice, Filter }
+
+/// Where an open menu hangs.
+@derive(Copy, Eq)
+pub struct MenuAt { pub kind: MenuKind, pub x: f32, pub y: f32 }
+
+/// The open filter menu: a column's texts, and which of them show.
+pub struct FilterMenu { pub col: u32, pub texts: Vec<str>, pub on: Vec<bool> }
+
+/// What the pointer is doing between a press and its release.
+@derive(Copy, Eq)
+pub enum Drag {
+    None
+    Select
+    Rows
+    Cols
+    Fill
+    SizeCol { col: u32, grab: f32 }
+    SizeRow { row: u32, grab: f32 }
+    /// Putting a reference into the formula being typed.
+    Refer
+}
+
+/// The cell editor. The formula bar and the cell show the same text.
+@derive(Copy, Eq)
+pub enum Editing {
+    No
+    /// Started by typing: arrow keys finish it and move on.
+    Quick
+    /// Started by a double click or in the formula bar: arrow keys move the caret.
+    Full { bar: bool }
+}
+
+/// Work only the main loop can do.
+pub enum Ask {
+    WriteClipboard(str)
+    ReadClipboard
+    PasteClipboard { styles: calc.Paste }
+    Command(Cmd)
+}
+
+@derive(Copy, Eq)
+pub enum Way { Stay, Down, Up, Right, Left }
+
+pub enum Msg {
+    Grid(ui.InputEvent)
+    Field(ui.FieldChange, bool)
+    Commit(Way)
+    CancelEdit
+    Jump(str)
+    JumpGo
+    Do(Cmd)
+    Menu(MenuAt)
+    CloseMenu
+    Tab(u32)
+    TabName(str)
+    TabNamed
+    TabMenu(u32, f32)
+    Pasted(str, calc.Paste)
+    FindText(str)
+    WithText(str)
+    FindNext
+    ReplaceOne
+    ReplaceAll
+    FindCase
+    HideNote
+    Choose(str)
+    /// Ticks or clears a line of the filter menu; none is the line for all of them.
+    Tick(Option<u64>)
+    FilterGo
+    Start
+}
+
+pub struct State {
+    pub doc: calc.Doc = calc.Doc.new()
+    pub tab: u32 = 0
+    /// The active cell, the one a selection started from, and the cells selected.
+    pub cursor: calc.Pos = calc.Pos.new(0, 0)
+    pub anchor: calc.Pos = calc.Pos.new(0, 0)
+    pub area: calc.Area = calc.Area.of(calc.Pos.new(0, 0), calc.Pos.new(0, 0))
+    pub scroll_x: f64 = 0.0
+    pub scroll_y: f64 = 0.0
+    /// The size the grid was last seen at.
+    pub grid_w: f32 = 900.0
+    pub grid_h: f32 = 600.0
+    pub editing: Editing = .No
+    pub field: ui.TextField = ui.TextField {}
+    /// The reference being put in the formula: its bytes, and the cell it started from.
+    pub refer: Option<(u64, u64, calc.Pos)> = .None
+    pub drag: Drag = .None
+    /// While filling: the area it would fill.
+    pub fill_to: Option<calc.Area> = .None
+    /// While resizing: the line's new size.
+    pub sizing: f32 = 0.0
+    pub clip: Option<calc.Clip> = .None
+    pub asks: Vec<Ask> = []
+    pub menu: Option<MenuAt> = .None
+    pub panel: Panel = .None
+    pub filter: Option<FilterMenu> = .None
+    pub renaming: Option<(u32, str)> = .None
+    pub jump: Option<str> = .None
+    pub find: calc.Query = calc.Query { text: "" }
+    pub with: str = ""
+    pub note: str = ""
+    pub path: Option<str> = .None
+    pub dark: bool = false
+    /// Sum, average and count of the selection, for the status line.
+    pub stats: str = ""
+    priv stats_for: Option<(u64, calc.Area)> = .None
+}
+
+fn State.sheet(s: State) -> view calc.Sheet { s.doc.sheet(s.tab) }
+
+fn State.is_editing(s: State) -> bool { !(s.editing is .No) }
+
+fn grid_id() -> ui.Id { ui.key("root").child("page").child("body").child("grid") }
+fn cell_field_id() -> ui.Id { grid_id().child("over").child("edit").child("cell") }
+fn bar_field_id() -> ui.Id { ui.key("root").child("page").child("bar").child("formula") }
+
+/// Selects cells and makes `p` the active one.
+fn State.select(mut s: State, p: calc.Pos, to: calc.Pos) {
+    s.tab = p.tab()
+    s.anchor = p
+    s.cursor = s.doc.merged(p).first()
+    s.area = s.doc.whole(calc.Area.of(p, to))
+    s.sync_field()
+}
+
+fn State.select_area(mut s: State, a: calc.Area) {
+    s.tab = a.tab()
+    s.anchor = a.first()
+    s.cursor = s.doc.merged(a.first()).first()
+    s.area = s.doc.whole(a)
+    s.sync_field()
+}
+
+/// Shows the active cell's content in the formula bar.
+fn State.sync_field(mut s: State) {
+    if s.is_editing() { return }
+    let text = s.doc.book.content(s.cursor).input()
+    if s.field.value != text { s.field.set(text) }
+}
+
+/// Scrolls until a cell is in view.
+fn State.reveal(mut s: State, p: calc.Pos) {
+    let g = s.geo(s.grid_w, s.grid_h)
+    let col = p.local_col()
+    if col >= s.sheet().frozen_cols {
+        let x0 = s.sheet().cols.start(col)
+        let x1 = x0 + s.sheet().cols.size(col).to_f64()
+        let room = (g.w - HEAD_W).to_f64()
+        if x0 - s.scroll_x < g.frozen_w { s.scroll_x = x0 - g.frozen_w }
+        else if x1 - s.scroll_x > room { s.scroll_x = std.num.min(x1 - room, x0 - g.frozen_w) }
+    }
+    if p.row >= s.sheet().frozen_rows {
+        let y0 = s.sheet().rows.start(p.row)
+        let y1 = y0 + s.sheet().rows.size(p.row).to_f64()
+        let room = (g.h - HEAD_H).to_f64()
+        if y0 - s.scroll_y < g.frozen_h { s.scroll_y = y0 - g.frozen_h }
+        else if y1 - s.scroll_y > room { s.scroll_y = std.num.min(y1 - room, y0 - g.frozen_h) }
+    }
+    s.limit_scroll()
+}
+
+fn State.limit_scroll(mut s: State) {
+    let bottom = s.sheet().rows.start((calc.MAX_ROWS - 1).to_u32()) - (s.grid_h / 2.0).to_f64()
+    let right = s.sheet().cols.start((calc.MAX_COLS - 1).to_u32()) - (s.grid_w / 2.0).to_f64()
+    s.scroll_y = std.num.clamp(s.scroll_y, 0.0, std.num.max(bottom, 0.0))
+    s.scroll_x = std.num.clamp(s.scroll_x, 0.0, std.num.max(right, 0.0))
+}
+
+/// The cell one step away, past hidden lines and out of merged cells.
+fn State.step(s: State, p: calc.Pos, way: Way) -> calc.Pos {
+    let m = s.doc.merged(p)
+    let col = p.local_col()
+    let last_row = (calc.MAX_ROWS - 1).to_u32()
+    let last_col = (calc.MAX_COLS - 1).to_u32()
+    match way {
+        .Stay => p
+        .Down => if m.r1 >= last_row { p } else { calc.Pos.new(s.sheet().rows.next_shown(m.r1 + 1, true), p.col) }
+        .Up => if m.r0 == 0 { p } else {
+            let r = s.sheet().rows.next_shown(m.r0 - 1, false)
+            if r > m.r0 { p } else { calc.Pos.new(r, p.col) }
+        }
+        .Right => {
+            let c = calc.Pos.new(0, m.c1).local_col()
+            if c >= last_col { p } else { calc.Pos.on(s.tab, p.row, s.sheet().cols.next_shown(c + 1, true)) }
+        }
+        .Left => if col == 0 { p } else {
+            let c = s.sheet().cols.next_shown(calc.Pos.new(0, m.c0).local_col().saturating_sub(1), false)
+            if c > col { p } else { calc.Pos.on(s.tab, p.row, c) }
+        }
+    }
+}
+
+/// The far end of the filled or empty stretch that starts next to `p`.
+fn State.leap(s: State, p: calc.Pos, way: Way) -> calc.Pos {
+    let (rows, cols) = s.doc.book.extent(s.tab)
+    let at = s.step(p, way)
+    if at == p { return p }
+    let solid = !s.doc.book.is_blank(p) && !s.doc.book.is_blank(at)
+    loop {
+        let next = s.step(at, way)
+        if next == at { return at }
+        if solid { if s.doc.book.is_blank(next) { return at } }
+        else if !s.doc.book.is_blank(at) { return at }
+        // Nothing is filled past here: go to the sheet's edge at once.
+        if way is .Down && at.row.to_u64() >= rows { return if solid { at } else { calc.Pos.new((calc.MAX_ROWS - 1).to_u32(), at.col) } }
+        if way is .Right && at.local_col().to_u64() >= cols { return if solid { at } else { calc.Pos.on(s.tab, at.row, (calc.MAX_COLS - 1).to_u32()) } }
+        at = next
+    }
+}
+
+/// Starts editing the active cell.
+fn State.edit(mut s: State, text: Option<str>, mode: Editing) {
+    if text is .Some(t) { s.field.set(t) } else { s.field.set(s.doc.book.content(s.cursor).input()) }
+    s.editing = mode
+    s.refer = .None
+    s.reveal(s.cursor)
+}
+
+/// Puts the edited text in the cell. Answers false if an input rule refused it.
+fn State.finish(mut s: State) -> bool {
+    if !s.is_editing() { return true }
+    let text = balance(s.field.value)
+    if s.doc.type_in(s.cursor, text) is .Some(why) {
+        s.note = why
+        return false
+    }
+    s.editing = .No
+    s.refer = .None
+    s.sync_field()
+    true
+}
+
+/// Closes parentheses left open at the end of a formula.
+priv fn balance(text: str) -> str {
+    let out = text.clone()
+    if !text.starts_with("=") { return out }
+    let depth: i64 = 0
+    let quoted = false
+    for c in text.chars() {
+        if c == '"' { quoted = !quoted }
+        if quoted { continue }
+        if c == '(' { depth += 1 }
+        if c == ')' { depth -= 1 }
+    }
+    while depth > 0 { out.push(")"); depth -= 1 }
+    out
+}
+
+/// Whether the caret is where a reference can go: after an operator, a comma or an opening bracket.
+fn State.can_refer(s: State) -> bool {
+    if !s.is_editing() || !s.field.value.starts_with("=") { return false }
+    if s.refer.is_some() { return true }
+    let at = s.field.selection.start()
+    while at > 0 && s.field.value.byte(at - 1) == ' ' { at -= 1 }
+    if at == 0 { return false }
+    if s.field.value.byte(at - 1) >= 128 { return false }
+    "=(,+-*/^&<>:".contains(s.field.value[at - 1..at])
+}
+
+/// Writes a reference to the cells from `from` to `to` at the caret, or over the one just written.
+fn State.put_reference(mut s: State, from: calc.Pos, to: calc.Pos) {
+    let a = calc.Area.of(from, to)
+    let name: str = ""
+    if a.tab() != s.cursor.tab() { name.push(calc.quote_tab(s.doc.book.tab_name(a.tab()))); name.push("!") }
+    name.push(a.first().name())
+    if a.rows() > 1 || a.cols() > 1 { name.push(":"); name.push(calc.Pos.new(a.r1, a.c1).name()) }
+    let (lo, hi) = (s.field.selection.start(), s.field.selection.end())
+    if s.refer is .Some(r) { lo = r.0; hi = r.1 }
+    s.field.select(lo, hi)
+    let _ = s.field.paste(name)
+    s.refer = .Some((lo, lo + name.len(), from))
+}
+
+fn State.update_stats(mut s: State) {
+    if s.stats_for == .Some((s.doc.rev, s.area)) { return }
+    s.stats_for = .Some((s.doc.rev, s.area))
+    s.stats = ""
+    if s.area.rows() * s.area.cols() < 2 { return }
+    let sum: f64 = 0.0
+    let count: u64 = 0
+    let filled: u64 = 0
+    s.doc.book.each_used(s.area) { p =>
+        match s.doc.book.value(p) {
+            .Empty => {}
+            .Num(x) => { sum += x; count += 1; filled += 1 }
+            _ => filled += 1
+        }
+    }
+    if filled == 0 { return }
+    if count > 0 {
+        let style = s.doc.style(s.cursor)
+        if style.format is .Date | .Time | .DateTime { style.format = .General }
+        s.stats = "Sum ${calc.Value.Num(sum).show_as(style)}    Average ${calc.Value.Num(sum / count.to_f64()).show_as(style)}    Count $filled"
+    } else {
+        s.stats = "Count $filled"
+    }
+}
+
+/// Applies a message.
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Start => cmds.focus(grid_id())
+        .Grid(e) => on_grid(mut s, e, mut cmds)
+        .Field(change, bar) => {
+            if !s.is_editing() {
+                // A click into the bar only moves the caret; the first change starts the edit.
+                s.editing = .Full { bar: true }
+            } else if bar { s.editing = .Full { bar: true } }
+            s.refer = .None
+            let _ = s.field.apply_change(change)
+        }
+        .Commit(way) => {
+            if s.finish() {
+                let next = s.step(s.cursor, way)
+                if s.area.rows() * s.area.cols() > 1 && s.area != s.doc.merged(s.cursor) { next = next_inside(s, way); s.cursor = next; s.sync_field() }
+                else { s.select(next, next) }
+                s.reveal(s.cursor)
+                cmds.focus(grid_id())
+            }
+        }
+        .CancelEdit => {
+            s.editing = .No
+            s.refer = .None
+            s.sync_field()
+            cmds.focus(grid_id())
+        }
+        .Jump(t) => s.jump = .Some(t)
+        .JumpGo => {
+            let text: str = s.jump.clone() ?? ""
+            s.jump = .None
+            if parse_area(s, text) is .Some(a) { s.select_area(a); s.reveal(s.cursor) }
+            else { s.note = "There is no cell called \"$text\"." }
+            cmds.focus(grid_id())
+        }
+        .Do(c) => { s.menu = .None; run(mut s, c, mut cmds) }
+        .Menu(at) => { let same = s.menu is .Some(m) && m.kind == at.kind; s.menu = if same { .None } else { .Some(at) } }
+        .CloseMenu => s.menu = .None
+        .Tab(t) => {
+            if s.can_refer() { s.tab = t; cmds.focus(if s.editing is .Full { bar } && bar { bar_field_id() } else { cell_field_id() }) }
+            else if s.finish() { go_to_tab(mut s, t); cmds.focus(grid_id()) }
+        }
+        .TabName(t) => { if s.renaming is .Some(r) { s.renaming = .Some((r.0, t)) } }
+        .TabNamed => {
+            if s.renaming is .Some(r) { if !r.1.trim().is_empty() && r.1 != s.doc.book.tab_name(r.0) { let _ = s.doc.rename_tab(r.0, r.1) } }
+            s.renaming = .None
+            cmds.focus(grid_id())
+        }
+        .TabMenu(t, x) => { if s.finish() { go_to_tab(mut s, t); s.menu = .Some(MenuAt { kind: .Tab, x, y: 100000.0 }) } }
+        .Pasted(text, what) => paste(mut s, text, what)
+        .FindText(t) => s.find.text = t
+        .WithText(t) => s.with = t
+        .FindCase => s.find.match_case = !s.find.match_case
+        .FindNext => find_next(mut s)
+        .ReplaceOne => {
+            let hit = s.doc.find(calc.Area.of(s.cursor, s.cursor), s.find)
+            if !hit.is_empty() { let _ = s.doc.replace(hit, s.find, s.with) }
+            find_next(mut s)
+        }
+        .ReplaceAll => {
+            let n = s.doc.replace(s.doc.find(calc.Area.all(s.tab), s.find), s.find, s.with)
+            s.note = "Replaced in $n ${if n == 1 { "cell" } else { "cells" }}."
+            s.sync_field()
+        }
+        .HideNote => s.note = ""
+        .Choose(t) => {
+            s.menu = .None
+            if s.doc.type_in(s.cursor, t) is .Some(why) { s.note = why }
+            s.sync_field()
+            cmds.focus(grid_id())
+        }
+        .Tick(which) => {
+            if s.filter is .Some(f) {
+                let on = f.on.clone()
+                if which is .Some(i) { if i < on.len() { on[i] = !on[i] } }
+                else { let all = on.all({ x => x }); for i in 0..on.len() { on[i] = !all } }
+                s.filter = .Some(FilterMenu { on, ..f })
+            }
+        }
+        .FilterGo => {
+            if s.filter is .Some(f) && s.sheet().filter is .Some(old) {
+                let gone: Vec<str> = []
+                for i in 0..f.texts.len() { if !f.on[i] { gone.push(f.texts[i].clone()) } }
+                let hidden: Vec<(u32, Vec<str>)> = []
+                for item in old.hidden { if item.0 != f.col { hidden.push((item.0, item.1.clone())) } }
+                if !gone.is_empty() { hidden.push((f.col, gone)) }
+                let _ = s.doc.set_filter(s.tab, .Some(calc.Filter { area: old.area, hidden }))
+            }
+            s.filter = .None
+            s.menu = .None
+            cmds.focus(grid_id())
+        }
+    }
+    s.update_stats()
+}
+
+/// The next cell for Enter or Tab within a selection of many.
+priv fn next_inside(s: State, way: Way) -> calc.Pos {
+    let a = s.area
+    let (r, c) = (s.cursor.row, s.cursor.col)
+    match way {
+        .Down => if r < a.r1 { calc.Pos.new(r + 1, c) } else if c < a.c1 { calc.Pos.new(a.r0, c + 1) } else { a.first() }
+        .Up => if r > a.r0 { calc.Pos.new(r - 1, c) } else if c > a.c0 { calc.Pos.new(a.r1, c - 1) } else { calc.Pos.new(a.r1, a.c1) }
+        .Right => if c < a.c1 { calc.Pos.new(r, c + 1) } else if r < a.r1 { calc.Pos.new(r + 1, a.c0) } else { a.first() }
+        .Left => if c > a.c0 { calc.Pos.new(r, c - 1) } else if r > a.r0 { calc.Pos.new(r - 1, a.c1) } else { calc.Pos.new(a.r1, a.c1) }
+        .Stay => s.cursor
+    }
+}
+
+fn go_to_tab(mut s: State, t: u32) {
+    if s.tab == t { return }
+    s.scroll_x = 0.0
+    s.scroll_y = 0.0
+    let first = calc.Pos.on(t, 0, 0)
+    s.select(first, first)
+    // A pivot table shows its source as it is now.
+    if s.doc.refresh_pivot(t) { s.sync_field() }
+}
+
+/// Reads `B7` or `A1:C9`, on the open tab.
+priv fn parse_area(s: State, text: str) -> Option<calc.Area> {
+    let parts = text.trim().split(":")
+    if parts.len() > 2 { return .None }
+    let a = calc.parse_pos(std.text.ascii_upper_str(parts[0]))?
+    let b = if parts.len() == 2 { calc.parse_pos(std.text.ascii_upper_str(parts[1]))? } else { a }
+    .Some(calc.Area.of(calc.Pos.on(s.tab, a.row, a.col), calc.Pos.on(s.tab, b.row, b.col)))
+}
+
+fn find_next(mut s: State) {
+    let hits = s.doc.find(calc.Area.all(s.tab), s.find)
+    if hits.is_empty() { s.note = "Nothing matches \"${s.find.text}\"."; return }
+    let to = hits[0]
+    for p in hits {
+        if p.row > s.cursor.row || (p.row == s.cursor.row && p.col > s.cursor.col) { to = p; break }
+    }
+    s.note = ""
+    s.select(to, to)
+    s.reveal(to)
+}
+
+fn paste(mut s: State, text: str, what: calc.Paste) {
+    // Our own copy still matches the clipboard, so paste it with formulas and styles.
+    let done: Option<calc.Area> = .None
+    if s.clip is .Some(clip) && clip.text == text.replace("\r\n", "\n") {
+        done = s.doc.paste(s.area, clip, what)
+        if clip.cut { s.clip = .None }
+    } else {
+        if text.is_empty() { return }
+        done = s.doc.paste_text(s.area.first(), text)
+    }
+    if done is .Some(a) { s.select_area(a) } else { s.note = "There is no room to paste that here." }
+}
+
+fn open_filter(mut s: State, p: calc.Pos, x: f32, y: f32) {
+    let .Some(f) = s.sheet().filter.clone() else { return }
+    let texts = s.doc.filter_texts(f, p.col)
+    let on: Vec<bool> = []
+    for t in texts {
+        let gone = false
+        for item in f.hidden { if item.0 == p.col && item.1.contains(t) { gone = true } }
+        on.push(!gone)
+    }
+    s.filter = .Some(FilterMenu { col: p.col, texts, on })
+    s.menu = .Some(MenuAt { kind: .Filter, x, y })
+}
+
+fn file_name(path: str) -> str { let parts = path.split("/"); parts[parts.len() - 1].clone() }

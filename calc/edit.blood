@@ -667,3 +667,65 @@ pub fn Doc.rename_tab(mut d: Doc, tab: u32, name: str) -> bool {
 pub fn Doc.move_tab(mut d: Doc, tab: u32, at: u64) -> bool {
     d.apply([.MoveTab { tab, at }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
 }
+
+/// The block of filled cells around a place, up to the blank rows and columns that surround it.
+pub fn Doc.region(d: Doc, p: Pos) -> Area {
+    let out = d.merged(p)
+    let Some(limit) = d.used(Area.all(p.tab())) else { return out }
+    let first = Pos.on(p.tab(), 0, 0).col
+    loop {
+        let before = out
+        if out.r0 > 0 && any_filled(d, Area { r0: out.r0 - 1, c0: std.num.max(out.c0.saturating_sub(1), first), r1: out.r0 - 1, c1: std.num.min(out.c1 + 1, limit.c1) }) { out.r0 -= 1 }
+        if out.r1 < limit.r1 && any_filled(d, Area { r0: out.r1 + 1, c0: std.num.max(out.c0.saturating_sub(1), first), r1: out.r1 + 1, c1: std.num.min(out.c1 + 1, limit.c1) }) { out.r1 += 1 }
+        if out.c0 > first && any_filled(d, Area { r0: out.r0.saturating_sub(1), c0: out.c0 - 1, r1: std.num.min(out.r1 + 1, limit.r1), c1: out.c0 - 1 }) { out.c0 -= 1 }
+        if out.c1 < limit.c1 && any_filled(d, Area { r0: out.r0.saturating_sub(1), c0: out.c1 + 1, r1: std.num.min(out.r1 + 1, limit.r1), c1: out.c1 + 1 }) { out.c1 += 1 }
+        if out == before { return out }
+    }
+}
+
+priv fn any_filled(d: Doc, a: Area) -> bool {
+    if a.c0 > a.c1 || a.r0 > a.r1 { return false }
+    for c in a.c0..=a.c1 { for r in a.r0..=a.r1 { if !d.book.is_blank(Pos.new(r, c)) { return true } } }
+    false
+}
+
+/// Whether an area's first row looks like names for its columns: all text, over a second row that
+/// is not all text, or that is styled differently.
+pub fn Doc.has_header(d: Doc, a: Area) -> bool {
+    if a.rows() < 2 { return false }
+    let differs = false
+    for c in a.c0..=a.c1 {
+        let top = Pos.new(a.r0, c)
+        let next = Pos.new(a.r0 + 1, c)
+        if !(d.book.value(top) is .Text(_)) { return false }
+        if !(d.book.value(next) is .Text(_) | .Empty) || d.style(top).bold != d.style(next).bold { differs = true }
+    }
+    differs
+}
+
+/// Adds a copy of a tab after it.
+pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
+    let new = d.add_tab(d.book.tab_name(tab))?
+    let cells: Vec<Saved> = []
+    for p in used_places(d, Area.all(tab)) { cells.push(Saved { pos: Pos.on(new, p.row, p.local_col()), ..d.book.save(p) }) }
+    let sheet = d.layout(tab)
+    for i in 0..sheet.merges.len() { sheet.merges[i] = sheet.merges[i].on_tab(new) }
+    if sheet.filter is .Some(f) {
+        let hidden: Vec<(u32, Vec<str>)> = []
+        for item in f.hidden { hidden.push((Pos.on(new, 0, Pos.new(0, item.0).local_col()).col, item.1.clone())) }
+        sheet.filter = .Some(Filter { area: f.area.on_tab(new), hidden })
+    }
+    for i in 0..sheet.highlights.len() { sheet.highlights[i].area = sheet.highlights[i].area.on_tab(new) }
+    for i in 0..sheet.inputs.len() { sheet.inputs[i].area = sheet.inputs[i].area.on_tab(new) }
+    for i in 0..sheet.charts.len() { if sheet.charts[i].area.tab() == tab { sheet.charts[i].area = sheet.charts[i].area.on_tab(new) } }
+    let n: u64 = 2
+    if !cells.is_empty() && d.apply([.Cells(cells)], Area.of(Pos.on(new, 0, 0), Pos.on(new, 0, 0))) { n += 1 }
+    let _ = d.set_sheet(new, sheet, Area.of(Pos.on(new, 0, 0), Pos.on(new, 0, 0)))
+    d.join(n)
+    .Some(new)
+}
+
+/// The same place on another tab.
+pub fn Area.on_tab(a: Area, tab: u32) -> Area {
+    Area.of(Pos.on(tab, a.r0, Pos.new(0, a.c0).local_col()), Pos.on(tab, a.r1, Pos.new(0, a.c1).local_col()))
+}
