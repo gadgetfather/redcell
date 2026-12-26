@@ -1,6 +1,6 @@
 # Roadmap
 
-## Building now
+## Built
 
 - [x] Engine: tabs, formulas, recalculation, row and column changes
 - [x] App window: grid, tabs, formula bar, editing, undo, copy and paste, autofill, find and replace
@@ -11,7 +11,7 @@
 - [x] Files: open and save `.xlsx`, CSV and JSON, and save PDF and Markdown
 - [x] Open `.xls`, `.ods` and Apple `.numbers`
 - [x] Agents: a command line tool with JSON output, and an MCP server
-- [ ] A signed and notarized download
+- [x] A signed and notarized download
 - [x] A [published benchmark](benchmarks.md) against Apple Numbers, with its method
 - [x] Formulas that fill several cells, such as `FILTER`, `SORT` and `UNIQUE`, and `LET`
 
@@ -26,7 +26,7 @@ Found by checking Redcell against what people dislike about other spreadsheets.
 - [x] Errors that explain themselves, and every reference in a formula shown in its own color
 - [x] Sorting from the filter menu, and charts, pivot tables and highlights within reach of the toolbar
 
-## Up next
+## Everyday features
 
 Everyday things that people coming from Apple Numbers would miss first, in build order.
 
