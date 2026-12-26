@@ -12,7 +12,7 @@ doesn't show.
 | Open an Excel file of 100,000 rows | 0.47 s | 9.46 s |
 | Open an Excel file with 200,001 formulas | 0.40 s | 9.65 s |
 | Memory with that last file open | 197 MB | 483 MB |
-| Size on disk | 4.3 MB | 442 MB |
+| Size on disk | 9.0 MB | 442 MB |
 
 Numbers is quickest with its own files, where Redcell takes a quarter to a half of its time. Excel and CSV files, which Numbers turns into
 its own format first, make the difference larger.
