@@ -30,6 +30,12 @@ struct Pack {
     missing: Vec<str> = []
 }
 
+/// Excel's angle of a text as degrees up from level: past 90 it counts down from there, and 255 stacks the letters.
+fn turn_of(x: f64) -> i16 {
+    if x == 255.0 { return calc.STACKED }
+    if x >= 0.0 && x <= 90.0 { x.to_i16() } else if x > 90.0 && x <= 180.0 { (90.0 - x).to_i16() } else { 0 }
+}
+
 fn Pack.lose(mut p: Pack, what: str) {
     for i in 0..p.lost.len() { if p.lost[i].0 == what { p.lost[i].1 += 1; return } }
     p.lost.push((what.clone(), 1))
@@ -355,9 +361,9 @@ priv fn read_styles(mut d: calc.Doc, mut p: Pack, path: str) fails { Error } {
                 "top" => { s.valign = .Top }, "center" => { s.valign = .Middle }, "bottom" => { s.valign = .Bottom }
                 _ => {}
             }
-            if (a.num("textRotation") ?? 0.0) != 0.0 { p.lose("Rotated text, which shows upright") }
+            s.turn = turn_of(a.num("textRotation") ?? 0.0)
             if a.flag("shrinkToFit", false) { p.lose("Text that shrinks to fit its cell") }
-            if (a.num("indent") ?? 0.0) != 0.0 { p.lose("Indents") }
+            s.indent = std.num.clamp(a.num("indent") ?? 0.0, 0.0, 15.0).to_u8()
         }
         p.looks.push(d.book.look_of(s))
         p.dated.push(d.book.is_dated(s))

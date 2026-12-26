@@ -403,7 +403,7 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
             Item { on: look.align is .Auto, ..act("Automatic", "", .Align(.Auto)) }, Item { on: look.align is .Left, ..act("Left", "", .Align(.Left)) }
             Item { on: look.align is .Center, ..act("Center", "", .Align(.Center)) }, Item { on: look.align is .Right, ..act("Right", "", .Align(.Right)) }, gap()
             Item { on: look.valign is .Top, ..act("Top", "", .Stand(.Top)) }, Item { on: look.valign is .Middle, ..act("Middle", "", .Stand(.Middle)) }, Item { on: look.valign is .Bottom, ..act("Bottom", "", .Stand(.Bottom)) }, gap()
-            Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
+            act("Indent more", "", .Indent(true)), act("Indent less", "", .Indent(false)), Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
             act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge)
         ]
         .Cell => {

@@ -181,7 +181,7 @@ priv fn keys_of(op: str) -> str {
     match op {
         "set" => "cell range value values cells raw"
         "clear" | "merge" | "unmerge" | "clearHighlights" | "clearInputRules" => "range!"
-        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign format currency border borderColor borderLine"
+        "format" => "range! bold italic underline strike wrap size font decimals fill color align valign indent format currency border borderColor borderLine"
         "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" => "at! count"
         "addSheet" => "name"
         "renameSheet" => "name!"
@@ -459,6 +459,7 @@ priv fn patch_of(mut d: calc.Doc, e: std.json.DocNode) -> calc.Patch fails { Err
     if e.get("valign").is_some() {
         p.valign = .Some(match text(e, "valign") { "top" => .Top, "middle" => .Middle, "bottom" => .Bottom, _ => .Auto })
     }
+    if e.get("indent").is_some() { p.indent = .Some(count(e, "indent", 15).to_u8()) }
     let format = text(e, "format")
     if !format.is_empty() {
         for f in [calc.Format.General, .Number, .Currency, .Percent, .Date, .Time, .DateTime] { if format_name(f) == format { p.format = .Some(f) } }

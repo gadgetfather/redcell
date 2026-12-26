@@ -33,7 +33,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
 /// Whether a command does the same to each selected area. The active cell's area comes last, so that
 /// a switch such as bold goes the same way for all of them.
 fn Cmd.is_for_each(c: Cmd) -> bool {
-    c is .Clear | .ClearAll | .Bold | .Italic | .Underline | .Strike | .Wrap | .Align(_) | .Stand(_) | .Format(_) | .Currency(_) | .MoreDecimals | .FewerDecimals
+    c is .Clear | .ClearAll | .Bold | .Italic | .Underline | .Strike | .Wrap | .Align(_) | .Stand(_) | .Indent(_) | .Format(_) | .Currency(_) | .MoreDecimals | .FewerDecimals
         | .Size(_) | .Font(_) | .Fill(_) | .Ink(_) | .Border(_) | .Unmerge | .RowAbove | .RowBelow | .ColBefore | .ColAfter | .DeleteRows | .DeleteCols | .HideRows | .HideCols | .ShowHidden
 }
 
@@ -106,6 +106,7 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             if on { grow_rows(mut s, a, changed) }
         }
         .Align(x) => { let _ = s.doc.style_area(a, calc.Patch { align: .Some(x) }) }
+        .Indent(more) => { let n = s.doc.style(s.cursor).indent; let _ = s.doc.style_area(a, calc.Patch { indent: .Some(if more { std.num.min(n + 1, 15) } else { std.num.max(n, 1) - 1 }) }) }
         .Stand(x) => { let on = s.doc.style(s.cursor).valign == x; let _ = s.doc.style_area(a, calc.Patch { valign: .Some(if on { .Auto } else { x }) }) }
         .Format(f) => if s.doc.style_area(a, calc.Patch { format: .Some(f), decimals: .Some(if f is .Percent { 0 } else { 2 }) }) { widen_cols(mut s, a, true) }
         .Currency(x) => if s.doc.style_area(a, calc.Patch { format: .Some(.Currency), currency: .Some(x) }) { widen_cols(mut s, a, true) }
@@ -311,7 +312,7 @@ fn widen_cols(mut s: State, a: calc.Area, all: bool) {
         if seen > 100_000 || !(s.doc.book.value(p) is .Num(_)) || s.doc.merged(p).cols() > 1 { return }
         let look = s.doc.style(p)
         if look.format is .General { return }
-        let w = calc.rough_width(s.doc.shown(p), look.px())
+        let w = calc.rough_width(s.doc.shown(p), look.px()) + look.inset()
         if w > (most.get(p.local_col()) ?? 0.0) { most.insert(p.local_col(), w) }
     }
     let wider = false

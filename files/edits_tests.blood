@@ -22,13 +22,13 @@ test "edits change cells" {
     let n = edit(mut d, r#"{"edits": [
         {"op": "set", "cell": "D1", "value": "Total"},
         {"op": "set", "cells": {"D2": "=B2*C2", "D3": "=B3*C3", "D4": "=B4*C4"}},
-        {"op": "format", "range": "D2:D4", "format": "currency", "currency": "$", "bold": true},
+        {"op": "format", "range": "D2:D4", "format": "currency", "currency": "$", "bold": true, "indent": 2},
         {"op": "sort", "range": "A1:D4", "header": true, "by": [{"column": "Qty", "descending": true}]}
     ]}"#)?
     assert n == 4
     assert at(d, "A2") == "Ink"
     assert at(d, "D2") == "$$27.00"
-    assert d.style(find_area(d, "D2", "")?.first()).bold
+    assert d.style(find_area(d, "D2", "")?.first()).bold && d.style(find_area(d, "D2", "")?.first()).indent == 2
 }
 
 test "edits change the shape of a document" {

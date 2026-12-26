@@ -13,6 +13,8 @@ pub struct Patch {
     pub font: Option<u32> = .None
     pub align: Option<Align> = .None
     pub valign: Option<VAlign> = .None
+    pub indent: Option<u8> = .None
+    pub turn: Option<i16> = .None
     pub format: Option<Format> = .None
     pub code: Option<u32> = .None
     pub decimals: Option<u32> = .None
@@ -26,7 +28,7 @@ pub fn Patch.on(p: Patch, s: Style) -> Style {
     Style {
         bold: p.bold ?? s.bold, italic: p.italic ?? s.italic, underline: p.underline ?? s.underline
         strike: p.strike ?? s.strike, wrap: p.wrap ?? s.wrap, size: p.size ?? s.size
-        font: p.font ?? s.font, align: p.align ?? s.align, valign: p.valign ?? s.valign, format: p.format ?? s.format, code: p.code ?? s.code
+        font: p.font ?? s.font, align: p.align ?? s.align, valign: p.valign ?? s.valign, indent: std.num.min(p.indent ?? s.indent, 15), turn: p.turn ?? s.turn, format: p.format ?? s.format, code: p.code ?? s.code
         decimals: std.num.min(p.decimals ?? s.decimals, 9), currency: p.currency ?? s.currency
         fill: p.fill ?? s.fill, ink: p.ink ?? s.ink
         ..s

@@ -55,7 +55,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - **Formulas:** header names such as `SUM(Revenue)`, named ranges and Excel table names, `LAMBDA` and its helpers, durations, `REGEX` and other text functions, bond functions, `LINEST`, `TREND` and forecasts with seasons
 - **Pivot tables:** several values, dates grouped by month or year, sorted groups, optional totals, shares of a total, filters, the rows behind a number
 - **Grouped rows** with subtotals
-- **Excel looks:** three-color scales, data bars, icon sets, highlights by formula, indents and rotated text
+- **Excel looks:** three-color scales, data bars, icon sets, highlights by formula, and drawing rotated text at its angle (files keep the angle already)
 - **Charts:** donut, radar, bubble and mixed charts, a second axis, trendlines, error bars, reference lines, cells that aren't side by side
 - **Pictures, text boxes, shapes and lines**
 - **Cells:** several looks in one cell's text, star ratings, sliders and steppers

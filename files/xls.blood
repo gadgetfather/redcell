@@ -346,8 +346,8 @@ priv fn read_globals(mut d: calc.Doc, mut p: Pack, mut old: Old, all: [u8]) fail
         }
         s.wrap = place & 8 != 0
         match (place >> 4) & 7 { 0 => { s.valign = .Top }, 1 => { s.valign = .Middle }, _ => {} }
-        if place >> 8 != 0 { p.lose("Rotated text, which shows upright") }
-        if x.u16(8) & 15 != 0 { p.lose("Indents") }
+        s.turn = turn_of((place >> 8).to_f64())
+        s.indent = (x.u16(8) & 15).to_u8()
         let (sides, more) = (le(x.data[..], 10, 4), le(x.data[..], 14, 4))
         let lines = [(sides & 15, (sides >> 16) & 127), ((sides >> 4) & 15, (sides >> 23) & 127), ((sides >> 8) & 15, more & 127), ((sides >> 12) & 15, (more >> 7) & 127)]
         for i in 0..4u64 {

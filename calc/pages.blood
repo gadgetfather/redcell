@@ -204,7 +204,7 @@ pub fn Doc.fit_rows(d: Doc, tab: u32, only: Option<Area>) -> Sheet {
             let one = !text.contains("\n")
             if !(one && !look.wrap && look.size <= 9) && !text.is_empty() && d.merged(p).rows() == 1 {
                 let area = d.merged(p)
-                let w = (sheet.cols.start(area.c1 % MAX_COLS.to_u32() + 1) - sheet.cols.start(p.local_col())).to_f32() - 8.0
+                let w = (sheet.cols.start(area.c1 % MAX_COLS.to_u32() + 1) - sheet.cols.start(p.local_col())).to_f32() - 8.0 - look.inset()
                 let lines = if look.wrap { wrap_lines(text, look.px(), look.bold, w).len() } else { text.split("\n").len() }
                 let need = look.px() * LINE * std.num.min(lines, 60).to_f32() + 6.0
                 if need > sheet.rows.normal && need > (tall.lookup(p.row) ?? 0.0) { tall.insert(p.row, need) }
@@ -290,7 +290,7 @@ priv fn tab_pages(d: Doc, paper: Paper, tab: u32, meter: Meter, mut out: Vec<Pag
                 if d.book.value(p) is .Text(t) {
                     let look = d.style(p)
                     if !look.wrap && !(look.align is .Right | .Center) && d.merged(p).cols() == 1 {
-                        right = std.num.max(right, s.cols.start(p.local_col()) + (meter.width(t, look) + 8.0).to_f64())
+                        right = std.num.max(right, s.cols.start(p.local_col()) + (meter.width(t, look) + 8.0 + look.inset()).to_f64())
                     }
                 }
             }
@@ -502,7 +502,8 @@ priv fn draw_text(d: Doc, s: Sheet, meter: Meter, k: Sketch, p: Pos, look: Style
     }
     let line = size * LINE
     let y = r.1 + look.text_top(r.3, 1)
-    let (x, w) = (r.0 + 4.0, r.2 - 8.0)
+    let inset = if side is .Center { 0.0 } else { look.inset() }
+    let (x, w) = (r.0 + 4.0 + if side is .Left { inset } else { 0.0 }, std.num.max(r.2 - 8.0 - inset, 1.0))
     let wide = meter.width(text, look)
     let put = Mark.Text { x: k.x + x * z, y: k.y + y * z, w: w * z, side, size: size * z, bold: look.bold, italic: look.italic, font: look.font, ink, text: text.clone() }
     let fits = wide <= w + 0.5 && !text.contains("\n")
@@ -539,8 +540,8 @@ priv fn draw_text(d: Doc, s: Sheet, meter: Meter, k: Sketch, p: Pos, look: Style
     let (left, right) = (r.0, r.0 + r.2)
     if value is .Text(_) && d.merged(p).cols() == 1 {
         let col = p.local_col()
-        if !(side is .Right) { let i = col + 1; while right - r.0 < wide + 8.0 && i.to_u64() < MAX_COLS && open_cell(d, Pos.on(k.tab, p.row, i)) { right += s.cols.size(i); i += 1 } }
-        if !(side is .Left) { let i = col; while r.0 + r.2 - left < wide + 8.0 && i > 0 && open_cell(d, Pos.on(k.tab, p.row, i - 1)) { i -= 1; left -= s.cols.size(i) } }
+        if !(side is .Right) { let i = col + 1; while right - r.0 < wide + 8.0 + inset && i.to_u64() < MAX_COLS && open_cell(d, Pos.on(k.tab, p.row, i)) { right += s.cols.size(i); i += 1 } }
+        if !(side is .Left) { let i = col; while r.0 + r.2 - left < wide + 8.0 + inset && i > 0 && open_cell(d, Pos.on(k.tab, p.row, i - 1)) { i -= 1; left -= s.cols.size(i) } }
     }
     out.push(.Clip { x: k.x + left * z, y: k.y + r.1 * z, w: (right - left) * z, h: r.3 * z })
     out.push(put)

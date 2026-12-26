@@ -26,7 +26,7 @@ Dates are numbers of days, 1 January 1900 being 1 as in Excel, with a date forma
 
 ## Styles
 
-`bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font` (a family such as `Georgia`), `align` (`left` `center` `right`), `valign`
+`bold`, `italic`, `underline`, `strike`, `wrap`, `size`, `font` (a family such as `Georgia`), `align` (`left` `center` `right`), `indent` (steps in from the side, up to 15), `rotate` (degrees, up to 90 either way) or `stacked`, `valign`
 (`top` `middle` `bottom`), `format` (`number` `currency` `percent` `date` `time` `datetime`, or a code with
 `"custom": true`), `decimals` (2 unless given), `currency` (`$` unless given), `fill`, `color`, `borderTop`, `borderRight`,
 `borderBottom` and `borderLeft`. A border is a color, or `{"color": "#000000", "line": "thick"}` with one of `thin` `medium` `thick`

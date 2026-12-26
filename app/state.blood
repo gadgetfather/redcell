@@ -8,7 +8,7 @@ pub enum Cmd {
     New, Open, Recent(u32), ForgetRecent, Save, SaveAs, Export(u32), Print, Shortcuts, Support
     Undo, Redo, Cut, Copy, Paste, PasteValues, PasteStyles, Clear, ClearAll, SelectAll, Find
     Bold, Italic, Underline, Strike, Wrap
-    Align(calc.Align), Stand(calc.VAlign), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32), Font(u32)
+    Align(calc.Align), Stand(calc.VAlign), Indent(bool), Format(calc.Format), Currency(u32), MoreDecimals, FewerDecimals, Size(u32), Font(u32)
     Fill(Option<u32>), Ink(Option<u32>), Border(calc.Edges)
     Merge, Unmerge, RowAbove, RowBelow, ColBefore, ColAfter, DeleteRows, DeleteCols
     HideRows, HideCols, ShowHidden, Freeze, Unfreeze

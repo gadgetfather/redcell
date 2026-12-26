@@ -109,6 +109,8 @@ fn write_style(mut o: Out, d: calc.Doc, s: calc.Style) {
     if s.font != 0 { o.str("font", d.book.font_at(s.font)) }
     match s.align { .Auto => {}, .Left => o.str("align", "left"), .Center => o.str("align", "center"), .Right => o.str("align", "right") }
     match s.valign { .Auto => {}, .Top => o.str("valign", "top"), .Middle => o.str("valign", "middle"), .Bottom => o.str("valign", "bottom") }
+    if s.indent != 0 { o.num("indent", s.indent.to_f64()) }
+    if s.turn == calc.STACKED { o.yes("stacked", true) } else if s.turn != 0 { o.num("rotate", s.turn.to_f64()) }
     if s.format is .Code { o.str("format", d.book.code_at(s.code)); o.yes("custom", true) } else if !(s.format is .General) { o.str("format", format_name(s.format)) }
     if s.decimals != 2 { o.num("decimals", s.decimals.to_f64()) }
     if s.currency != '$' { let c: str = ""; c.push_scalar(s.currency); o.str("currency", c) }
@@ -614,6 +616,7 @@ pub fn read_json(data: [u8]) -> calc.Doc fails { Error } {
 priv fn read_style(mut d: calc.Doc, n: std.json.DocNode) -> calc.Style {
     let s = calc.Style {
         bold: yes(n, "bold"), italic: yes(n, "italic"), underline: yes(n, "underline"), strike: yes(n, "strike"), wrap: yes(n, "wrap")
+        indent: count(n, "indent", 15).to_u8(), turn: if yes(n, "stacked") { calc.STACKED } else { std.num.clamp(number(n, "rotate") ?? 0.0, -90.0, 90.0).to_i16() }
         size: count(n, "size", 400), decimals: if n.get("decimals").is_some() { count(n, "decimals", 9) } else { 2 }
         fill: color(n, "fill"), ink: color(n, "color")
         top: edge(n, "borderTop"), right: edge(n, "borderRight"), bottom: edge(n, "borderBottom"), left: edge(n, "borderLeft")

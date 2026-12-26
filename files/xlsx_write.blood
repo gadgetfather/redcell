@@ -276,11 +276,13 @@ priv fn write_styles(d: calc.Doc, styles: Styles) -> std.bytes.Bytes {
         }
         let border = slot(mut borders, write_border(s))
         x.push_str("<xf numFmtId=\"$number\" fontId=\"$font\" fillId=\"$fill\" borderId=\"$border\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"")
-        if s.wrap || !(s.align is .Auto) || !(s.valign is .Auto) {
+        if s.wrap || !(s.align is .Auto) || !(s.valign is .Auto) || s.indent != 0 || s.turn != 0 {
             x.push_str(" applyAlignment=\"1\"><alignment")
             match s.align { .Auto => {}, .Left => x.push_str(" horizontal=\"left\""), .Center => x.push_str(" horizontal=\"center\""), .Right => x.push_str(" horizontal=\"right\"") }
             match s.valign { .Auto => {}, .Top => x.push_str(" vertical=\"top\""), .Middle => x.push_str(" vertical=\"center\""), .Bottom => x.push_str(" vertical=\"bottom\"") }
+            if s.turn != 0 { x.push_str(" textRotation=\"${if s.turn < 0 { 90 - s.turn } else { s.turn }}\"") }
             if s.wrap { x.push_str(" wrapText=\"1\"") }
+            if s.indent != 0 { x.push_str(" indent=\"${s.indent}\"") }
             x.push_str("/></xf>")
         } else { x.push_str("/>") }
         formats.push(x.into_str_lossy())

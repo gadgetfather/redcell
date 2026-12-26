@@ -185,7 +185,13 @@ priv fn dress(mut book: calc.Book, mut p: Pack, mut s: calc.Style, n: Node, size
         "automatic" => { s.valign = .Auto }
         _ => {}
     }
-    if (c.num("rotation-angle") ?? 0.0) != 0.0 { p.lose("Rotated text, which shows upright") }
+    if c.num("rotation-angle") is .Some(x) {
+        // It counts all the way round, against the clock.
+        let up = if x > 180.0 { x - 360.0 } else { x }
+        s.turn = if up >= -90.0 && up <= 90.0 { up.round().to_i16() } else { 0 }
+    }
+    // LibreOffice writes one of Excel's steps as 10 points.
+    if length_of(n.at("paragraph-properties").attr("margin-left")) is .Some(w) { s.indent = std.num.clamp((w * 0.075).round(), 0.0, 15.0).to_u8() }
     match n.at("paragraph-properties").attr("text-align") {
         "start" | "left" => { s.align = .Left }, "center" => { s.align = .Center }, "end" | "right" => { s.align = .Right }
         "justify" => p.lose("Justified or repeated text")

@@ -66,7 +66,7 @@ cells, the others have a `filledBy` with the name of that cell.
 |---|---|---|
 | `set` | `cell` or `range` with `value`; or `range` with `values` (rows); or `cells` (`{"A1": 5}`) | `raw` |
 | `clear` | `range` | |
-| `format` | `range` | `bold` `italic` `underline` `strike` `wrap` `size` `font` `decimals` `fill` `color` `align` `valign` `format` `currency` `border` `borderColor` `borderLine` (`thin` `medium` `thick` `double` `dashed` `dotted`) |
+| `format` | `range` | `bold` `italic` `underline` `strike` `wrap` `size` `font` `decimals` `fill` `color` `align` `valign` `indent` `format` `currency` `border` `borderColor` `borderLine` (`thin` `medium` `thick` `double` `dashed` `dotted`) |
 | `insertRows` `deleteRows` | `at` (row number) | `count` |
 | `insertColumns` `deleteColumns` | `at` (letters) | `count` |
 | `addSheet` | | `name` |
