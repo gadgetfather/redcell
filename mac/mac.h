@@ -1,4 +1,4 @@
-// The functions menu.blood calls. All of them run on the main thread.
+// The functions mac.blood calls. All of them run on the main thread.
 #pragma once
 #include <stdint.h>
 
@@ -18,3 +18,7 @@ void redcell_menu_marks(const uint8_t *marks, uint64_t len);
 
 // The number of a chosen line, or -1 when there are no more.
 int32_t redcell_menu_next(void);
+
+// Shows the print window for a PDF, and prints it if the person says so. Answers 0, or -1 if the PDF
+// can't be read or there is nothing to print with.
+int32_t redcell_print_pdf(const uint8_t *pdf, uint64_t len, const uint8_t *title, uint64_t title_len);

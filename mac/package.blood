@@ -1,17 +1,17 @@
-/// The menu bar at the top of the Mac's screen, which Blood's own window library has no way to fill.
+/// The menu bar at the top of the Mac's screen, and printing: Blood's own window library has neither.
 Package {
-    name: "menu"
+    name: "mac"
     version: "0.1.0"
     src: "."
     caps: []
     ffi: Ffi {
-        symbols: ["redcell_menu_*"]
+        symbols: ["redcell_*"]
         common: Link { include_dirs: ["."] }
         macos: Link {
-            c_sources: ["menu_mac.m"]
+            c_sources: ["menu_mac.m", "print_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit"]
+            frameworks: ["AppKit", "PDFKit"]
         }
-        linux: Link { c_sources: ["menu_none.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+        linux: Link { c_sources: ["none.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
     }
 }

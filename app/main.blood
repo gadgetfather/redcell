@@ -2,7 +2,7 @@
 namespace redcell
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, menu.Bar } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, mac.Bar, mac.Printer } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         // The window library tries out some keys and presses when it draws to a picture. The picture is of the document, so they go nowhere.
@@ -30,17 +30,17 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
             if !started {
                 started = true
                 let _ = r.send(mut s, ui.app.MAIN, .Start, update)
-                if !s.still { bar_fd = menu.Bar.install(std.bytes.of_str(bar_menus(s).spec)) }
+                if !s.still { bar_fd = mac.Bar.install(std.bytes.of_str(bar_menus(s).spec)) }
             }
             if bar_fd >= 0 {
                 loop {
-                    let line = menu.Bar.next()
+                    let line = mac.Bar.next()
                     if line < 0 { break }
                     let bar = bar_menus(s)
                     if line.to_u64() < bar.msgs.len() { let _ = r.send(mut s, ui.app.MAIN, bar.msgs[line.to_u64()].clone(), update); r.invalidate_all() }
                 }
                 let now = bar_menus(s).marks
-                if now != marks { menu.Bar.marks(now); marks = now }
+                if now != marks { mac.Bar.marks(now); marks = now }
             }
             let now = clock_now()
             // Once a minute is as often as a spreadsheet shows the time change.

@@ -55,7 +55,8 @@ priv fn draw_dialog(s: State, mut v: ui.View<Msg>, c: Colors, d: Dialog) {
                 for k in 0..d.buttons.len() {
                     // The main button comes last, at the right.
                     let i = d.buttons.len() - 1 - k
-                    ui.kit.button(mut v, "b$i", d.buttons[i].0, ui.kit.ButtonStyle { kind: if i == 0 { .Primary } else { .Secondary } }, theme_of(s.dark), d.buttons[i].1.clone())
+                    if i == 0 { main_button(mut v, c, "b$i", d.buttons[i].0, .Hug, d.buttons[i].1.clone()) }
+                    else { ui.kit.button(mut v, "b$i", d.buttons[i].0, ui.kit.ButtonStyle { kind: .Secondary }, theme_of(s.dark), d.buttons[i].1.clone()) }
                 }
             }
         }
@@ -248,6 +249,15 @@ priv fn draw_note(s: State, mut v: ui.View<Msg>, c: Colors) {
 struct Item { label: str, hint: str = "", msg: Msg = .CloseMenu, on: bool = false, swatch: Option<u32> = .None, sub: Option<MenuKind> = .None }
 
 fn act(label: str, hint: str, cmd: Cmd) -> Item { Item { label: label.clone(), hint: hint.clone(), msg: .Do(cmd) } }
+/// The button a panel or question is there for.
+fn main_button(mut v: ui.View<Msg>, c: Colors, key: str, label: str, w: ui.Sizing, move msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: 8.0, pad: ui.Insets.xy(12.0, 0.0), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ui.Color.from_rgb(0xffffff, 1.0))
+        bg: .Some(ui.Color.from_rgb(ACCENT, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0xb00e28, 1.0)), pressed_bg: .Some(ui.Color.from_rgb(0x960c22, 1.0))
+    })
+    v.button_box(key, label, w, .Fixed(30.0), st, move msg)
+}
+
 /// A menu inside a menu. Only the menu bar has these.
 priv fn under(label: str, sub: MenuKind) -> Item { Item { label: label.clone(), sub: .Some(sub) } }
 fn gap() -> Item { Item { label: "" } }
@@ -263,7 +273,8 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         .File => [
             act("New", "\u{2318}N", .New), act("Open\u{2026}", "\u{2318}O", .Open), gap()
             act("Save", "\u{2318}S", .Save), act("Save as\u{2026}", "\u{21E7}\u{2318}S", .SaveAs), gap()
-            act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "\u{2318}P", .Export(4))
+            act("Export Excel (.xlsx)", "", .Export(0)), act("Export CSV", "", .Export(1)), act("Export JSON", "", .Export(2)), act("Export Markdown", "", .Export(3)), act("Export PDF", "", .Export(4)), gap()
+            act("Print\u{2026}", "\u{2318}P", .Print)
         ]
         .Edit => [
             // The window library puts Undo, Redo, Cut, Copy, Paste and Select All above these.
@@ -288,10 +299,9 @@ fn menu_items(s: State, k: MenuKind) -> Vec<Item> {
         ]
         .FormatMenu => [
             Item { on: look.bold, ..act("Bold", "\u{2318}B", .Bold) }, Item { on: look.italic, ..act("Italic", "\u{2318}I", .Italic) }, Item { on: look.underline, ..act("Underline", "\u{2318}U", .Underline) }
-            Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, Item { on: look.wrap, ..act("Wrap text", "", .Wrap) }, gap()
+            Item { on: look.strike, ..act("Strikethrough", "\u{21E7}\u{2318}X", .Strike) }, gap()
             act("More decimals", "\u{2318}]", .MoreDecimals), act("Fewer decimals", "\u{2318}[", .FewerDecimals), gap()
-            under("Number", .Format), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Alignment", .Align), gap()
-            act("Merge cells", "", .Merge), act("Split merged cells", "", .Unmerge), gap()
+            under("Number", .Format), under("Text size", .Size), under("Text colour", .Ink), under("Fill colour", .Fill), under("Borders", .Border), under("Align, wrap and merge", .Align), gap()
             act("Highlight cells\u{2026}", "", .Panel(.Highlight))
         ]
         .Format => [

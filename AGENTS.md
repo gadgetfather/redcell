@@ -21,7 +21,7 @@ On Linux, `calc` needs only Clang. Building `app` there needs Clang 19 and the p
 - `calc/`: the engine. Pure (`caps: []`). `book.blood` storage and recalculation, `parse.blood` formulas to steps, `eval.blood` functions, `refs.blood` references, `format.blood` text to values and back.
 - `files/`: every file format, from bytes to `calc.Doc` and back, and `edits.blood`, the JSON edits agents make. Pure too. `docs/format.md` and `docs/agents.md` describe them: keep them true.
 - `cli/`: the `redcell` command and its MCP server.
-- `menu/`: the Mac's menu bar, in Objective-C, because Blood's `ui` can't fill it. `menu.h` describes it.
+- `mac/`: the menu bar and the print window, in Objective-C, because Blood's `ui` has neither. `mac.h` describes them.
 - `app/`: the window. `view.blood` lays it out, `state.blood` and `commands.blood` change it, `paint.blood` draws cells, `bar.blood` lists the menu bar. To see a change without a screen: `redcell --headless-render out.png --size 735x700 --show Highlight [--dark] examples/orders.redcell`. `bench/`: timings. `website/`: the site.
 
 ## Rules

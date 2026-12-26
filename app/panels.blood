@@ -34,7 +34,7 @@ fn open_form(mut s: State) {
     s.form = Form {}
     if !(s.panel is .Pivot) { return }
     if s.sheet().pivot.clone() is .Some(p) { s.form = Form { pivot: p, ..Form {} } }
-    else { s.form = Form { pivot: guess_pivot(s.doc, table_at(s)), ..Form {} } }
+    else { s.form = Form { pivot: guess_pivot(s.doc, records_at(s)), ..Form {} } }
 }
 
 /// Rows from the first column that isn't numbers, and the sum of the last one that is.
@@ -143,7 +143,7 @@ fn on_form(mut s: State, move m: FormMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .PivotValue(c) => { let p = s.form.pivot.clone(); p.value = c; set_pivot(mut s, p) }
         .PivotSummary(x) => { let p = s.form.pivot.clone(); p.summary = x; set_pivot(mut s, p) }
-        .PivotSource => s.form.pivot = guess_pivot(s.doc, table_at(s))
+        .PivotSource => s.form.pivot = guess_pivot(s.doc, records_at(s))
         .PivotMake => {
             if s.form.pivot.rows.is_empty() { s.note = "Choose at least one column for the rows."; return }
             if s.doc.add_pivot(s.form.pivot) is .Some(t) { go_to_tab(mut s, t); s.panel = .Pivot; open_form(mut s); cmds.focus(grid_id()) }
@@ -226,7 +226,7 @@ fn draw_highlight_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
             v.stack(TINTS[i].0, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: st }) { mut v => v.on_click(.Form(.Tint(i))); named(mut v, TINTS[i].0) }
         }
     }
-    ui.kit.button(mut v, "add", "Add highlight", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme_of(s.dark), .Form(.AddHighlight))
+    main_button(mut v, c, "add", "Add highlight", .Fill, .Form(.AddHighlight))
     if s.sheet().highlights.is_empty() { return }
     section(mut v, c, "On this sheet")
     for i in 0..s.sheet().highlights.len() {
@@ -255,7 +255,7 @@ fn draw_input_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
         section(mut v, c, "If something else is typed")
         input_line(mut v, c, "message", "Message (optional)", s.form.message, .AddInput, { move t => .Form(.Message(t)) })
     }
-    ui.kit.button(mut v, "add", "Add rule", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme_of(s.dark), .Form(.AddInput))
+    main_button(mut v, c, "add", "Add rule", .Fill, .Form(.AddInput))
     if s.sheet().inputs.is_empty() { return }
     section(mut v, c, "On this sheet")
     for i in 0..s.sheet().inputs.len() {
@@ -291,5 +291,5 @@ fn draw_pivot_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     let kinds: [(str, calc.Summary); 5] = [("Sum", .Sum), ("Count", .Count), ("Average", .Average), ("Lowest", .Min), ("Highest", .Max)]
     for k in kinds { list.push(Pick { label: k.0, on: p.summary == k.1, msg: .Form(.PivotSummary(k.1)) }) }
     choices(mut v, c, "summary", 3, list)
-    if !made { ui.kit.button(mut v, "make", "Create pivot table", ui.kit.ButtonStyle { kind: .Primary, fill: true }, theme_of(s.dark), .Form(.PivotMake)) }
+    if !made { main_button(mut v, c, "make", "Create pivot table", .Fill, .Form(.PivotMake)) }
 }

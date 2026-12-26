@@ -1,6 +1,7 @@
-/// The menu bar at the top of the Mac's screen. `menu.h` says what each function takes.
-namespace menu
+/// What Blood's own window library can't do on a Mac. `mac.h` says what each function takes.
+namespace mac
 
+/// The menu bar at the top of the screen.
 pub extern service Bar {
     @target(os = "macos", os = "linux")
     fn install(spec: [u8]) -> i32 = "redcell_menu_install"
@@ -8,4 +9,9 @@ pub extern service Bar {
     fn marks(marks: [u8]) = "redcell_menu_marks"
     @target(os = "macos", os = "linux")
     fn next() -> i32 = "redcell_menu_next"
+}
+
+pub extern service Printer {
+    @target(os = "macos", os = "linux")
+    fn print_pdf(pdf: [u8], title: [u8]) -> i32 = "redcell_print_pdf"
 }

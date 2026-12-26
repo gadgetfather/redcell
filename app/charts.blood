@@ -62,7 +62,7 @@ fn delete_chart(mut s: State) {
 }
 
 fn insert_chart(mut s: State, kind: calc.ChartKind) {
-    let a = table_at(s)
+    let a = records_at(s)
     let c = s.doc.new_chart(a, kind)
     // Beside the data if that is in view, or else inside the window.
     let seen = s.scroll_x + (s.grid_w - HEAD_W).to_f64()

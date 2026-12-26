@@ -116,7 +116,7 @@ fn run(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
         .ChartKind(k) => change_chart(mut s, { x => calc.Chart { kind: k, ..x.clone() } })
         .ChartStack => change_chart(mut s, { x => calc.Chart { stacked: !x.stacked, ..x.clone() } })
         .ChartData => {
-            let from = table_at(s)
+            let from = records_at(s)
             if s.picked_chart() is .Some(old) {
                 let new = s.doc.chart_of(from, old.kind)
                 change_chart(mut s, { x => calc.Chart { labels: new.labels, series: new.series.clone(), ..x.clone() } })
@@ -188,4 +188,17 @@ priv fn sort(mut s: State, down: bool) {
     if !s.doc.sort(body, [(key, down)]) { s.note = "Split the merged cells before sorting."; return }
     let filter = s.doc.layout(s.tab).filter
     if filter is .Some(f) { let _ = s.doc.set_filter(s.tab, .Some(f)) }
+}
+
+/// The table at the active cell without the row of totals under it, which would count everything twice.
+fn records_at(s: State) -> calc.Area {
+    let a = table_at(s)
+    if a.rows() < 3 { return a }
+    for c in a.c0..=a.c1 {
+        let t = std.text.lower(s.doc.shown(calc.Pos.new(a.r1, c)))
+        if t.is_empty() { continue }
+        if t.starts_with("total") || t == "sum" || t.starts_with("grand total") { return calc.Area { r1: a.r1 - 1, ..a } }
+        break
+    }
+    a
 }

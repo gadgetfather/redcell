@@ -1,6 +1,6 @@
 // Fills the menu bar with AppKit. Blood's window library makes the bar with an app menu, Edit, View
 // and Window, and handles Undo, Cut, Copy, Paste and Select All there; this adds the rest.
-#include "menu.h"
+#include "mac.h"
 
 #import <AppKit/AppKit.h>
 #include <fcntl.h>
