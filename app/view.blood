@@ -71,7 +71,7 @@ priv fn split(mut v: ui.View<Msg>, c: Colors, mut x: f32, key: str) {
 fn format_name(s: calc.Style) -> str {
     match s.format {
         .General => "Automatic", .Number => "Number", .Currency => "Currency", .Percent => "Percent"
-        .Date => "Date", .Time => "Time", .DateTime => "Date and time"
+        .Date => "Date", .Time => "Time", .DateTime => "Date and time", .Code => "Custom"
     }
 }
 

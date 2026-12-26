@@ -1,0 +1,381 @@
+/// Number format codes, such as `#,##0.00;[Red]-#,##0.00` and `d mmm yyyy`, as spreadsheet files hold them.
+namespace calc
+
+@derive(Eq, Show)
+priv enum Part {
+    Lit(str)
+    /// `0`, `#` or `?`.
+    Digit(u8)
+    Point
+    Comma
+    Percent
+    /// `E+` or `E-`; whether a plus shows.
+    Exp(bool)
+    /// `y`, `m`, `d`, `h`, `s`, or `n` for minutes, and how many of them.
+    Date(u8, u64)
+    /// `.0` after seconds.
+    Fraction(u64)
+    /// `[h]`, `[m]` or `[s]`: all the hours, minutes or seconds.
+    Total(u8, u64)
+    /// `AM/PM`, or `A/P` when short.
+    Noon(bool)
+    At
+    General
+}
+
+@derive(Copy, Eq, Show)
+priv enum Test { None, Less(f64), LessEqual(f64), Greater(f64), GreaterEqual(f64), Equal(f64), NotEqual(f64) }
+
+priv struct Section { parts: Vec<Part> = [], rule: Test = .None, ink: Option<u32> = .None }
+
+
+priv fn code_color(name: str) -> Option<u32> {
+    match std.text.lower(name) {
+        "red" => .Some(0xE0_20_20), "blue" => .Some(0x20_50_E0), "green" => .Some(0x10_90_40)
+        "yellow" => .Some(0xC0_A0_00), "magenta" => .Some(0xC0_20_C0), "cyan" => .Some(0x00_A0_B0)
+        "black" => .Some(0), "white" => .Some(0xFF_FF_FF), _ => .None
+    }
+}
+
+priv fn code_test(s: str) -> Test {
+    let two = s.len() > 1 && (s.byte(1) == '=' || s.byte(1) == '>')
+    let from: u64 = if two { 2 } else { 1 }
+    let Some(x) = read_number(s[from..]) else { return .None }
+    match s[0..from] {
+        "<" => .Less(x), "<=" => .LessEqual(x), ">" => .Greater(x), ">=" => .GreaterEqual(x)
+        "=" => .Equal(x), "<>" => .NotEqual(x), _ => .None
+    }
+}
+
+priv fn Test.passes(t: Test, x: f64) -> bool {
+    match t {
+        .None => true, .Less(y) => x < y, .LessEqual(y) => x <= y, .Greater(y) => x > y
+        .GreaterEqual(y) => x >= y, .Equal(y) => x == y, .NotEqual(y) => x != y
+    }
+}
+
+/// Handles what stands in brackets: a color, a condition, a currency or a total.
+priv fn read_bracket(mut sec: Section, body: str) {
+    if body.is_empty() { return }
+    let first = std.text.ascii_lower_str(body)
+    let b = first.byte(0)
+    if b == '$' {
+        let end = body.find("-") ?? body.len()
+        if end > 1 { sec.parts.push(.Lit(body[1..end].clone())) }
+    } else if b == '<' || b == '>' || b == '=' {
+        sec.rule = code_test(body)
+    } else if b == 'h' || b == 'm' || b == 's' {
+        for i in 0..first.len() { if first.byte(i) != b { return } }
+        sec.parts.push(.Total(b, first.len()))
+    } else if code_color(body) is .Some(c) { sec.ink = .Some(c) }
+}
+
+priv fn read_code(code: str) -> Vec<Section> {
+    let out: Vec<Section> = []
+    let sec = Section {}
+    let low = std.text.ascii_lower_str(code)
+    let i: u64 = 0
+    while i < code.len() {
+        let c = std.text.decode_char(code, i)
+        let b = low.byte(i)
+        if b == ';' { out.push(std.mem.replace(mut sec, Section {})); i += 1; continue }
+        if b == '"' {
+            let end = i + 1
+            while end < code.len() && code.byte(end) != '"' { end += 1 }
+            sec.parts.push(.Lit(code[i + 1..end].clone()))
+            i = end + 1
+            continue
+        }
+        if b == '[' {
+            let end = i + 1
+            while end < code.len() && code.byte(end) != ']' { end += 1 }
+            read_bracket(mut sec, code[i + 1..end].clone())
+            i = end + 1
+            continue
+        }
+        if (b == '\\' || b == '_' || b == '*') && i + 1 < code.len() {
+            let next = std.text.decode_char(code, i + 1)
+            // `_x` leaves the room of an x, and `*x` fills the cell with it.
+            if b == '\\' { sec.parts.push(.Lit(code[i + 1..i + 1 + next.len].clone())) }
+            if b == '_' { sec.parts.push(.Lit(" ")) }
+            i += 1 + next.len
+            continue
+        }
+        if b == '0' || b == '#' || b == '?' { sec.parts.push(.Digit(b)); i += 1; continue }
+        if b == ',' { sec.parts.push(.Comma); i += 1; continue }
+        if b == '%' { sec.parts.push(.Percent); i += 1; continue }
+        if b == '@' { sec.parts.push(.At); i += 1; continue }
+        if b == '.' {
+            let n: u64 = 0
+            while i + 1 + n < low.len() && low.byte(i + 1 + n) == '0' { n += 1 }
+            let timed = sec.parts.any { p => p is .Date('s', _) || p is .Total('s', _) }
+            if timed && n > 0 { sec.parts.push(.Fraction(n)); i += 1 + n } else { sec.parts.push(.Point); i += 1 }
+            continue
+        }
+        if low[i..].starts_with("general") { sec.parts.push(.General); i += 7; continue }
+        if low[i..].starts_with("am/pm") { sec.parts.push(.Noon(false)); i += 5; continue }
+        if low[i..].starts_with("a/p") { sec.parts.push(.Noon(true)); i += 3; continue }
+        if b == 'e' && i + 1 < low.len() && (low.byte(i + 1) == '+' || low.byte(i + 1) == '-') {
+            sec.parts.push(.Exp(low.byte(i + 1) == '+'))
+            i += 2
+            continue
+        }
+        if b == 'y' || b == 'm' || b == 'd' || b == 'h' || b == 's' {
+            let n: u64 = 1
+            while i + n < low.len() && low.byte(i + n) == b { n += 1 }
+            sec.parts.push(.Date(b, n))
+            i += n
+            continue
+        }
+        sec.parts.push(.Lit(code[i..i + c.len].clone()))
+        i += c.len
+    }
+    out.push(sec)
+    for k in 0..out.len() { find_minutes(mut out[k]) }
+    out
+}
+
+/// An `m` next to hours or seconds means minutes.
+priv fn find_minutes(mut sec: Section) {
+    let after_hour = false
+    let last_m: Option<u64> = .None
+    for i in 0..sec.parts.len() {
+        let kind: u8 = match sec.parts[i] { .Date(k, _) => k, .Total(k, _) => k, _ => 0 }
+        if kind == 0 { continue }
+        let count: u64 = match sec.parts[i] { .Date(_, n) => n, _ => 0 }
+        if kind == 'm' && count > 0 && count < 3 {
+            if after_hour { sec.parts[i] = .Date('n', count) } else { last_m = .Some(i) }
+        } else {
+            if kind == 's' && last_m is .Some(k) {
+                if sec.parts[k] is .Date(_, n) { sec.parts[k] = .Date('n', n) }
+            }
+            last_m = .None
+        }
+        after_hour = kind == 'h'
+    }
+}
+
+priv fn Section.is_date(s: Section) -> bool { s.parts.any { p => p is .Date(_, _) || p is .Total(_, _) } }
+
+/// Whether a code shows dates or times, which decides how a cell is typed and filled.
+pub fn is_date_code(code: str) -> bool { read_code(code)[0].is_date() }
+
+/// The section a number uses, and whether that section shows the sign itself.
+priv fn pick(sections: Vec<Section>, x: f64) -> Option<(u64, bool)> {
+    let n = std.num.min(sections.len(), 3)
+    if !(sections[0].rule is .None) || (n > 1 && !(sections[1].rule is .None)) {
+        for i in 0..n { if sections[i].rule.passes(x) { return .Some((i, i > 0 && !(sections[i].rule is .None))) } }
+        return .None
+    }
+    if x < 0.0 && n > 1 { return .Some((1, true)) }
+    if x == 0.0 && n > 2 { return .Some((2, false)) }
+    .Some((0, false))
+}
+
+/// The color a code asks for, such as red for negative numbers.
+pub fn code_ink(code: str, v: Value) -> Option<u32> {
+    if !code.contains("[") { return .None }
+    let Num(x) = v else { return .None }
+    let sections = read_code(code)
+    let (at, _) = pick(sections, x)?
+    sections[at].ink
+}
+
+/// A value written the way a code says.
+pub fn show_code(v: Value, code: str) -> str {
+    let out: str = ""
+    match v {
+        .Num(x) => {
+            let sections = read_code(code)
+            let Some((at, signed)) = pick(sections, x) else { return "########" }
+            let sec = sections[at].parts.clone()
+            if sections[at].is_date() {
+                if x < 0.0 || x >= LAST_DATE + 1.0 { push_general(mut out, x) } else { push_when(mut out, x, sec) }
+            } else { push_by(mut out, x, sec, signed) }
+            out
+        }
+        .Text(t) => {
+            let sections = read_code(code)
+            let last = sections.len() - 1
+            if last < 3 && !sections[last].parts.any({ p => p is .At }) { return t.clone() }
+            for p in sections[last].parts { match p { .Lit(l) => out.push(l), .At => out.push(t), _ => {} } }
+            out
+        }
+        _ => v.show_as(Style {})
+    }
+}
+
+priv fn push_when(mut out: str, x: f64, parts: Vec<Part>) {
+    let digits: u64 = 0
+    let noon = false
+    for p in parts { if p is .Fraction(n) { digits = std.num.min(n, 3) } else if p is .Noon(_) { noon = true } }
+    let unit: f64 = match digits { 0 => 1.0, 1 => 10.0, 2 => 100.0, _ => 1000.0 }
+    // The same slack as `push_date`: times are stored a hair under or over.
+    let ticks = (x * 86400.0 * unit).round().to_i64()
+    let seconds = ticks / unit.to_i64()
+    let (year, month, day) = serial_date(seconds / 86400)
+    let t = seconds % 86400
+    for p in parts {
+        match p {
+            .Lit(l) => out.push(l)
+            .Date(kind, n) => match kind {
+                'y' => if n < 3 { push_padded(mut out, year % 100, 2) } else { push_padded(mut out, year, 4) }
+                'm' => {
+                    let name = MONTHS[(month - 1).to_u64()]
+                    if n < 3 { push_padded(mut out, month, n) } else if n == 4 { out.push(name) } else { out.push(name[0..(if n == 5 { 1u64 } else { 3 })]) }
+                }
+                'd' => {
+                    let name = DAYS[((seconds / 86400 + 5) % 7).to_u64()]
+                    if n < 3 { push_padded(mut out, day, n) } else if n == 3 { out.push(name[0..3]) } else { out.push(name) }
+                }
+                'h' => {
+                    let h = t / 3600
+                    push_padded(mut out, if noon { (h + 11) % 12 + 1 } else { h }, n)
+                }
+                'n' => push_padded(mut out, t / 60 % 60, n)
+                _ => push_padded(mut out, t % 60, n)
+            }
+            .Total(kind, n) => push_padded(mut out, seconds / (match kind { 'h' => 3600, 'm' => 60, _ => 1 }), n)
+            .Fraction(_) => { out.push_byte('.'); push_padded(mut out, ticks % unit.to_i64(), digits) }
+            .Noon(short) => {
+                out.push_byte(if t < 43200 { 'A' } else { 'P' })
+                if !short { out.push_byte('M') }
+            }
+            .Comma => out.push_byte(',')
+            .Point => out.push_byte('.')
+            .Digit(b) => out.push_byte(b & 127)
+            _ => {}
+        }
+    }
+}
+
+priv fn push_by(mut out: str, x: f64, parts: Vec<Part>, signed: bool) {
+    // Which placeholders are whole digits, decimals and exponent digits.
+    let whole: u64 = 0
+    let decimals: u64 = 0
+    let power: u64 = 0
+    let scale: f64 = 1.0
+    let grouped = false
+    let seen: u32 = 0
+    let slash = false
+    for i in 0..parts.len() {
+        match parts[i] {
+            .Digit(_) => { if seen == 0 { whole += 1 } else if seen == 1 { decimals += 1 } else { power += 1 } }
+            .Point => if seen == 0 { seen = 1 }
+            .Exp(_) => seen = 2
+            .Percent => scale *= 100.0
+            .Comma => {
+                let more = false
+                for q in parts[i + 1..] { if q is .Digit(_) { more = true; break } else if q is .Point { break } }
+                if more && whole > 0 && seen == 0 { grouped = true } else if whole > 0 { scale /= 1000.0 }
+            }
+            .Lit(l) => if l == "/" && whole > 0 && i + 1 < parts.len() && (parts[i + 1] is .Digit(_) || parts[i + 1] is .Lit(_)) { slash = true }
+            _ => {}
+        }
+    }
+    let y = (x * scale).abs()
+    if slash && seen == 0 { if x < 0.0 && !signed { out.push_byte('-') }; push_fraction(mut out, y, parts); return }
+    let exp: i64 = 0
+    if seen == 2 && y > 0.0 {
+        // With `##0.0E+0` the exponent goes in steps of three.
+        let step = std.num.max(whole, 1).to_i64()
+        exp = floor_div(y.log10().floor().to_i64(), step) * step
+        y /= std.f64.pow(10.0, exp.to_f64())
+        if (std.num.parse_f64(std.text.fmt_f64_fixed(y, decimals)) ?? 0.0) >= std.f64.pow(10.0, step.to_f64()) { exp += step; y /= std.f64.pow(10.0, step.to_f64()) }
+    }
+    let digits = std.text.fmt_f64_fixed(y, decimals)
+    let zero = true
+    for i in 0..digits.len() { if digits.byte(i) != '0' && digits.byte(i) != '.' { zero = false } }
+    if x < 0.0 && !signed && !zero { out.push_byte('-') }
+    if whole + decimals == 0 {
+        for p in parts {
+            match p { .Lit(l) => out.push(l), .General | .At => push_general(mut out, x.abs()), .Percent => out.push_byte('%'), _ => {} }
+        }
+        return
+    }
+    let point = digits.find(".") ?? digits.len()
+    let ints = if digits[0..point] == "0" { "" } else { digits[0..point].clone() }
+    let left = whole
+    let shown = false
+    let part: u32 = 0
+    let dec: u64 = 0
+    let left_power = power
+    for i in 0..parts.len() {
+        match parts[i] {
+            .Lit(l) => out.push(l)
+            .General | .At => push_general(mut out, y)
+            .Percent => out.push_byte('%')
+            .Digit(b) => {
+                if part == 0 {
+                    // The first placeholder also takes the digits that have none of their own.
+                    let from = if left == whole { std.num.max(ints.len(), left) } else { left }
+                    while from >= left && from > 0 {
+                        if from <= ints.len() {
+                            out.push_byte(ints.byte(ints.len() - from) & 127)
+                            shown = true
+                        } else if b == '0' { out.push_byte('0'); shown = true } else if b == '?' { out.push_byte(' ') }
+                        if grouped && shown && from > 1 && (from - 1) % 3 == 0 { out.push_byte(',') }
+                        from -= 1
+                    }
+                    left -= 1
+                } else if part == 1 {
+                    let at = point + 1 + dec
+                    // An optional digit shows only when it, or one after it, is not zero.
+                    let rest = false
+                    for k in at..digits.len() { if digits.byte(k) != '0' { rest = true } }
+                    if b == '0' || rest { out.push_byte(digits.byte(at) & 127) } else if b == '?' { out.push_byte(' ') }
+                    dec += 1
+                } else {
+                    if left_power == power { push_padded(mut out, exp.abs(), power) }
+                    left_power -= 1
+                }
+            }
+            .Point => {
+                if whole == 0 && !ints.is_empty() { out.push(ints) }
+                out.push_byte('.')
+                part = 1
+            }
+            .Exp(plus) => {
+                out.push_byte('E')
+                if exp < 0 { out.push_byte('-') } else if plus { out.push_byte('+') }
+                part = 2
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Writes `# ?/?`: the nearest fraction whose bottom fits the placeholders after the slash.
+priv fn push_fraction(mut out: str, y: f64, parts: Vec<Part>) {
+    let slash: u64 = 0
+    while slash < parts.len() && !(parts[slash] == .Lit("/")) { slash += 1 }
+    let width: u64 = 0
+    let fixed: str = ""
+    for i in slash + 1..parts.len() {
+        if parts[i] is .Digit(_) { width += 1 } else if parts[i] is .Lit(l) && !l.is_empty() && is_digit(l.byte(0)) { fixed.push(l) }
+    }
+    // A blank before the top means whole numbers stand apart.
+    let k = slash
+    while k > 0 && parts[k - 1] is .Digit(_) { k -= 1 }
+    let mixed = false
+    for i in 0..k { if parts[i] is .Digit(_) { mixed = true } }
+    let whole = if mixed { y.trunc() } else { 0.0 }
+    let rest = y - whole
+    let bottom: i64 = 1
+    if !fixed.is_empty() {
+        // Digits 1 to 9 are not placeholders, so `?/8` keeps its 8; zeros after them are.
+        for _i in 0..width { fixed.push_byte('0') }
+        bottom = std.num.max(std.num.parse_i64(fixed) ?? 1, 1)
+    } else {
+        let limit: i64 = if width <= 1 { 9 } else if width == 2 { 99 } else { 999 }
+        let best: f64 = 2.0
+        for b in 1i64..=limit {
+            let err = (rest - (rest * b.to_f64()).round() / b.to_f64()).abs()
+            if err < best - 1e-12 { best = err; bottom = b }
+        }
+    }
+    let top = (rest * bottom.to_f64()).round().to_i64()
+    if mixed && top == bottom { top = 0; whole += 1.0 }
+    if mixed && (whole > 0.0 || top == 0) { out.push_i64(whole.to_i64()); if top > 0 { out.push_byte(' ') } }
+    if top > 0 || !mixed { out.push_i64(top); out.push_byte('/'); out.push_i64(bottom) }
+}

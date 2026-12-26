@@ -86,6 +86,10 @@ pub struct Book {
     /// Every distinct style in use. Slot 0 is the plain one.
     priv looks: Vec<Style> = [Style {}]
     priv look_slots: Map<Style, u32> = Map.new()
+    /// Every distinct format code in use.
+    priv codes: Vec<str> = []
+    /// The fonts styles name. Slot 0 is the app's own.
+    priv fonts: Vec<str> = [""]
     /// The time `NOW` and `TODAY` answer, as a serial number. The engine has no clock of its own.
     pub now: f64 = 0.0
 }
@@ -202,6 +206,36 @@ pub fn Book.restore_tab(mut s: Book, slot: u32, name: str, at: u64) {
     recompile_qualified(mut s)
 }
 
+/// The text a value shows in a cell of this book with this style.
+pub fn Book.show(s: Book, v: Value, style: Style) -> str {
+    if style.format is .Code { show_code(v, s.codes[style.code.to_u64()]) } else { v.show_as(style) }
+}
+
+/// The slot of a format code in this book, added if it is new.
+pub fn Book.code_of(mut s: Book, code: str) -> u32 {
+    for i in 0..s.codes.len() { if s.codes[i] == code { return i.to_u32() } }
+    s.codes.push(code.clone())
+    (s.codes.len() - 1).to_u32()
+}
+
+/// The format code in a slot that `code_of` answered.
+pub fn Book.code_at(s: Book, slot: u32) -> str { s.codes[slot.to_u64()].clone() }
+
+/// The slot of a font in this book, added if it is new.
+pub fn Book.font_of(mut s: Book, name: str) -> u32 {
+    for i in 0..s.fonts.len() { if s.fonts[i] == name { return i.to_u32() } }
+    s.fonts.push(name.clone())
+    (s.fonts.len() - 1).to_u32()
+}
+
+/// The name of the font in a slot, empty for the app's own.
+pub fn Book.font_at(s: Book, slot: u32) -> str { s.fonts[slot.to_u64()].clone() }
+
+/// Whether a style shows numbers as dates or times.
+pub fn Book.is_dated(s: Book, style: Style) -> bool {
+    match style.format { .Date | .Time | .DateTime => true, .Code => is_date_code(s.codes[style.code.to_u64()]), _ => false }
+}
+
 /// The slot of a style in this book, added if it is new. Comparing slots compares styles.
 pub fn Book.look_of(mut s: Book, style: Style) -> u32 {
     if style == (Style {}) { return 0 }
@@ -229,6 +263,7 @@ priv fn write_cell(mut s: Book, p: Pos, cell: Cell) {
     let need = c + 1
     if s.cols.len() < need { s.cols.reserve(need - s.cols.len()) }
     while s.cols.len() < need { s.cols.push(Column {}) }
+    if s.cols[c].chunks.len() <= k { s.cols[c].chunks.reserve(k + 1 - s.cols[c].chunks.len()) }
     while s.cols[c].chunks.len() <= k { s.cols[c].chunks.push([]) }
     if s.cols[c].chunks[k].is_empty() { s.cols[c].chunks[k] = Vec.filled(CHUNK, Cell {}) }
     s.cols[c].chunks[k][p.row.to_u64() & (CHUNK - 1)] = cell
@@ -305,7 +340,7 @@ pub fn Book.content(s: Book, p: Pos) -> Content {
 pub fn Book.shown(s: Book, p: Pos) -> str {
     let cell = read_cell(s, p)
     if cell.meta & 7 == KIND_EMPTY { return "" }
-    cell_value(s, cell).show_as(s.looks[(cell.meta >> 3).to_u64()])
+    s.show(cell_value(s, cell), s.looks[(cell.meta >> 3).to_u64()])
 }
 
 pub fn Book.set_style(mut s: Book, p: Pos, style: Style) {
@@ -528,6 +563,9 @@ pub fn Book.put_imported(mut s: Book, p: Pos, src: str, value: Value) -> bool {
     s.formulas[id].imported = !ok
     ok
 }
+
+/// Why a formula did not compile, if it did not.
+pub fn Book.refused(s: Book, p: Pos) -> Option<Error> { s.formulas[read_cell(s, p).formula.to_u64()].program.refused }
 
 /// Whether a cell holds a formula from a file that this engine cannot run.
 pub fn Book.is_imported(s: Book, p: Pos) -> bool {

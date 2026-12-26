@@ -23,7 +23,9 @@ fn Filter.moved_to(f: Filter, area: Area, m: Move) -> Filter {
 @derive(Eq, Show)
 pub enum When {
     Greater(f64)
+    AtLeast(f64)
     Less(f64)
+    AtMost(f64)
     Between(f64, f64)
     Equal(str)
     NotEqual(str)
@@ -64,13 +66,25 @@ pub struct InputRule { pub area: Area, pub accept: Accept, pub message: str = ""
 @derive(Copy, Eq, Show)
 pub enum ChartKind { Column, Bar, Line, Area, Pie, Scatter }
 
+/// One row or column of numbers in a chart.
+@derive(Eq, Show)
+pub struct Series {
+    /// The name, when no cell holds it.
+    pub name: str = ""
+    pub name_at: Option<Area> = .None
+    pub values: Area
+}
+
 @derive(Eq, Show)
 pub struct Chart {
     pub id: u32
     pub kind: ChartKind
-    /// Categories in the first column, one series in each other column, names in the first row.
-    pub area: Area
     pub title: str = ""
+    /// The cells that name the categories. A scatter chart takes its horizontal values from them.
+    pub labels: Option<Area> = .None
+    pub series: Vec<Series> = []
+    /// Puts series on top of each other instead of side by side.
+    pub stacked: bool = false
     /// Place on the tab, in points.
     pub x: f64 = 0.0
     pub y: f64 = 0.0
@@ -118,7 +132,9 @@ priv fn blend(low: u32, high: u32, t: f64) -> u32 {
 pub fn Highlight.check(h: Highlight, v: Value, shown: str, f: Facts) -> Option<Option<u32>> {
     let hit = match h.when {
         .Greater(x) => v is .Num(n) && n > x
+        .AtLeast(x) => v is .Num(n) && n >= x
         .Less(x) => v is .Num(n) && n < x
+        .AtMost(x) => v is .Num(n) && n <= x
         .Between(a, b) => v is .Num(n) && n >= a && n <= b
         .Equal(t) => matches(v, shown, t)
         .NotEqual(t) => !(v is .Empty) && !matches(v, shown, t)
@@ -179,7 +195,7 @@ pub fn Doc.refusal(d: Doc, p: Pos, c: Content) -> Option<str> {
     let ok = match r.accept {
         .OneOf(_) | .OneIn(_) => {
             let v: Value = match c { .Num(x) => .Num(x), .Bool(b) => .Bool(b), .Text(t) => .Text(t.clone()), _ => .Empty }
-            let t = std.text.lower(v.show_as(d.style(p)))
+            let t = std.text.lower(d.book.show(v, d.style(p)))
             d.choices(p).any { x => std.text.lower(x) == t }
         }
         .Number { min, max, whole } => c is .Num(x) && x >= (min ?? x) && x <= (max ?? x) && (!whole || x == x.trunc())
@@ -209,3 +225,67 @@ pub struct Pivot {
     pub value: u32
     pub summary: Summary = .Sum
 }
+
+/// A chart of an area, as someone means it when they select a table: text in its first row and first
+/// column become names, and series run along the longer side.
+pub fn Doc.chart_of(d: Doc, area: Area, kind: ChartKind) -> Chart {
+    let a = d.used(area) ?? area
+    let by_row = a.cols() > a.rows() && a.rows() > 1
+    let row = a.rows() > 1
+    let col = a.cols() > 1
+    for c in a.c0 + 1..a.c1 + 1 { if !d.is_label(Pos.new(a.r0, c)) { row = false } }
+    for r in a.r0 + 1..std.num.min(a.r1 + 1, a.r0 + 1000) { if !d.is_label(Pos.new(r, a.c0)) { col = false } }
+    if a.cols() == 1 { row = a.rows() > 1 && d.book.value(a.first()) is .Text(_) }
+    // The horizontal values of a scatter chart are numbers.
+    if kind is .Scatter && a.cols() > 1 && !by_row { col = true }
+    let r0 = if row { a.r0 + 1 } else { a.r0 }
+    let c0 = if col { a.c0 + 1 } else { a.c0 }
+    let out = Chart { id: 0, kind }
+    if by_row {
+        if row { out.labels = .Some(Area { r1: a.r0, c0, ..a }) }
+        for r in r0..=a.r1 {
+            out.series.push(Series { name_at: if col { .Some(Area { r0: r, r1: r, c1: a.c0, ..a }) } else { .None }, values: Area { r0: r, r1: r, c0, ..a } })
+        }
+    } else {
+        if col { out.labels = .Some(Area { r0, c1: a.c0, ..a }) }
+        for c in c0..=a.c1 {
+            out.series.push(Series { name_at: if row { .Some(Area { c0: c, c1: c, r1: a.r0, ..a }) } else { .None }, values: Area { c0: c, c1: c, r0, ..a } })
+        }
+    }
+    if kind is .Pie && out.series.len() > 1 { out.series.truncate(1) }
+    out
+}
+
+/// The chart after a tab it reads from changes shape, or nothing once it has no numbers left.
+fn Chart.after(c: Chart, m: Move, tab: u32) -> Option<Chart> {
+    let series: Vec<Series> = []
+    for s in c.series {
+        let Some(values) = s.values.follow(m, tab) else { continue }
+        series.push(Series { name: s.name.clone(), name_at: if s.name_at is .Some(n) { n.follow(m, tab) } else { .None }, values })
+    }
+    if series.is_empty() { return .None }
+    .Some(Chart { series, labels: if c.labels is .Some(l) { l.follow(m, tab) } else { .None }, ..c.clone() })
+}
+
+/// `after`, for an area that may be on another tab.
+fn Area.follow(a: Area, m: Move, tab: u32) -> Option<Area> { if a.tab() == tab { a.after(m) } else { .Some(a) } }
+
+/// The pivot table after its source changes shape, or nothing if a column it needs is gone.
+fn Pivot.after(p: Pivot, m: Move) -> Option<Pivot> {
+    let source = p.source.after(m)?
+    let rows: Vec<u32> = []
+    for c in p.rows { rows.push(p.place(c, m, source)?) }
+    let cols: Vec<u32> = []
+    for c in p.cols { cols.push(p.place(c, m, source)?) }
+    .Some(Pivot { source, rows, cols, value: p.place(p.value, m, source)?, summary: p.summary })
+}
+
+/// Which column of the new source a column of the old one is.
+priv fn Pivot.place(p: Pivot, c: u32, m: Move, source: Area) -> Option<u32> {
+    if !(m is .InsertCols { .. } | .DeleteCols { .. }) { return .Some(c) }
+    let was = Area { c0: p.source.c0 + c, c1: p.source.c0 + c, ..p.source }
+    .Some(was.after(m)?.c0 - source.c0)
+}
+
+/// Whether a cell reads as a name rather than a number: text, a date, or nothing.
+priv fn Doc.is_label(d: Doc, p: Pos) -> bool { d.book.value(p) is .Text(_) | .Empty || d.book.is_dated(d.style(p)) }

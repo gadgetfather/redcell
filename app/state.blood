@@ -315,8 +315,8 @@ fn State.update_stats(mut s: State) {
     if filled == 0 { return }
     if count > 0 {
         let style = s.doc.style(s.cursor)
-        if style.format is .Date | .Time | .DateTime { style.format = .General }
-        s.stats = "Sum ${calc.Value.Num(sum).show_as(style)}    Average ${calc.Value.Num(sum / count.to_f64()).show_as(style)}    Count $filled"
+        if s.doc.book.is_dated(style) { style.format = .General }
+        s.stats = "Sum ${s.doc.book.show(.Num(sum), style)}    Average ${s.doc.book.show(.Num(sum / count.to_f64()), style)}    Count $filled"
     } else {
         s.stats = "Count $filled"
     }

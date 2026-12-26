@@ -231,9 +231,10 @@ priv fn draw_cell(
 ) {
     let (look, _) = cell_look(s, pos, facts)
     let value = s.doc.book.value(pos)
-    let text = value.show_as(look)
+    let text = s.doc.book.show(value, look)
     let room = r.w - 9.0
-    let ink = if look.ink is .Some(k) { ui.Color.from_rgb(k, 1.0) } else if look.fill is .Some(k) { ink_on(k) } else if value is .Err(_) { c.accent } else { c.text }
+    let coded: Option<u32> = if look.format is .Code { calc.code_ink(s.doc.book.code_at(look.code), value) } else { .None }
+    let ink = if coded is .Some(k) { ui.Color.from_rgb(k, 1.0) } else if look.ink is .Some(k) { ui.Color.from_rgb(k, 1.0) } else if look.fill is .Some(k) { ink_on(k) } else if value is .Err(_) { c.accent } else { c.text }
     let extra: f32 = 0.0
     if s.filter_button(pos) {
         let _ = v.paint_text("\u{25BE}", ui.PaintText { at: ui.Rect.new(r.right() - 18.0, r.y + 4.0, 14.0, 16.0), color: c.muted, font: ui.Font.aligned(11.0, 0, .Center) })
@@ -329,7 +330,6 @@ priv fn open_cell(s: State, row: u32, col: u32) -> bool {
 
 /// A number in few digits, for narrow columns.
 priv fn brief(x: f64, digits: u64) -> str {
-    let out: str = ""
     if x.abs() < 1e12 && x.abs() >= 1e-4 {
         let whole = x.abs().trunc()
         let used: u64 = 1

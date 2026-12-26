@@ -216,8 +216,8 @@ pub fn push_number(mut s: str, x: f64, style: Style) {
     let shown = if style.format is .Percent { x * 100.0 } else { x }
     if shows_negative(shown, style.decimals) { s.push_byte('-') }
     if style.format is .Currency { s.push_scalar(style.currency) }
+    if style.format is .Percent { s.push(std.text.fmt_f64_fixed(shown.abs(), style.decimals.to_u64())); s.push_byte('%'); return }
     push_grouped(mut s, shown, style.decimals)
-    if style.format is .Percent { s.push_byte('%') }
 }
 
 /// The text a value shows in a cell with this style.

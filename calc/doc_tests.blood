@@ -191,3 +191,33 @@ test "pivot tables" {
     let _ = d.undo(); let _ = d.undo(); let _ = d.undo()
     assert d.book.tabs().len() == 1
 }
+
+test "areas as text" {
+    let d = Doc.new()
+    let _ = d.add_tab("Q1 costs")
+    for t in ["A1", "B2:C9", "C:E", "'Q1 costs'!A1:B2", "'Q1 costs'!D:D"] {
+        assert d.area_from(t, 0) is .Some(a) && d.area_text(a, 0) == t
+    }
+    assert d.area_from("$$B$$2:$$C$$9", 0) == d.area_from("B2:C9", 0)
+    assert d.area_from("2:5", 1) == .Some(Area.of(Pos.on(1, 1, 0), Pos.on(1, 4, 16383)))
+    for t in ["", "A", "7", "A1:B", "Gone!A1", "A1:B2:C3", "hello"] { assert d.area_from(t, 0).is_none() }
+}
+
+test "charts and pivot tables follow their cells, also from another tab" {
+    let d = Doc.new()
+    let _ = d.paste_text(Pos.new(0, 0), "Item\tJan\tFeb\na\t1\t2\nb\t3\t4")
+    let c = d.chart_of(span("A1", "C3"), .Column)
+    assert c.labels == .Some(span("A2", "A3")) && c.series.len() == 2
+    assert c.series[1].values == span("C2", "C3") && c.series[1].name_at == .Some(span("C1", "C1"))
+    let t = d.add_pivot(Pivot { source: span("A1", "C3"), rows: [0], value: 2 }) ?? 0
+    let s = d.layout(t)
+    s.charts = [c]
+    let _ = d.set_sheet(t, s, span("A1", "A1"))
+    assert d.reshape(0, .InsertCols { at: 1, count: 2 })
+    assert d.sheet(t).charts[0].series[0].values == span("D2", "D3")
+    assert d.sheet(t).pivot == .Some(Pivot { source: span("A1", "E3"), rows: [0], value: 4 })
+    let _ = d.undo()
+    assert d.sheet(t) == s
+    assert d.reshape(0, .DeleteCols { at: 2, count: 1 })
+    assert d.sheet(t).pivot.is_none() && d.sheet(t).charts[0].series.len() == 1
+}

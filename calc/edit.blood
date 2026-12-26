@@ -10,8 +10,11 @@ pub struct Patch {
     pub strike: Option<bool> = .None
     pub wrap: Option<bool> = .None
     pub size: Option<u32> = .None
+    pub font: Option<u32> = .None
     pub align: Option<Align> = .None
+    pub valign: Option<VAlign> = .None
     pub format: Option<Format> = .None
+    pub code: Option<u32> = .None
     pub decimals: Option<u32> = .None
     pub currency: Option<u32> = .None
     /// `.Some(.None)` takes the color away.
@@ -23,7 +26,7 @@ pub fn Patch.on(p: Patch, s: Style) -> Style {
     Style {
         bold: p.bold ?? s.bold, italic: p.italic ?? s.italic, underline: p.underline ?? s.underline
         strike: p.strike ?? s.strike, wrap: p.wrap ?? s.wrap, size: p.size ?? s.size
-        align: p.align ?? s.align, format: p.format ?? s.format
+        font: p.font ?? s.font, align: p.align ?? s.align, valign: p.valign ?? s.valign, format: p.format ?? s.format, code: p.code ?? s.code
         decimals: std.num.min(p.decimals ?? s.decimals, 9), currency: p.currency ?? s.currency
         fill: p.fill ?? s.fill, ink: p.ink ?? s.ink
         ..s
@@ -360,7 +363,7 @@ priv fn trailing_number(t: str) -> Option<(str, i64)> {
     let at = t.len()
     while at > 0 && t.byte(at - 1) >= '0' && t.byte(at - 1) <= '9' { at -= 1 }
     if at == t.len() || at == 0 || t.len() - at > 15 || (t.byte(at) == '0' && t.len() - at > 1) { return .None }
-    let n = std.num.parse_i64(t[at..]) catch { _ => return .None }
+    let n = std.num.parse_i64(t[at..]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
     .Some((t[0..at].clone(), n))
 }
 
@@ -377,7 +380,7 @@ priv fn continued(d: Doc, run: Vec<Saved>, index: i64, to: Pos) -> Content {
         for c in run { if c.content is .Num(x) { nums.push(x) } }
         if nums.len() == run.len() {
             if nums.len() == 1 {
-                let dated = d.book.style_at(run[0].look).format is .Date | .DateTime
+                let dated = d.book.is_dated(d.book.style_at(run[0].look)) && !(d.book.style_at(run[0].look).format is .Time)
                 return .Num(if dated { nums[0] + index.to_f64() } else { nums[0] })
             }
             let gap = nums[1] - nums[0]
@@ -464,6 +467,7 @@ pub fn Doc.find(d: Doc, area: Area, q: Query) -> Vec<Pos> {
 }
 
 priv fn replaced(text: str, q: Query, with: str) -> str {
+    if q.whole_cell { return with.clone() }
     if q.match_case { return text.replace(q.text, with) }
     let low = std.text.lower(text)
     // Lowering can change lengths outside ASCII, and then places no longer line up.
@@ -492,7 +496,7 @@ pub fn Doc.replace(mut d: Doc, places: Vec<Pos>, q: Query, with: str) -> u64 {
     for p in places {
         let old = d.book.content(p)
         let text = old.input()
-        let new = if q.whole_cell { with.clone() } else { replaced(text, q, with) }
+        let new = replaced(text, q, with)
         if new == text { continue }
         cells.push(Saved { pos: p, content: parse_input(new).content, look: d.book.look(p) })
         area = area.union(Area.of(p, p))
@@ -563,6 +567,15 @@ pub fn Doc.set_filter(mut d: Doc, tab: u32, filter: Option<Filter>) -> bool {
     sheet.rows.filter(if filter is .Some(f) { filtered_rows(d, f) } else { [] })
     sheet.filter = filter.clone()
     d.apply([.Layout { tab, sheet }], Area.of(Pos.on(tab, 0, 0), Pos.on(tab, 0, 0)))
+}
+
+/// Hides the rows a loaded tab's filter hides, without history.
+pub fn Doc.refilter(mut d: Doc, tab: u32) {
+    let sheet = d.layout(tab)
+    if sheet.filter is .Some(f) {
+        sheet.rows.filter(filtered_rows(d, f))
+        d.load_sheet(tab, sheet)
+    }
 }
 
 priv fn filtered_rows(d: Doc, f: Filter) -> Vec<u32> {
@@ -645,7 +658,7 @@ pub fn Doc.reshape(mut d: Doc, tab: u32, m: Move) -> bool {
         .Copied { .. } => return false
     }
     // Merged areas on other tabs stay; only this tab's layout moves.
-    d.apply([.Shape { tab, move_by: m, cells: [], sheet: .None }], area)
+    d.apply([.Shape { tab, move_by: m, cells: [], sheets: [] }], area)
 }
 
 pub fn Doc.add_tab(mut d: Doc, name: str) -> Option<u32> {
@@ -717,7 +730,14 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
     }
     for i in 0..sheet.highlights.len() { sheet.highlights[i].area = sheet.highlights[i].area.on_tab(new) }
     for i in 0..sheet.inputs.len() { sheet.inputs[i].area = sheet.inputs[i].area.on_tab(new) }
-    for i in 0..sheet.charts.len() { if sheet.charts[i].area.tab() == tab { sheet.charts[i].area = sheet.charts[i].area.on_tab(new) } }
+    for i in 0..sheet.inputs.len() { if sheet.inputs[i].accept is .OneIn(a) { sheet.inputs[i].accept = .OneIn(moved_tab(tab, new, a)) } }
+    for i in 0..sheet.charts.len() {
+        if sheet.charts[i].labels is .Some(a) { sheet.charts[i].labels = .Some(moved_tab(tab, new, a)) }
+        for k in 0..sheet.charts[i].series.len() {
+            sheet.charts[i].series[k].values = moved_tab(tab, new, sheet.charts[i].series[k].values)
+            if sheet.charts[i].series[k].name_at is .Some(a) { sheet.charts[i].series[k].name_at = .Some(moved_tab(tab, new, a)) }
+        }
+    }
     let n: u64 = 2
     if !cells.is_empty() && d.apply([.Cells(cells)], Area.of(Pos.on(new, 0, 0), Pos.on(new, 0, 0))) { n += 1 }
     let _ = d.set_sheet(new, sheet, Area.of(Pos.on(new, 0, 0), Pos.on(new, 0, 0)))
@@ -729,3 +749,6 @@ pub fn Doc.copy_tab(mut d: Doc, tab: u32) -> Option<u32> {
 pub fn Area.on_tab(a: Area, tab: u32) -> Area {
     Area.of(Pos.on(tab, a.r0, Pos.new(0, a.c0).local_col()), Pos.on(tab, a.r1, Pos.new(0, a.c1).local_col()))
 }
+
+/// The area on the copy, if it was on the copied tab.
+priv fn moved_tab(from: u32, to: u32, a: Area) -> Area { if a.tab() == from { a.on_tab(to) } else { a } }

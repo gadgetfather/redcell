@@ -94,10 +94,15 @@ pub enum Format {
     /// The fraction of a day, shown as `14:30:00`.
     Time
     DateTime
+    /// A format code, in the slot `Style.code` of the book.
+    Code
 }
 
 @derive(Copy, Eq, Show, Hash)
 pub enum Align { Auto, Left, Center, Right }
+
+@derive(Copy, Eq, Show, Hash)
+pub enum VAlign { Auto, Top, Middle, Bottom }
 
 /// A cell's look. A book keeps each distinct style once, and its cells point at it.
 @derive(Copy, Eq, Show, Hash)
@@ -109,12 +114,17 @@ pub struct Style {
     pub wrap: bool = false
     /// Text size in points; 0 is the app's normal size.
     pub size: u32 = 0
+    /// Slot in `Book.fonts`; 0 is the app's own font.
+    pub font: u32 = 0
     pub align: Align = .Auto
+    pub valign: VAlign = .Auto
     pub format: Format = .General
     /// Digits after the point, 0 to 9. `General` ignores it.
     pub decimals: u32 = 2
     /// The symbol `Currency` puts in front, as a character.
     pub currency: u32 = '$'
+    /// Slot in `Book.codes`, when `format` is `Code`.
+    pub code: u32 = 0
     /// Colors are 0xRRGGBB. None leaves it to the theme.
     pub fill: Option<u32> = .None
     pub ink: Option<u32> = .None

@@ -78,7 +78,7 @@ priv fn pivot_cells(d: Doc, p: Pivot, tab: u32, bold: u32) -> Vec<Saved> {
     if split {
         for j in 0..cols.len() {
             let label: Vec<str> = []
-            for v in cols[j].0 { label.push(v.show_as(d.style(Pos.new(a.r0 + 1, a.c0 + p.cols[0])))) }
+            for v in cols[j].0 { label.push(d.book.show(v, d.style(Pos.new(a.r0 + 1, a.c0 + p.cols[0])))) }
             out.push(Saved { pos: Pos.on(tab, 0, lead + j.to_u32()), content: .Text(std.text.join(label, " / ")), look: bold })
         }
         out.push(Saved { pos: Pos.on(tab, 0, lead + cols.len().to_u32()), content: .Text(title), look: bold })
