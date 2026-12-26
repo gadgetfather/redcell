@@ -96,7 +96,7 @@ fn map_words(src: str, f: (str, u8) -> Option<str>) -> str {
 }
 
 /// Functions newer than the file format, which files write with a prefix.
-priv const NEWER: [str; 90] = [
+priv const NEWER: [str; 93] = [
     "STDEV.S", "VAR.S", "STDEV.P", "VAR.P", "CONCAT", "TEXTJOIN", "IFS", "SWITCH", "MAXIFS", "MINIFS", "IFNA", "XOR", "DAYS"
     "XLOOKUP", "MODE.SNGL", "PERCENTILE.INC", "QUARTILE.INC", "RANK.EQ"
     "XMATCH", "FORECAST.LINEAR", "ISOWEEKNUM", "UNICHAR", "UNICODE", "TEXTBEFORE", "TEXTAFTER"
@@ -108,6 +108,7 @@ priv const NEWER: [str; 90] = [
     "GAMMALN.PRECISE", "ACOT", "ACOTH", "COT", "COTH", "CSC", "CSCH", "SEC", "SECH"
     "COMBINA", "PERMUTATIONA", "BITAND", "BITOR", "BITXOR", "BITLSHIFT", "BITRSHIFT", "DECIMAL", "ARABIC"
     "BASE", "NUMBERVALUE"
+    "AGGREGATE", "ISFORMULA", "FORMULATEXT"
 ]
 
 /// A formula as a file writes it, without its `=`.

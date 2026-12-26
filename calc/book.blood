@@ -79,6 +79,12 @@ pub struct Book {
     /// Which block sizes each column has ever had, as a bit set.
     priv levels: Vec<u32> = []
     priv epoch: u32 = 0
+    /// The areas that formulas such as `OFFSET` turned out to read, by slot in `formulas`.
+    priv reaches: Map<u32, Vec<Area>> = Map.new()
+    /// Formulas of that kind that ran into a loop. They try again with every change.
+    priv stuck: Vec<Pos> = []
+    /// The hidden and filtered rows of each tab, for `SUBTOTAL`.
+    priv unseen: Vec<Vec<Line>> = []
     /// Tab names by slot. A deleted tab leaves an empty name, so other tabs keep their places.
     priv tabs: Vec<str> = []
     /// The slots of the live tabs, in the order they show.
@@ -188,7 +194,7 @@ pub fn Book.remove_tab(mut s: Book, tab: u32) -> bool {
 priv fn recompile_qualified(mut s: Book) {
     let touched: Vec<Pos> = []
     for i in 1..s.formulas.len() {
-        if !s.formulas[i].src.contains("!") || s.formulas[i].imported { continue }
+        if !(s.formulas[i].src.contains("!") || s.formulas[i].program.roves) || s.formulas[i].imported { continue }
         let p = s.formulas[i].pos
         unlink(mut s, i.to_u32())
         s.formulas[i].program = compile(s.formulas[i].src, s.tabs, p.tab())
@@ -445,6 +451,16 @@ priv fn link(mut s: Book, formula: u32) {
             _ => {}
         }
     }
+    if s.formulas[formula.to_u64()].program.roves {
+        for a in s.reaches.get_cloned(formula) ?? [] { link_area(mut s, formula, a) }
+    }
+}
+
+/// Notes what a formula turned out to read.
+priv fn set_reach(mut s: Book, formula: u32, areas: Vec<Area>) {
+    unlink(mut s, formula)
+    if areas.is_empty() { let _ = s.reaches.remove(formula) } else { s.reaches.insert(formula, areas.clone()) }
+    link(mut s, formula)
 }
 
 priv fn unlink(mut s: Book, formula: u32) {
@@ -521,6 +537,7 @@ priv fn store_value(mut s: Book, p: Pos, move v: Value) -> bool {
 
 priv fn drop_formula(mut s: Book, id: u32) {
     unlink(mut s, id)
+    let _ = s.reaches.remove(id)
     s.formulas[id.to_u64()].src = ""
     s.formulas[id.to_u64()].program = Program {}
     s.free_formulas.push(id)
@@ -575,7 +592,39 @@ pub fn Book.is_imported(s: Book, p: Pos) -> bool {
 
 /// Brings every formula that depends on the changed cells up to date, each one once and after all
 /// its inputs. A formula whose inputs all kept their values does not run. Returns how many ran.
+///
+/// What `OFFSET` and `INDIRECT` read is only known once they run. If it is not what they read last
+/// time, the index learns it and they run again, now after their inputs.
 pub fn Book.recalc(mut s: Book, changed: Vec<Pos>) -> u64 {
+    let moved: Vec<(u32, Vec<Area>)> = []
+    let first = changed.clone()
+    if !s.stuck.is_empty() {
+        for p in std.mem.replace(mut s.stuck, []) { if !first.contains(p) { first.push(p) } }
+    }
+    let ran = recalc_round(mut s, first, mut moved)
+    let rounds: u64 = 0
+    while !moved.is_empty() {
+        rounds += 1
+        let again: Vec<Pos> = []
+        for item in std.mem.replace(mut moved, []) {
+            // One that never settles depends on itself.
+            set_reach(mut s, item.0, if rounds > MAX_ROUNDS { [] } else { item.1 })
+            let p = s.formulas[item.0.to_u64()].pos
+            if rounds > MAX_ROUNDS { let _ = store_value(mut s, p, .Err(.Cycle)); s.stuck.push(p) } else { again.push(p) }
+        }
+        if again.is_empty() { break }
+        ran += recalc_round(mut s, again, mut moved)
+    }
+    for p in s.stuck.clone() {
+        let id = read_cell(s, p).formula
+        if s.reaches.contains(id) { set_reach(mut s, id, []) }
+    }
+    ran
+}
+
+priv const MAX_ROUNDS: u64 = 100
+
+priv fn recalc_round(mut s: Book, changed: Vec<Pos>, mut moved: Vec<(u32, Vec<Area>)>) -> u64 {
     s.epoch += 1
     let epoch = s.epoch
     let order: Vec<u32> = []
@@ -618,6 +667,7 @@ pub fn Book.recalc(mut s: Book, changed: Vec<Pos>) -> u64 {
     let ready: Vec<u32> = []
     for id in order { if s.formulas[id.to_u64()].waiting == 0 { ready.push(id) } }
     let stack: Vec<Value> = []
+    let found: Vec<Area> = []
     let searched = false
     i = 0
     loop {
@@ -644,10 +694,15 @@ pub fn Book.recalc(mut s: Book, changed: Vec<Pos>) -> u64 {
             differs = false
             if s.formulas[f].looped {
                 differs = store_value(mut s, p, .Err(.Cycle)) || s.formulas[f].seed
+                if s.formulas[f].program.roves && !s.stuck.contains(p) { s.stuck.push(p) }
             } else if s.formulas[f].imported {
                 differs = s.formulas[f].seed
             } else if s.formulas[f].dirty {
-                let v = eval(s, s.formulas[f].program, p, mut stack)
+                let v = eval(s, s.formulas[f].program, p, mut stack, mut found)
+                if s.formulas[f].program.roves {
+                    if found != (s.reaches.get_cloned(f.to_u32()) ?? []) { moved.push((f.to_u32(), found.clone())) }
+                    found.clear()
+                }
                 differs = store_value(mut s, p, v) || s.formulas[f].seed
                 ran += 1
             }
@@ -740,7 +795,36 @@ priv fn reads_itself(s: Book, formula: u32) -> bool {
             _ => {}
         }
     }
+    for a in s.reaches.get_cloned(formula) ?? [] { if a.contains(f) { return true } }
     false
+}
+
+/// Tells the book which of a tab's rows are hidden, and brings the formulas that care up to date.
+pub fn Book.set_unseen(mut s: Book, tab: u32, lines: Vec<Line>) {
+    let hidden: Vec<Line> = []
+    for l in lines { if l.hidden || l.filtered { hidden.push(Line { size: 0.0, ..l }) } }
+    while s.unseen.len() <= tab.to_u64() { s.unseen.push([]) }
+    if s.unseen[tab.to_u64()] == hidden { return }
+    s.unseen[tab.to_u64()] = hidden
+    let due: Vec<Pos> = []
+    for i in 1..s.formulas.len() {
+        let p = s.formulas[i].pos
+        if s.formulas[i].program.sees_rows && read_cell(s, p).formula.to_u64() == i { due.push(p) }
+    }
+    if !due.is_empty() { let _ = s.recalc(due) }
+}
+
+/// Whether a filter hides a row, and whether someone hid it by hand.
+priv fn unseen_row(s: Book, tab: u32, row: u32) -> (bool, bool) {
+    if tab.to_u64() >= s.unseen.len() { return (false, false) }
+    let (lo, hi): (u64, u64) = (0, s.unseen[tab.to_u64()].len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let l = s.unseen[tab.to_u64()][mid]
+        if l.ix == row { return (l.filtered, l.hidden) }
+        if l.ix < row { lo = mid + 1 } else { hi = mid }
+    }
+    (false, false)
 }
 
 /// Recalculates every formula, as after loading a file.
@@ -882,6 +966,8 @@ pub fn Book.reshape(mut s: Book, tab: u32, m: Move) -> Option<Vec<Saved>> {
 priv fn relink_all(mut s: Book) {
     s.edges.truncate(1)
     s.free_edges.clear()
+    s.reaches = Map.new()
+    s.stuck.clear()
     s.blocks = Map.new()
     s.levels.clear()
     for c in 0..s.cols.len() {

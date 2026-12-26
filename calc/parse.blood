@@ -34,7 +34,7 @@ pub enum Func {
     Vdb, IsPmt, CumIPmt, CumPrinc, Mirr, Xnpv, Xirr, Disc, IntRate, PriceDisc
     Received, Days360, YearFrac, TimeValue, TypeOf, ErrorType, NumberValue, Dec2Bin, Dec2Oct, Dec2Hex
     Bin2Oct, Bin2Hex, Oct2Bin, Oct2Hex, Hex2Bin, Hex2Oct, Base, Roman, Fixed, Dollar
-    Address, Hyperlink
+    Address, Hyperlink, Offset, Indirect, Subtotal, Aggregate, IsFormula, FormulaText
 }
 
 /// A function's name and how many arguments it takes.
@@ -42,7 +42,7 @@ pub struct Signature { pub name: str, pub func: Func, pub min: u32, pub max: u32
 
 priv const MANY: u32 = 255
 
-pub const FUNCTIONS: [Signature; 345] = [
+pub const FUNCTIONS: [Signature; 351] = [
     Signature { name: "SUM", func: .Sum, min: 1, max: MANY },
     Signature { name: "AVERAGE", func: .Average, min: 1, max: MANY },
     Signature { name: "MIN", func: .Min, min: 1, max: MANY },
@@ -388,6 +388,12 @@ pub const FUNCTIONS: [Signature; 345] = [
     Signature { name: "DOLLAR", func: .Dollar, min: 1, max: 2 },
     Signature { name: "ADDRESS", func: .Address, min: 2, max: 5 },
     Signature { name: "HYPERLINK", func: .Hyperlink, min: 1, max: 2 },
+    Signature { name: "OFFSET", func: .Offset, min: 3, max: 5 },
+    Signature { name: "INDIRECT", func: .Indirect, min: 1, max: 2 },
+    Signature { name: "SUBTOTAL", func: .Subtotal, min: 2, max: MANY },
+    Signature { name: "AGGREGATE", func: .Aggregate, min: 3, max: MANY },
+    Signature { name: "ISFORMULA", func: .IsFormula, min: 1, max: 1 },
+    Signature { name: "FORMULATEXT", func: .FormulaText, min: 1, max: 1 },
 ]
 
 @derive(Copy, Eq, Show)
@@ -405,6 +411,10 @@ pub enum Op {
     Missing
     Cell(Pos)
     Area(Area)
+    /// Cells a formula names without reading what is in them, as in `ROW(B7)`.
+    Place(Area)
+    /// The area from one reference to another, when one of them has to be worked out first: `B2:OFFSET(B9,-1,0)`.
+    Span
     Negate
     Percent
     Binary(BinaryOp)
@@ -416,6 +426,10 @@ pub struct Program {
     pub texts: Vec<str> = []
     /// Why the source did not compile.
     pub refused: Option<Error> = .None
+    /// Which cells it reads is only known once it runs.
+    pub roves: bool = false
+    /// Its result depends on which rows are hidden.
+    pub sees_rows: bool = false
 }
 
 priv const NO_TAB: u32 = 0xffff_ffff
@@ -551,8 +565,25 @@ priv fn parse_primary(mut p: Parser) fails { Error } {
         parse_error(mut p)?
     } else if is_letter(b) || b == '$' || b == '\'' || b >= 128 {
         parse_name(mut p)?
+        if peek(mut p) == ':' {
+            p.at += 1
+            as_place(mut p.out.ops, p.out.ops.len() - 1)
+            parse_primary(mut p)?
+            as_place(mut p.out.ops, p.out.ops.len() - 1)
+            p.out.ops.push(.Span)
+            p.out.roves = true
+        }
     } else {
         fail .Syntax
+    }
+}
+
+/// Makes a step that reads cells one that only names them.
+priv fn as_place(mut ops: Vec<Op>, i: u64) {
+    match ops[i] {
+        .Cell(c) => ops[i] = .Place(Area.of(c, c))
+        .Area(a) => ops[i] = .Place(a)
+        _ => {}
     }
 }
 
@@ -611,8 +642,9 @@ priv fn parse_name(mut p: Parser) fails { Error } {
     }
     if scan_ref(p.s, p.at, true) is .Some(a) {
         let ranged = a.end < p.s.len() && p.s[a.end] == ':'
-        if ranged {
-            let .Some(b) = scan_ref(p.s, a.end + 1, true) else { fail .Syntax }
+        let to: Option<RefToken> = if ranged { scan_ref(p.s, a.end + 1, true) } else { .None }
+        if ranged && to.is_none() && a.row.is_none() { fail .Syntax }
+        if to is .Some(b) {
             if a.row.is_some() != b.row.is_some() { fail .Syntax }
             p.at = b.end
             let last = (MAX_ROWS - 1).to_u32()
@@ -639,6 +671,8 @@ priv fn parse_name(mut p: Parser) fails { Error } {
     }
     p.at += 1
     let argc: u32 = 0
+    let start = p.out.ops.len()
+    let first_end = start
     if peek(mut p) == ')' {
         p.at += 1
     } else {
@@ -655,6 +689,7 @@ priv fn parse_name(mut p: Parser) fails { Error } {
                 }
             }
             argc += 1
+            if argc == 1 { first_end = p.out.ops.len() }
             let next = peek(mut p)
             p.at += 1
             if next == ')' { break }
@@ -664,6 +699,9 @@ priv fn parse_name(mut p: Parser) fails { Error } {
     for f in FUNCTIONS {
         if f.name == name {
             if argc < f.min || argc > f.max { fail .Syntax }
+            if first_end == start + 1 && (f.func is .Row | .Column | .Rows | .Columns | .Offset) { as_place(mut p.out.ops, start) }
+            if f.func is .Offset | .Indirect { p.out.roves = true }
+            if f.func is .Subtotal | .Aggregate { p.out.sees_rows = true }
             p.out.ops.push(.Call { func: f.func, argc })
             return
         }

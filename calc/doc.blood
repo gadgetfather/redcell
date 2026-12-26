@@ -69,6 +69,7 @@ pub fn Doc.layout(d: Doc, tab: u32) -> Sheet { d.sheets[tab.to_u64()].clone() }
 pub fn Doc.load_sheet(mut d: Doc, tab: u32, sheet: Sheet) {
     while d.sheets.len() <= tab.to_u64() { d.sheets.push(Sheet {}) }
     d.sheets[tab.to_u64()] = sheet.clone()
+    tell_rows(mut d, tab)
 }
 
 /// The style slot a cell shows: its own, or its column's.
@@ -239,6 +240,9 @@ priv fn moved_areas(areas: Vec<Area>, m: Move) -> Vec<Area> {
     out
 }
 
+/// Lets the book know which rows of a tab are hidden.
+priv fn tell_rows(mut d: Doc, tab: u32) { d.book.set_unseen(tab, d.sheets[tab.to_u64()].rows.lines()) }
+
 /// Applies a step and answers the one that reverses it, or nothing if it cannot be done.
 priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
     match step {
@@ -250,6 +254,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
         }
         .Layout { tab, sheet } => {
             let old = std.mem.replace(mut d.sheets[tab.to_u64()], sheet.clone())
+            tell_rows(mut d, tab)
             .Some(.Layout { tab, sheet: old })
         }
         .Shape { tab, move_by, cells, sheets } => {
@@ -266,6 +271,7 @@ priv fn turn(mut d: Doc, step: Step) -> Option<Step> {
                     if t != tab { old.push((t, was)) }
                 }
             }
+            tell_rows(mut d, tab)
             put_cells(mut d, cells)
             .Some(.Shape { tab, move_by: opposite(move_by), cells: lost, sheets: old })
         }

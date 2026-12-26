@@ -1,8 +1,9 @@
 /// Runs compiled formulas and holds the function library.
 namespace calc
 
-/// Runs a program for the cell at `at`. `stack` is scratch space, reused between formulas.
-priv fn eval(s: Book, program: Program, at: Pos, mut stack: Vec<Value>) -> Value {
+/// Runs a program for the cell at `at`. `stack` is scratch space, reused between formulas. `found`
+/// gets the areas that only turned up while it ran.
+priv fn eval(s: Book, program: Program, at: Pos, mut stack: Vec<Value>, mut found: Vec<Area>) -> Value {
     stack.clear()
     for step in 0..program.ops.len() {
         match program.ops[step] {
@@ -12,7 +13,18 @@ priv fn eval(s: Book, program: Program, at: Pos, mut stack: Vec<Value>) -> Value
             .Err(e) => stack.push(.Err(e))
             .Missing => stack.push(.Empty)
             .Cell(p) => stack.push(s.value(p))
-            .Area(a) => stack.push(.Area(a))
+            .Area(a) | .Place(a) => stack.push(.Area(a))
+            .Span => {
+                let y = pop(mut stack)
+                let x = pop(mut stack)
+                let v: Value = match (x, y) {
+                    (.Err(e), _) | (_, .Err(e)) => .Err(e)
+                    (.Area(a), .Area(b)) => if a.tab() == b.tab() { .Area(a.union(b)) } else { .Err(.Value) }
+                    _ => .Err(.Value)
+                }
+                if v is .Area(a) { found.push(a) }
+                stack.push(v)
+            }
             .Negate => {
                 let v = pop(mut stack)
                 stack.push(settle(try scale(s, v, -1.0)))
@@ -30,6 +42,7 @@ priv fn eval(s: Book, program: Program, at: Pos, mut stack: Vec<Value>) -> Value
                 let from = stack.len() - argc.to_u64()
                 let v = settle(try call(s, func, stack.view_of()[from..], at, step))
                 stack.truncate(from)
+                if v is .Area(a) && (func is .Offset | .Indirect) { found.push(a) }
                 stack.push(v)
             }
         }
@@ -657,7 +670,9 @@ priv fn call(s: Book, func: Func, args: [Value], at: Pos, step: u64) -> Value fa
                 let col = if j == 0 { (a.c0, a.c1) } else { (a.c0 + (j - 1).to_u32(), a.c0 + (j - 1).to_u32()) }
                 return .Area(Area { r0: row.0, r1: row.1, c0: col.0, c1: col.1 })
             }
-            s.value(Pos.new(a.r0 + (i - 1).to_u32(), a.c0 + (j - 1).to_u32()))
+            // The cell and not its value, so INDEX can be one end of a range.
+            let p = Pos.new(a.r0 + (i - 1).to_u32(), a.c0 + (j - 1).to_u32())
+            .Area(Area.of(p, p))
         }
         .Row => .Num((if n == 0 { at.row } else { need_area(args[0])?.r0 }).to_f64() + 1.0)
         .Column => .Num((if n == 0 { at.local_col() } else { need_area(args[0])?.c0 % MAX_COLS.to_u32() }).to_f64() + 1.0)

@@ -16,7 +16,7 @@
 
 ## Later
 
-- Array formulas, `OFFSET`, `INDIRECT` and `SUBTOTAL`
+- Formulas that fill several cells, such as `FILTER`, `SORT` and `UNIQUE`
 - Arabic, Hebrew, Hindi and other joined scripts in PDFs
 - Live collaboration
 - Macros

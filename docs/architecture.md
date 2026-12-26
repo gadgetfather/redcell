@@ -23,6 +23,8 @@ test and safe to run on files from strangers.
    `A1`, `2`, `*`, `1`, `+`. Running a flat list of steps is faster than walking a tree.
 3. **Its inputs are recorded** in the dependency index, described below.
 4. **It runs** in `eval` (`calc/eval.blood`). The function library is there, in `calc/more.blood` and in `calc/extra.blood`.
+   `OFFSET` and `INDIRECT` (`calc/reach.blood`) only know which cells they read once they have run. The
+   book notes those cells in the index, and runs the formula again if they are not the ones it noted before.
 
 ## Storage
 
