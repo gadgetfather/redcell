@@ -143,6 +143,8 @@ priv fn read_table(d: Doc, c: Chart) -> Table {
             out.along.push(if d.book.value(p) is .Num(x) && x.is_finite() { .Some(x) } else { .None })
         } else { out.labels.push("${k + 1}"); out.along.push(.Some((k + 1).to_f64())) }
     }
+    // Dots over words stand one after another.
+    if !out.along.any({ x => x.is_some() }) { for i in 0..out.along.len() { out.along[i] = .Some((i + 1).to_f64()) } }
     out.style = d.style(lead.first())
     out
 }
@@ -193,10 +195,23 @@ pub fn Doc.plot(d: Doc, c: Chart, w: f32, h: f32) -> Vec<Shape> {
     out
 }
 
+/// How many rows a legend takes. An empty name takes no room.
+priv fn legend_rows(names: Vec<str>, width: f32) -> u64 {
+    let (rows, used) = (1u64, 0.0f32)
+    for name in names {
+        if name.is_empty() { continue }
+        let w = rough_width(cut(name, LABEL, 140.0), LABEL) + 26.0
+        if used + w > width && used > 0.0 { rows += 1; used = 0.0 }
+        used += w
+    }
+    rows
+}
+
 /// Names under the chart, in at most this many rows. Answers where the plot has to end.
 priv fn draw_legend(mut out: Vec<Shape>, names: Vec<str>, left: f32, right: f32, bottom: f32, most: u64) -> f32 {
     let rows: Vec<(f32, Vec<(u64, str, f32)>)> = [(0.0, [])]
     for i in 0..std.num.min(names.len(), 24) {
+        if names[i].is_empty() { continue }
         let text = cut(names[i], LABEL, 140.0)
         let w = rough_width(text, LABEL) + 26.0
         let last = rows.len() - 1
@@ -409,7 +424,15 @@ priv fn draw_pie(mut out: Vec<Shape>, t: Table, left: f32, right: f32, top: f32,
     if narrow {
         let names: Vec<str> = []
         for i in 0..slices.len() { names.push("${cut(slices[i].0, LABEL, 90.0)} ${shares[i]}") }
-        floor = draw_legend(mut out, names, left, right, bottom, std.num.max(((bottom - top) / 28.0).to_u64(), 1))
+        // Without room for all of them, the largest slices keep their names.
+        let most = std.num.max(((bottom - top) / 28.0).to_u64(), 1)
+        while legend_rows(names, right - left) > most {
+            let least = names.len()
+            for i in 0..names.len() { if !names[i].is_empty() && (least == names.len() || slices[i].1 <= slices[least].1) { least = i } }
+            if least == names.len() { break }
+            names[least] = ""
+        }
+        floor = draw_legend(mut out, names, left, right, bottom, most)
     }
     let key = if narrow { -16.0f32 } else { std.num.min((right - left) * 0.42, 190.0) }
     let radius = std.num.min((right - left - key - 16.0) / 2.0, (floor - top) / 2.0 - 4.0)
@@ -453,10 +476,17 @@ pub fn Doc.new_chart(d: Doc, area: Area, kind: ChartKind) -> Chart {
     let s = d.layout(a.tab())
     let id: u32 = 1
     for c in s.charts { id = std.num.max(id, c.id + 1) }
-    Chart {
+    let new = Chart {
         id
         x: s.cols.start(right.first().local_col() + right.cols().to_u32()) + 24.0
-        y: s.rows.start(a.r0) + 24.0 + (s.charts.len() * 24).to_f64()
+        y: s.rows.start(a.r0) + 24.0
         ..d.chart_of(a, kind)
     }
+    // Below any charts that are there already. Each one is passed once at most.
+    for _ in 0..s.charts.len() {
+        for c in s.charts {
+            if c.x < new.x + new.w && new.x < c.x + c.w && c.y < new.y + new.h && new.y < c.y + c.h { new.y = c.y + c.h + 16.0 }
+        }
+    }
+    new
 }

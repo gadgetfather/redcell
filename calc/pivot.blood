@@ -54,6 +54,8 @@ priv fn pivot_cells(d: Doc, p: Pivot, tab: u32, bold: u32) -> Vec<Saved> {
     let seen_cols: Set<str> = Set.new()
     let cells: Map<str, Tally> = Map.new()
     for r in a.r0 + 1..a.r1 + 1 {
+        // An empty line at the end of a table is not a record.
+        if used_places(d, Area { r0: r, r1: r, ..a }).all({ q => d.book.is_blank(q) }) { continue }
         let g = group(d, r, a.c0, p.rows)
         let h = group(d, r, a.c0, p.cols)
         let v = d.book.value(Pos.new(r, a.c0 + p.value))
