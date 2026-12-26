@@ -48,7 +48,7 @@ Everyday things that people coming from Apple Numbers would miss first, in build
 - [x] Chart axis names, gridlines, value labels, colors and legend
 - [x] More print settings: margins, scale, headers and footers
 - [x] Links that open
-- [ ] Find in the whole document
+- [x] Find in the whole document
 
 ## After that
 

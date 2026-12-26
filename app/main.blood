@@ -160,6 +160,7 @@ fn pose(mut s: State, name: str) {
         s.more = [calc.Area.of(calc.Pos.on(s.tab, 1, 0), calc.Pos.on(s.tab, 2, 1)), calc.Area.of(calc.Pos.on(s.tab, 8, 0), calc.Pos.on(s.tab, 8, (calc.MAX_COLS - 1).to_u32()))]
         return
     }
+    if name.starts_with("Find ") { s.panel = .Find; s.find.text = name[5..name.len()].clone(); refresh_hits(mut s); return }
     if name == "Linked" { let p = calc.Pos.on(s.tab, 3, 1); s.select(p, p); return }
     if name.starts_with("Zoom") { s.doc.set_zoom(s.tab, (std.num.parse_u64(name[4..name.len()].clone()) ?? 100).to_u32()); return }
     let menus: [(str, MenuKind); 11] = [

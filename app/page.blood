@@ -20,18 +20,17 @@ fn fill_page_form(mut s: State) {
     let one = unit(s).0
     let list: Vec<str> = []
     for x in [m.top, m.right, m.bottom, m.left] { let t: str = ""; calc.push_general(mut t, (x.to_f64() / one * 100.0).round() / 100.0); list.push(t) }
-    s.form = Form { edges: list, at: .Some(calc.Pos.on(s.tab, 0, 0)), seen: s.doc.edits(), a: if page.scale is .Some(x) { "$x%" } else { "" } }
+    s.form = Form { edges: list, at: .Some(calc.Pos.on(s.tab, 0, 0)), seen: s.doc.rev, a: if page.scale is .Some(x) { "$x%" } else { "" } }
 }
 
 /// Changes the page while someone types. All of it is one edit, until they do something else.
 priv fn type_page(mut s: State, page: calc.PageSetup) {
     if page == s.sheet().page { return }
-    let before = s.doc.edits()
-    let on = s.typed_at == before
+    let before = s.doc.rev
     set_page(mut s, page)
-    if s.doc.edits() == before { return }
-    if on { s.doc.join(2) }
-    s.typed_at = s.doc.edits()
+    if s.doc.rev == before { return }
+    if s.typed_at == before { s.doc.join(2) }
+    s.typed_at = s.doc.rev
     s.form.seen = s.typed_at
 }
 

@@ -116,7 +116,7 @@ pub enum Msg {
     FindNext
     ReplaceOne
     ReplaceAll
-    FindCase
+    FindCase, FindWhole, FindFormulas, FindHere(bool), FindBack
     HideNote
     ChartTitle(str)
     ChartTitled
@@ -189,6 +189,11 @@ pub struct State {
     /// What the open panel holds so far.
     pub form: Form = Form {}
     pub find: calc.Query = calc.Query { text: "" }
+    /// Look on the open sheet only.
+    pub find_here: bool = false
+    /// The cells that match, and what they were found for.
+    pub hits: Vec<calc.Pos> = []
+    pub hits_for: Option<(calc.Query, bool, u32, u64)> = .None
     pub with: str = ""
     pub note: str = ""
     pub path: Option<str> = .None
@@ -256,7 +261,7 @@ fn State.select_area(mut s: State, a: calc.Area) {
 fn State.sync_field(mut s: State) {
     if s.is_editing() { return }
     if s.panel is .Comment | .Link && s.form.at != .Some(s.cursor) { open_form(mut s) }
-    if s.panel is .Page && (s.form.seen != s.doc.edits() || s.form.at != .Some(calc.Pos.on(s.tab, 0, 0))) { fill_page_form(mut s) }
+    if s.panel is .Page && (s.form.seen != s.doc.rev || s.form.at != .Some(calc.Pos.on(s.tab, 0, 0))) { fill_page_form(mut s) }
     let text = s.doc.edit_text(s.cursor)
     if s.field.value != text { s.field.set(text) }
 }
@@ -448,6 +453,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         return
     }
     apply(mut s, move msg, mut cmds)
+    // The list of matches is always for the words and the document as they are now.
+    if s.panel is .Find { refresh_hits(mut s) }
 }
 
 priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -536,14 +543,20 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindText(t) => s.find.text = t
         .WithText(t) => s.with = t
         .FindCase => s.find.match_case = !s.find.match_case
-        .FindNext => find_next(mut s)
+        .FindWhole => s.find.whole_cell = !s.find.whole_cell
+        .FindFormulas => s.find.formulas = !s.find.formulas
+        .FindHere(on) => s.find_here = on
+        .FindNext => find_next(mut s, false)
+        .FindBack => find_next(mut s, true)
         .ReplaceOne => {
             let hit = s.doc.find(calc.Area.of(s.cursor, s.cursor), s.find)
             if !hit.is_empty() { let _ = s.doc.replace(hit, s.find, s.with) }
-            find_next(mut s)
+            find_next(mut s, false)
         }
         .ReplaceAll => {
-            let n = s.doc.replace(s.doc.find(calc.Area.all(s.tab), s.find), s.find, s.with)
+            refresh_hits(mut s)
+            let hits = s.hits.clone()
+            let n = s.doc.replace(hits, s.find, s.with)
             s.note = "Replaced in $n ${if n == 1 { "cell" } else { "cells" }}."
             s.sync_field()
         }
@@ -625,17 +638,32 @@ priv fn parse_area(s: State, text: str) -> Option<calc.Area> {
     .Some(calc.Area.of(calc.Pos.on(s.tab, a.row, a.col), calc.Pos.on(s.tab, b.row, b.col)))
 }
 
-fn find_next(mut s: State) {
-    let hits = s.doc.find(calc.Area.all(s.tab), s.find)
-    if hits.is_empty() { s.note = "Nothing matches \"${s.find.text}\"."; return }
-    let to = hits[0]
-    for p in hits {
-        if p.row > s.cursor.row || (p.row == s.cursor.row && p.col > s.cursor.col) { to = p; break }
-    }
+/// Finds what the panel asks for again, if the words or the document changed since.
+fn refresh_hits(mut s: State) {
+    let key = (s.find.clone(), s.find_here, if s.find_here { s.tab } else { 0 }, s.doc.rev)
+    if s.hits_for == .Some(key.clone()) { return }
+    s.hits = if s.find_here { s.doc.find(calc.Area.all(s.tab), s.find) } else { s.doc.find_everywhere(s.find) }
+    s.hits_for = .Some(key)
+}
+
+/// Goes to the next match after the active cell, or to the one before it, and around at the end.
+fn find_next(mut s: State, back: bool) {
+    refresh_hits(mut s)
+    let n = s.hits.len()
+    if n == 0 { s.note = "Nothing matches \"${s.find.text}\"."; return }
+    // Matches come in the order of the tabs, so what is before the active cell comes first.
+    let tabs = s.doc.visible_tabs()
+    let here = place_rank(tabs, s.cursor)
+    let before = s.hits.count({ p => place_rank(tabs, p) < here })
+    let on = before < n && s.hits[before] == s.cursor
+    let to = s.hits[if back { (before + n - 1) % n } else { (if on { before + 1 } else { before }) % n }]
     s.note = ""
+    if to.tab() != s.tab { go_to_tab(mut s, to.tab()) }
     s.select(to, to)
     s.reveal(to)
 }
+
+priv fn place_rank(tabs: Vec<u32>, p: calc.Pos) -> (u64, u32, u32) { (tabs.index_of(p.tab()) ?? 0, p.row, p.local_col()) }
 
 fn paste(mut s: State, text: str, what: calc.Paste) {
     // Our own copy still matches the clipboard, so paste it with formulas and styles.

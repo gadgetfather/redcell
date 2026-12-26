@@ -80,7 +80,7 @@ cells, the others have a `filledBy` with the name of that cell.
 | `sort` | `range`, `by` (a column, or a list of `{"column", "descending"}`) | `header` `descending` |
 | `filter` | `range` | `show` or `hide`: `{"Column": ["text"]}`; `rules`: a list of `{"column", "when"}` with what `highlight` takes; `match`: `all` or `any` |
 | `clearFilter` | | |
-| `replace` | `find`, `with` | `range` `matchCase` `wholeCell` `formulas` |
+| `replace` | `find`, `with` | `range` `everySheet` `matchCase` `wholeCell` `formulas` |
 | `freeze` | | `rows` `columns` |
 | `comment` | `cell`, `text` (empty takes it away) | `author` |
 | `link` | `cell`, `to`: a web or mail address or cells such as `Sheet2!A1`, empty to remove | `text` (what the cell says) |

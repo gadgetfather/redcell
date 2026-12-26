@@ -30,6 +30,7 @@ fn State.show_doc(mut s: State, move d: calc.Doc, path: Option<str>) {
     s = State { doc: move d, keeper: move keeper, own: s.own.clone(), recent: s.recent.clone(), coming: s.coming.clone(), path: path.clone(), look: s.look, dark: s.dark, paper: s.paper, still: s.still, grid_w: s.grid_w, grid_h: s.grid_h }
     s.doc.tick(now)
     s.tab = s.doc.visible_tabs()[0]
+    s.hits_for = .None
     let first = calc.Pos.on(s.tab, 0, 0)
     s.select(first, first)
     let _ = s.doc.refresh_pivot(s.tab)
@@ -82,6 +83,7 @@ fn follow_file(mut s: State) -> bool needs { std.sys.Fs } {
     s.seen = seen
     if s.doc.visible_tabs().contains(old.2) {
         s.tab = old.2
+        s.hits_for = .None
         s.select(old.0, old.0)
         s.area = old.1
         s.scroll_x = view.0

@@ -210,6 +210,10 @@ test "a chart's panel" {
     // Typing a name is one edit, and the end of the axis is another.
     let _ = h.s.doc.undo()
     assert h.s.sheet().charts[0].value_name == "Money" && h.s.sheet().charts[0].high.is_none()
+    // Typing after an undo doesn't become part of what came before it.
+    h.form(.ChartHigh("300"))
+    let _ = h.s.doc.undo()
+    assert h.s.sheet().charts[0].value_name == "Money" && h.s.sheet().charts[0].high.is_none()
     let _ = h.s.doc.undo()
     assert h.s.sheet().charts[0] == before
     h.form(.ChartStack(2)); h.form(.ChartNumbers); h.form(.ChartGrid); h.form(.ChartLegend(.Right))

@@ -27,6 +27,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Charts with axis names, gridlines you can turn off, values written on them, colors of your own, a legend where you want it, 100% stacking and set axis ends. Excel and LibreOffice files keep them.
 - Page setup with margins, a size in percent, headers and footers with page numbers and dates, and printing only some cells, from the File menu. Excel, LibreOffice and old Excel files bring theirs along.
 - Links on cells, to web pages, mail addresses and other cells, with ⌘K. A button beside the cell shows where a link leads and opens it. Files of Excel, LibreOffice and Numbers bring theirs along.
+- Find and replace on every sheet at once, with a list of the cells it finds.
 - Filters with rules, such as cost over 100 or a date in this month, matching all or any, kept in Excel files.
 - Sorting by several columns, from the Data menu.
 - Sorting from the menu on a filtered column, and Insert and Data menus on the toolbar.

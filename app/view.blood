@@ -540,12 +540,34 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
 priv fn draw_find_panel(s: State, mut v: ui.View<Msg>, c: Colors) {
     v.field("find", "Find", s.find.text, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.find.text) }, { move t => .FindText(t) })
     v.on_key(.Enter, ui.Mods {}, .FindNext)
+    v.on_key(.Enter, ui.Mods { shift: true }, .FindBack)
     v.field("with", "Replace with", s.with, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: field_style(mut v, c, s.with) }, { move t => .WithText(t) })
+    let several = s.doc.visible_tabs().len() > 1
+    if several { choices(mut v, c, "where", 2, [Pick { label: "Every sheet", on: !s.find_here, msg: .FindHere(false) }, Pick { label: "This sheet", on: s.find_here, msg: .FindHere(true) }]) }
     tick(mut v, c, "case", "Match case", s.find.match_case, .FindCase)
+    tick(mut v, c, "whole", "Whole cell only", s.find.whole_cell, .FindWhole)
+    tick(mut v, c, "formulas", "Look in formulas", s.find.formulas, .FindFormulas)
     let st = ui.kit.ButtonStyle { fill: true }
+    let plain = ui.kit.ButtonStyle { kind: .Secondary, fill: true }
     ui.kit.button(mut v, "next", "Find next", st, theme_of(s.dark), .FindNext)
-    ui.kit.button(mut v, "one", "Replace", st, theme_of(s.dark), .ReplaceOne)
-    ui.kit.button(mut v, "all", "Replace all", st, theme_of(s.dark), .ReplaceAll)
+    ui.kit.button(mut v, "back", "Find previous", plain, theme_of(s.dark), .FindBack)
+    ui.kit.button(mut v, "one", "Replace", plain, theme_of(s.dark), .ReplaceOne)
+    ui.kit.button(mut v, "all", if several && !s.find_here { "Replace on every sheet" } else { "Replace all" }, plain, theme_of(s.dark), .ReplaceAll)
+    if s.find.text.is_empty() { return }
+    let n = s.hits.len()
+    section(mut v, c, if n == 0 { "Nothing found" } else if n == 1 { "1 cell" } else { "$n cells" })
+    for i in 0..std.num.min(n, 100) {
+        let p = s.hits[i]
+        let on = p == s.cursor
+        let st = v.style(ui.Style { bg: .Some(c.page), border_w: 1.0, border: .Some(if on { c.accent } else { c.edge }), radius: 6.0, hover_bg: .Some(c.hover) })
+        let text = if s.find.formulas { s.doc.book.content(p).input() } else { s.doc.shown(p) }
+        v.col_at("hit", i, ui.Box { w: .Fill, h: .Fixed(40.0), justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Form(.Show(calc.Area.of(p, p))))
+            v.text_box("text", calc.cut(text.replace("\n", " "), 12.5, PANEL_W - 60.0), .Fill, .Fixed(17.0), v.style(ui.Style { font: ui.Font.sized(12.5, 0) }))
+            v.text_box("where", calc.cut(if several { "${s.doc.book.tab_name(p.tab())}, ${p.name()}" } else { p.name() }, 11.5, PANEL_W - 60.0), .Fill, .Fixed(15.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(11.5, 0) }))
+        }
+    }
+    if n > 100 { v.text_box("more", "and ${n - 100} more", .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(c.muted), font: ui.Font.sized(12.5, 0) })) }
 }
 
 /// An empty field shows what belongs in it, in a quieter colour.

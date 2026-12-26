@@ -50,11 +50,11 @@ fn change_chart(mut s: State, f: |calc.Chart| -> calc.Chart) {
 
 /// Changes the picked chart while someone types. All of it is one edit, until they do something else.
 fn type_chart(mut s: State, f: |calc.Chart| -> calc.Chart) {
-    let on = s.typed_at == s.doc.edits()
-    let before = s.doc.edits()
+    let before = s.doc.rev
     change_chart(mut s, f)
-    if on && s.doc.edits() > before { s.doc.join(2) }
-    if s.doc.edits() > before { s.typed_at = s.doc.edits() }
+    if s.doc.rev == before { return }
+    if s.typed_at == before { s.doc.join(2) }
+    s.typed_at = s.doc.rev
 }
 
 /// An end of the value axis as someone types it. Empty leaves it to the numbers.

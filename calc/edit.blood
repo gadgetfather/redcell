@@ -615,6 +615,13 @@ pub fn Doc.find(d: Doc, area: Area, q: Query) -> Vec<Pos> {
     out
 }
 
+/// The matching cells of every sheet that shows, sheet by sheet in the order of their tabs.
+pub fn Doc.find_everywhere(d: Doc, q: Query) -> Vec<Pos> {
+    let out: Vec<Pos> = []
+    for tab in d.visible_tabs() { out.append_copy(d.find(Area.all(tab), q)) }
+    out
+}
+
 priv fn replaced(text: str, q: Query, with: str) -> str {
     if q.whole_cell { return with.clone() }
     if q.match_case { return text.replace(q.text, with) }
@@ -637,8 +644,23 @@ priv fn replaced(text: str, q: Query, with: str) -> str {
     out
 }
 
-/// Replaces a text in the contents of these cells. Answers how many changed.
+/// Replaces a text in the contents of these cells, which may be on several sheets. Answers how many changed.
 pub fn Doc.replace(mut d: Doc, places: Vec<Pos>, q: Query, with: str) -> u64 {
+    let (n, edits): (u64, u64) = (0, 0)
+    let i: u64 = 0
+    while i < places.len() {
+        let one: Vec<Pos> = []
+        let tab = places[i].tab()
+        while i < places.len() && places[i].tab() == tab { one.push(places[i]); i += 1 }
+        let done = replace_on(mut d, one, q, with)
+        n += done
+        if done > 0 { edits += 1 }
+    }
+    if edits > 1 { d.join(edits) }
+    n
+}
+
+priv fn replace_on(mut d: Doc, places: Vec<Pos>, q: Query, with: str) -> u64 {
     let cells: Vec<Saved> = []
     if q.text.is_empty() || places.is_empty() { return 0 }
     let area = Area.of(places[0], places[0])
