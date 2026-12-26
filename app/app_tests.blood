@@ -1,0 +1,133 @@
+/// Drives the real window, with no screen: presses, drags and keys go in, and the sheet is checked.
+namespace redcell
+
+struct Hand { s: State, w: ui.Scene<Msg>, sh: ui.FakeShell }
+
+fn act_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { update(mut s, move msg, mut cmds); move cmds }
+
+fn Hand.new(cells: Vec<(str, str)>) -> Hand {
+    let s = State {}
+    for c in cells { let _ = s.doc.type_in(at(c.0), c.1) }
+    s.sync_field()
+    let h = Hand { s, w: ui.Scene.open<Msg>(1024, 1000.0, 700.0), sh: ui.FakeShell {} }
+    h.show()
+    h.send(.Focus { id: grid_id() })
+    h
+}
+
+fn Hand.show(mut h: Hand) { let _ = h.w.step_with(h.s, mut h.sh, ui.OutlineText {}, draw) }
+
+fn Hand.send(mut h: Hand, ev: ui.Input) { h.w.input_with(mut h.s, ev, draw, act_on); h.show() }
+
+fn Hand.key(mut h: Hand, key: ui.KeyIn) { h.send(.Key { key }) }
+fn Hand.cmd(mut h: Hand, ch: u32) { h.send(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }) }
+fn Hand.text(mut h: Hand, t: str) { h.send(.Commit { text: t.clone() }) }
+
+/// The middle of a cell, in the window.
+fn Hand.place(h: Hand, name: str) -> (f32, f32) {
+    let r = h.s.rect_of(calc.Area.of(at(name), at(name)))
+    let g = h.w.rect_of(grid_id()) ?? ui.Rect.zero()
+    (g.x + r.x + r.w / 2.0, g.y + r.y + r.h / 2.0)
+}
+
+fn Hand.click(mut h: Hand, name: str) { let (x, y) = h.place(name); h.send(.Down { x, y }); h.send(.Up { x, y }) }
+
+fn Hand.drag(mut h: Hand, a: (f32, f32), b: (f32, f32)) {
+    h.send(.Down { x: a.0, y: a.1 })
+    h.send(.Move { x: b.0, y: b.1 })
+    h.send(.Up { x: b.0, y: b.1 })
+}
+
+fn at(name: str) -> calc.Pos { calc.parse_pos(name) ?? calc.Pos.new(0, 0) }
+fn Hand.shown(h: Hand, name: str) -> str { h.s.doc.shown(at(name)) }
+
+test "typing into cells" {
+    let h = Hand.new([])
+    h.click("B2")
+    h.text("4")
+    h.key(.Enter)
+    assert h.s.cursor == at("B3")
+    h.text("=B2*10")
+    h.key(.Tab)
+    assert h.shown("B2") == "4" && h.shown("B3") == "40" && h.s.cursor == at("C3")
+    h.text("x")
+    h.key(.Escape)
+    assert h.shown("C3") == "" && !h.s.is_editing()
+    h.key(.Up)
+    h.key(.Left)
+    h.key(.Backspace)
+    assert h.shown("B2") == "" && h.shown("B3") == "0"
+    h.cmd('z')
+    assert h.shown("B3") == "40"
+}
+
+test "pointing at cells while typing a formula" {
+    let h = Hand.new([("A1", "2"), ("A2", "3")])
+    h.click("C1")
+    h.text("=SUM(")
+    h.drag(h.place("A1"), h.place("A2"))
+    assert h.s.field.value == "=SUM(A1:A2"
+    h.key(.Enter)
+    assert h.shown("C1") == "5"
+}
+
+test "dragging selects, and the handle fills" {
+    let h = Hand.new([("A1", "1"), ("A2", "2")])
+    h.drag(h.place("A1"), h.place("A2"))
+    assert h.s.area == calc.Area.of(at("A1"), at("A2"))
+    assert h.s.stats.starts_with("Sum 3")
+    let r = h.s.rect_of(h.s.area)
+    let g = h.w.rect_of(grid_id()) ?? ui.Rect.zero()
+    h.drag((g.x + r.right(), g.y + r.bottom()), h.place("A6"))
+    assert h.shown("A6") == "6"
+}
+
+test "sizing a column by its edge" {
+    let h = Hand.new([])
+    let r = h.s.rect_of(calc.Area.of(at("B1"), at("B1")))
+    let g = h.w.rect_of(grid_id()) ?? ui.Rect.zero()
+    h.drag((g.x + r.right() - 1.0, g.y + 10.0), (g.x + r.right() + 49.0, g.y + 10.0))
+    assert h.s.sheet().cols.size(1) == 150.0
+}
+
+test "formula bar edits the active cell" {
+    let h = Hand.new([("A1", "7")])
+    h.click("A1")
+    h.send(.Focus { id: bar_field_id() })
+    h.text("0")
+    h.key(.Enter)
+    assert h.shown("A1") == "70"
+}
+
+test "menus run commands" {
+    let h = Hand.new([("A1", "b"), ("A2", "a")])
+    h.click("A1")
+    let r = h.w.rect_of(ui.key("root").child("page").child("tools").child("Data")) ?? ui.Rect.zero()
+    h.send(.Down { x: r.x + 5.0, y: r.y + 5.0 })
+    h.send(.Up { x: r.x + 5.0, y: r.y + 5.0 })
+    assert h.s.menu.is_some()
+    h.send(.Down { x: r.x + 60.0, y: r.y + 52.0 })
+    h.send(.Up { x: r.x + 60.0, y: r.y + 52.0 })
+    assert h.s.menu.is_none() && h.shown("A1") == "a"
+}
+
+test "tabs" {
+    let h = Hand.new([("A1", "1")])
+    h.cmd('t')
+    assert h.s.doc.book.tabs().len() == 2 && h.s.tab == 1
+    h.text("=")
+    h.key(.Escape)
+    h.cmd('z')
+    assert h.s.tab == 0
+}
+
+test "scrolling far down, and back with the keyboard" {
+    let h = Hand.new([("A1", "1"), ("A500000", "2")])
+    let (x, y) = h.place("C3")
+    h.send(.Wheel { x, y, dy: 2400.0 })
+    assert h.s.row_at(HEAD_H + 1.0) == 100
+    h.send(.Key { key: .Down, mods: ui.Mods { cmd: true } })
+    assert h.s.cursor == at("A500000")
+    h.send(.Key { key: .Home, mods: ui.Mods { cmd: true } })
+    assert h.s.cursor == at("A1") && h.s.scroll_y == 0.0
+}
