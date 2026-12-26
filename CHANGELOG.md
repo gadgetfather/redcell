@@ -24,7 +24,7 @@ Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic V
 - Results follow Excel where they didn't yet: dates in early 1900, `0^0`, rounding with a negative step, numbers joined to text, comparing numbers that differ only past the 15th digit, and texts such as `"5/6/2026"` read as dates the way your Mac writes them.
 - Return moves to the cell below, as in Excel and Numbers, and goes back below the column where Tab began. F2, ⌥Return or a double-click edit a cell.
 - Each sheet stays selected and scrolled where it was left.
-- Changing the text of a cell with several lines keeps its line breaks.
+- Changing the text of a cell with several lines keeps its line breaks, and rows grow when such text is filled in or pasted.
 - `RAND` and its kin pick again with every change.
 
 ## 0.1.0 - 2026-12-26

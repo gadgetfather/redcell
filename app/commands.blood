@@ -209,7 +209,9 @@ priv fn run_here(mut s: State, c: Cmd, mut cmds: ui.Cmds<Msg>) {
             let to = if lines == 1 { a } else if down { calc.Area { r0: a.r0 + 1, ..a } } else { calc.Area { c0: a.c0 + 1, ..a } }
             // Whole columns end where the data does.
             if to.rows() * to.cols() > 2_000_000 { let Some(used) = s.doc.used(calc.Area.all(tab)) else { return }; to = calc.Area { r1: std.num.max(std.num.min(to.r1, used.r1), to.r0), c1: std.num.max(std.num.min(to.c1, used.c1), to.c0), ..to } }
+            let before = s.doc.edits()
             let _ = s.doc.paste(to, s.doc.clip(from, false), .All)
+            grow_after(mut s, to, before)
         }
         .AutoSum => { auto_sum(mut s, mut cmds); return }
         .PutDate | .PutTime => {
@@ -387,6 +389,9 @@ fn grow_rows(mut s: State, a: calc.Area, joined: bool) {
     let sheet = s.doc.fit_rows(s.tab, .Some(a))
     if sheet != s.doc.layout(s.tab) { if s.doc.set_sheet(s.tab, sheet, a) && joined { s.doc.join(2) } }
 }
+
+/// Makes rows tall enough for what was just filled in or pasted, if that changed anything since `before`.
+fn grow_after(mut s: State, a: calc.Area, before: u64) { if s.doc.edits() > before { grow_rows(mut s, a, true) } }
 
 /// Makes columns wide enough for formatted numbers, which would show as `####`. With `all` false, only
 /// columns that still have the normal width. Joins the change with the one before it.

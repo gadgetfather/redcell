@@ -406,6 +406,28 @@ test "Return moves on, and goes back below where Tab began" {
     assert h.shown("A1") == "old"
 }
 
+test "rows grow for text with several lines that is filled in or pasted" {
+    let h = Hand.new([("A1", "one\ntwo"), ("B1", "x")])
+    let tall = calc.ROW_HEIGHT
+    h.click("A2")
+    h.cmd('d')
+    assert h.shown("A2") == "one\ntwo" && h.s.sheet().rows.size(1) > tall
+    h.cmd('z')
+    assert h.shown("A2") == "" && h.s.sheet().rows.size(1) == tall
+    paste(mut h.s, "\"a\nb\"\tc", .All)
+    assert h.shown("A2") == "a\nb" && h.s.sheet().rows.size(1) > tall
+    h.cmd('z')
+    assert h.shown("A2") == "" && h.s.sheet().rows.size(1) == tall
+    h.drag(h.place("A3"), h.place("A5"))
+    h.text("p"); h.chord(.Enter, ui.Mods { opt: true }); h.text("q"); h.chord(.Enter, ui.Mods { ctrl: true })
+    assert h.shown("A5") == "p\nq" && h.s.sheet().rows.size(4) > tall
+    h.cmd('z')
+    assert h.shown("A3") == "" && h.shown("A5") == "" && h.s.sheet().rows.size(4) == tall
+    // Nothing to fill leaves the edit before alone.
+    h.click("D3"); h.cmd('d')
+    assert h.s.sheet().rows.size(2) == tall
+}
+
 test "Excel's keys: fill, sum, dates, whole lines, and the same in every cell" {
     let h = Hand.new([("A1", "2"), ("A2", "3"), ("B1", "=A1*2"), ("D1", "x")])
     let ctrl = ui.Mods { ctrl: true }

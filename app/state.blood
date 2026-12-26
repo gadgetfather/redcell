@@ -537,7 +537,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let before = s.doc.edits()
             if s.finish() {
                 let clip = s.doc.clip(calc.Area.of(s.cursor, s.cursor), false)
-                for a in s.areas() { let all = s.doc.used(a) ?? a; if a.rows() * a.cols() <= 1_000_000 { all = a }; let _ = s.doc.paste(all, clip, .All) }
+                for a in s.areas() { let all = s.doc.used(a) ?? a; if a.rows() * a.cols() <= 1_000_000 { all = a }; let had = s.doc.edits(); let _ = s.doc.paste(all, clip, .All); grow_after(mut s, all, had) }
                 s.doc.join(s.doc.edits() - before)
                 s.sync_field()
                 cmds.focus(grid_id())
@@ -731,6 +731,7 @@ priv fn place_rank(tabs: Vec<u32>, p: calc.Pos) -> (u64, u32, u32) { (tabs.index
 fn paste(mut s: State, text: str, what: calc.Paste) {
     // Our own copy still matches the clipboard, so paste it with formulas and styles.
     let done: Option<calc.Area> = .None
+    let before = s.doc.edits()
     if s.clip is .Some(clip) && clip.text == text.replace("\r\n", "\n") {
         done = s.doc.paste(s.area, clip, what)
         if clip.cut { s.clip = .None }
@@ -738,7 +739,7 @@ fn paste(mut s: State, text: str, what: calc.Paste) {
         if text.is_empty() { return }
         done = s.doc.paste_text(s.area.first(), text)
     }
-    if done is .Some(a) { s.select_area(a) } else { s.note = "There is no room to paste that here." }
+    if done is .Some(a) { grow_after(mut s, a, before); s.select_area(a) } else { s.note = "There is no room to paste that here." }
 }
 
 fn open_filter(mut s: State, p: calc.Pos, x: f32, y: f32) {

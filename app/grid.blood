@@ -414,7 +414,8 @@ priv fn release(mut s: State, e: ui.InputEvent) {
         .MoveCols { by, to } => drop_lines(mut s, to, calc.Area.of(calc.Pos.on(s.tab, 0, by), calc.Pos.on(s.tab, (calc.MAX_ROWS - 1).to_u32(), by)))
         .MoveRows { by, to } => drop_lines(mut s, to, calc.Area.of(calc.Pos.on(s.tab, by, 0), calc.Pos.on(s.tab, by, (calc.MAX_COLS - 1).to_u32())))
         .Fill => {
-            if s.fill_to is .Some(to) && to != s.area && s.doc.fill(s.area, to) { s.select_area(to) }
+            let before = s.doc.edits()
+            if s.fill_to is .Some(to) && to != s.area && s.doc.fill(s.area, to) { grow_after(mut s, to, before); s.select_area(to) }
             s.fill_to = .None
         }
         .SizeCol { col, .. } => {
