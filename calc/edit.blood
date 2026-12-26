@@ -290,7 +290,7 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
         let readers: Vec<Saved> = []
         d.book.each_formula { p, src =>
             if clip.area.contains(p) || target.contains(p) { return }
-            let new = rewrite_relocated(src, p.tab(), moved_by.0, moved_by.1, tab_names(d), false)
+            let new = rewrite_relocated(src, p.tab(), moved_by.0, moved_by.1, d.tab_names(), false)
             if new != src { readers.push(Saved { pos: p, content: .Formula(new), look: d.book.look(p) }) }
         }
         if !readers.is_empty() { steps.push(.Cells(readers)) }
@@ -324,10 +324,11 @@ pub fn Doc.paste(mut d: Doc, at: Area, clip: Clip, what: Paste) -> Option<Area> 
 
 /// Content of a cell that was picked up, or of one that stays, after cells moved.
 priv fn relocated(d: Doc, c: Content, home: u32, by: (Area, Pos), goes: bool) -> Content {
-    if c is .Formula(src) { .Formula(rewrite_relocated(src, home, by.0, by.1, tab_names(d), goes)) } else { c.clone() }
+    if c is .Formula(src) { .Formula(rewrite_relocated(src, home, by.0, by.1, d.tab_names(), goes)) } else { c.clone() }
 }
 
-priv fn tab_names(d: Doc) -> Vec<str> {
+/// Every tab's name by its number, also of tabs that are gone.
+pub fn Doc.tab_names(d: Doc) -> Vec<str> {
     // Formulas know tabs by their slots, also those that are gone.
     let out: Vec<str> = []
     let last: u32 = 0

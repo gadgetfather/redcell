@@ -158,8 +158,6 @@ fn finish(mut d: calc.Doc, p: Pack) {
     for item in p.lost { d.losses.push(if item.1 == 1 { "${item.0}." } else { "${item.0} (${item.1})." }) }
 }
 
-/// Names that stand for cells or a number are put into formulas directly. Others stay, and the
-/// formulas that use them keep their values.
 priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.02 }
 
 /// Whether margins are the ones that Excel or LibreOffice gives every sheet, in inches.
@@ -170,6 +168,8 @@ priv fn usual_margins(n: Node) -> bool {
     false
 }
 
+/// Names that stand for cells or a number are put into formulas directly. Others stay, and the
+/// formulas that use them keep their values.
 priv fn read_names(mut p: Pack, book: Node) {
     for n in book.at("definedNames").kids {
         let name = std.text.lower(n.attr("name"))

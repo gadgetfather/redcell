@@ -1,0 +1,28 @@
+namespace calc
+
+test "errors say what is wrong and where" {
+    let d = Doc.new()
+    let cells: [(str, str, str); 14] = [
+        ("A1", "=SUM(1,2", "A closing bracket is missing.")
+        ("A2", "=SUMM(1,2)", "Did you mean SUM?")
+        ("A3", "=1/B3", "It divides by zero: B3 is empty.")
+        ("A4", "=IF(1)", "IF takes 2 to 3 values, and here it has 1.")
+        ("A5", "=B5*2", "B5 holds text where a number is needed.")
+        ("A6", "=A7+1", "The error comes from A3. It divides by zero: B3 is empty.")
+        ("A7", "=A3", "The error comes from A3.")
+        ("A8", "=A8+1", "It depends on its own result")
+        ("A9", "=SUM(1;2)", "not by semicolons")
+        ("A10", "=1+", "Something is missing at the end.")
+        ("A11", "=\"abc", "A quotation mark is missing")
+        ("A12", "=hello", "Text needs quotation marks.")
+        ("A13", "=1 2 three", "from \u{201C}2 three\u{201D} on.")
+        ("A14", "=MATCH(9,B5:B6,0)", "What it looks for isn't there.")
+    ]
+    let _ = d.type_in(parse_pos("B5") ?? Pos.new(0, 0), "word")
+    for c in cells { let _ = d.type_in(parse_pos(c.0) ?? Pos.new(0, 0), c.1) }
+    for c in cells {
+        let said = d.explain(parse_pos(c.0) ?? Pos.new(0, 0)) ?? "nothing"
+        if !said.contains(c.2) { assert "${c.0}: $said" == c.2 }
+    }
+    assert d.explain(parse_pos("B5") ?? Pos.new(0, 0)).is_none()
+}

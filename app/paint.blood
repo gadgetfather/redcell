@@ -68,6 +68,7 @@ fn draw_grid(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
         draw_charts(s, mut v, c, ui.Rect.new(main.x, main.y, main.w, main.h))
         draw_heads(s, mut v, c, main)
         if !s.is_editing() && !(s.panel is .Comment) && s.menu.is_none() && s.doc.comment_at(s.cursor) is .Some(k) { draw_comment(s, mut v, c, k, w, h) }
+        else if !s.is_editing() && s.menu.is_none() && s.doc.explain(s.cursor) is .Some(why) && s.doc.book.value(s.cursor) is .Err(e) { draw_comment(s, mut v, c, calc.Comment { at: s.cursor, text: why, author: e.text() }, w, h) }
         if s.editing is .Quick | .Full { bar: false } { if s.cursor.tab() == s.tab { draw_editor(s, mut v, c, w) } }
     }
     v.on_input({ move e =>
@@ -302,15 +303,13 @@ priv fn open_cell(s: State, row: u32, col: u32) -> bool {
 }
 
 priv fn draw_selection(s: State, mut v: ui.View<Msg>, c: Colors, p: Pane) {
-    // References in the formula being typed show where they point.
+    // The cells that the formula being typed names, each in a color of its own.
     if s.is_editing() && s.field.value.starts_with("=") {
-        if s.refer is .Some(r) && r.0 < r.1 && r.1 <= s.field.value.len() {
-            let name: str = s.field.value[r.0..r.1].clone()
-            let bare = name.split("!")
-            let parts = bare[bare.len() - 1].split(":")
-            if calc.parse_pos(parts[0]) is .Some(a) && calc.parse_pos(parts[parts.len() - 1]) is .Some(b) {
-                frame(s, mut v, calc.Area.of(calc.Pos.on(s.tab, a.row, a.col), calc.Pos.on(s.tab, b.row, b.col)), p, ui.Color.from_rgb(0x2f6fde, 1.0), true)
-            }
+        let known: Vec<calc.Area> = []
+        for r in calc.named_areas(s.field.value, s.doc.tab_names(), s.cursor.tab()) {
+            if known.contains(r.2) || known.len() >= 40 { continue }
+            known.push(r.2)
+            if r.2.tab() == s.tab { frame(s, mut v, r.2, p, ui.Color.from_rgb(calc.series_ink(known.len() - 1, s.dark), 1.0), true) }
         }
     }
     if s.clip is .Some(k) && k.area.tab() == s.tab { frame(s, mut v, k.area, p, c.muted, false) }

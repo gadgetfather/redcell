@@ -600,8 +600,9 @@ pub fn Book.put(mut s: Book, p: Pos, content: Content) {
 pub fn Book.put_imported(mut s: Book, p: Pos, src: str, value: Value) -> bool {
     s.put(p, .Formula(src.clone()))
     let id = own_formula(read_cell(s, p)).to_u64()
-    let _ = store_value(mut s, p, value.clone())
     let ok = s.formulas[id].program.refused.is_none()
+    // Without a value to keep, the cell says that it has none.
+    let _ = store_value(mut s, p, if value is .Empty && s.formulas[id].program.refused is .Some(e) { .Err(e) } else { value.clone() })
     s.formulas[id].imported = !ok
     ok
 }

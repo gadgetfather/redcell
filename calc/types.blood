@@ -25,6 +25,12 @@ pub fn Error.text(e: Error) -> str {
     }
 }
 
+/// The error with this name, such as `#N/A`.
+pub fn error_named(t: str) -> Option<Error> {
+    for code in 0u32..10 { if error_from(code).text() == t { return .Some(error_from(code)) } }
+    .None
+}
+
 priv fn error_code(e: Error) -> u32 {
     match e {
         .Div0 => 0, .Value => 1, .Ref => 2, .Name => 3

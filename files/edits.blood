@@ -34,7 +34,7 @@ pub fn describe(d: calc.Doc) -> str {
     let errors: Vec<str> = []
     for tab in d.book.tabs() {
         d.book.each_used(calc.Area.all(tab)) { p =>
-            if errors.len() < 100 && d.book.value(p) is .Err(e) { errors.push("${d.area_text(calc.Area.of(p, p), std.u32.MAX)}: ${e.text()}") }
+            if errors.len() < 100 && d.book.value(p) is .Err(e) { errors.push("${d.area_text(calc.Area.of(p, p), std.u32.MAX)}: ${e.text()} ${d.explain(p) ?? ""}") }
         }
     }
     if !errors.is_empty() { o.key("errors"); list(mut o, errors) }
@@ -81,6 +81,7 @@ pub fn read_cells_json(d: calc.Doc, area: calc.Area, full: bool) -> str {
             o.near("value")
             if v is .Err(e) { std.json.push_str(mut o.b, e.text()) } else { write_value(mut o.b, v) }
             if content is .Formula(src) { o.str("formula", src) }
+            if d.explain(p) is .Some(why) { o.str("why", why) }
             if d.comment_at(p) is .Some(c) { o.str("comment", c.text) }
             if from is .Some(q) { o.str("filledBy", q.name()) }
             if shown != plain { o.str("shown", shown) }

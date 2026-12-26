@@ -87,3 +87,13 @@ test "formulas that fill cells keep doing so in every file that can say it" {
         assert again.losses.is_empty()
     }
 }
+
+test "a formula with a mistake still shows its error after a save" {
+    let d = calc.Doc.new()
+    let _ = d.type_in(calc.Pos.new(0, 0), "=SUMM(1)")
+    let _ = d.type_in(calc.Pos.new(1, 0), "=A1")
+    for kind in [Kind.Redcell, .Xlsx] {
+        let back = open(save(d, kind, 0)?, if kind is .Redcell { "a.redcell" } else { "a.xlsx" })?
+        assert back.shown(calc.Pos.new(0, 0)) == "#NAME?" && back.shown(calc.Pos.new(1, 0)) == "#NAME?"
+    }
+}

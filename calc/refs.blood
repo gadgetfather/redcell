@@ -203,7 +203,17 @@ pub struct Scope { pub tabs: Vec<str>, pub home: u32, pub target: u32 }
 
 /// Rewrites the references in a formula's source to follow `m`. Text in quotes is left alone.
 pub fn rewrite(src: str, m: Move, scope: Scope) -> str {
-    rewrite_some(src, scope) { tab, _a, _z => if m is .Copied { .. } || tab == .Some(scope.target) { .Some(Fate { m }) } else { .None } }
+    rewrite_some(src, scope) { tab, _a, _z, _at => if m is .Copied { .. } || tab == .Some(scope.target) { .Some(Fate { m }) } else { .None } }
+}
+
+/// The cells a formula names, each with where its name starts and ends. A name for a tab that isn't there is left out.
+pub fn named_areas(src: str, tabs: Vec<str>, home: u32) -> Vec<(u64, u64, Area)> {
+    let out: Vec<(u64, u64, Area)> = []
+    let _ = rewrite_some(src, Scope { tabs: tabs.clone(), home, target: home }) { tab, a, z, at =>
+        if tab is .Some(t) { out.push((at, z.end, Area.of(Pos.on(t, a.row ?? 0, a.col), Pos.on(t, z.row ?? (MAX_ROWS - 1).to_u32(), z.col)))) }
+        .None
+    }
+    out
 }
 
 /// What becomes of one reference: how it moves, and the tab to name before it. Nothing leaves the
@@ -216,7 +226,7 @@ fn rewrite_relocated(src: str, home: u32, area: Area, to: Pos, tabs: Vec<str>, g
     let (from, new) = (area.tab(), to.tab())
     let c0 = area.first().local_col()
     let c1 = c0 + (area.c1 - area.c0)
-    rewrite_some(src, Scope { tabs: tabs.clone(), home, target: from }) { tab, a, z =>
+    rewrite_some(src, Scope { tabs: tabs.clone(), home, target: from }) { tab, a, z, _at =>
         if tab != .Some(from) { return .None }
         let last = (MAX_ROWS - 1).to_u32()
         let inside = std.num.min(a.row ?? 0, z.row ?? 0) >= area.r0 && std.num.max(a.row ?? last, z.row ?? last) <= area.r1
@@ -227,7 +237,7 @@ fn rewrite_relocated(src: str, home: u32, area: Area, to: Pos, tabs: Vec<str>, g
 }
 
 /// `rewrite` for only the references, from one corner to another on a tab, that `pick` has a fate for.
-priv fn rewrite_some(src: str, scope: Scope, pick: (Option<u32>, RefToken, RefToken) -> Option<Fate>) -> str {
+priv fn rewrite_some(src: str, scope: Scope, pick: (Option<u32>, RefToken, RefToken, u64) -> Option<Fate>) -> str {
     let s = std.bytes.of_str(src)
     let out: str = ""
     let i: u64 = 0
@@ -258,7 +268,7 @@ priv fn rewrite_some(src: str, scope: Scope, pick: (Option<u32>, RefToken, RefTo
             let pair = second is .Some(q) && q.row.is_some() == a.row.is_some()
             if a.row.is_some() || pair {
                 let z = if pair { second ?? a } else { a }
-                let Some(fate) = pick(tab, a, z) else {
+                let Some(fate) = pick(tab, a, z, start) else {
                     i = z.end
                     continue
                 }
@@ -293,7 +303,7 @@ pub fn rewrite_sorted(src: str, area: Area, by: i64, tabs: Vec<str>) -> str {
     let home = area.tab()
     let c0 = area.first().local_col()
     let c1 = c0 + (area.c1 - area.c0)
-    rewrite_some(src, Scope { tabs: tabs.clone(), home, target: home }) { tab, a, z =>
+    rewrite_some(src, Scope { tabs: tabs.clone(), home, target: home }) { tab, a, z, _at =>
         let r0 = std.num.min(a.row ?? 0, z.row ?? 0)
         let r1 = std.num.max(a.row ?? 0, z.row ?? 0)
         let within = a.row.is_some() && tab == .Some(home) && r0 >= area.r0 && r1 <= area.r1

@@ -559,7 +559,7 @@ priv fn read_sheet(mut d: calc.Doc, n: std.json.DocNode, tab: u32, styles: Vec<u
             let value: calc.Content = if x.value.get("value") is .Some(v) { content_of(v) } else { .Empty }
             let src = text(x.value, "formula")
             if src.is_empty() { d.book.put(p, value) } else {
-                let _ = d.book.put_imported(p, if src.starts_with("=") { src.clone() } else { "=$src" }, value_of(value))
+                let _ = d.book.put_imported(p, if src.starts_with("=") { src.clone() } else { "=$src" }, if calc.error_named(text(x.value, "error")) is .Some(e) { .Err(e) } else { value_of(value) })
             }
         }
     }

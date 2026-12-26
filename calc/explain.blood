@@ -1,0 +1,52 @@
+/// Says in plain words why a cell shows an error.
+namespace calc
+
+/// Why a cell shows an error, or nothing if it shows none.
+pub fn Doc.explain(d: Doc, p: Pos) -> Option<str> {
+    let Value.Err(e) = d.book.value(p) else { return .None }
+    let at = d.book.filled_by(p) ?? p
+    let Content.Formula(src) = d.book.content(at) else { return .Some("It was typed in, or came with the file, as an error.") }
+    let tabs = d.tab_names()
+    if e is .Syntax | .Name { if trouble(src, tabs, at.tab()) is .Some(t) { return .Some(t) } }
+    let reads = named_areas(src, tabs, at.tab())
+    // An error passes from cell to cell. The first one is what needs mending.
+    if !(e is .Cycle) {
+        if source_of(d, reads, e) is .Some(q) {
+            let first = q
+            for _i in 0..100 {
+                let Content.Formula(s) = d.book.content(d.book.filled_by(first) ?? first) else { break }
+                let Some(next) = source_of(d, named_areas(s, tabs, first.tab()), e) else { break }
+                first = next
+            }
+            return .Some("The error comes from ${d.area_text(Area.of(first, first), p.tab())}.${if d.explain(first) is .Some(t) { " $t" } else { "" }}")
+        }
+    }
+    .Some(match e {
+        .Div0 => match lone(d, reads, { v => v is .Empty || v == .Num(0.0) }) { .Some(q) => "It divides by zero: ${d.area_text(q, p.tab())} is ${if d.book.is_blank(q.first()) { "empty" } else { "zero" }}.", _ => "It divides by zero, or averages cells without numbers." }
+        .Value => match lone(d, reads, { v => v is .Text(_) }) { .Some(q) => "${d.area_text(q, p.tab())} holds text where a number is needed.", _ => "One of its values is of the wrong kind, such as text where a number is needed." }
+        .Ref => "It refers to cells or a sheet that are gone. Undo, or point it at other cells."
+        .Num => "The result is too large, or no such number exists, like the square root of a negative one."
+        .NotAvailable => "What it looks for isn't there. IFNA or IFERROR can give another answer instead."
+        .Cycle => "It depends on its own result, directly or through other cells."
+        .Spill => "Its results need more cells, and some of them aren't empty or are merged."
+        .Calc => "There are no results to show."
+        .Name => "Redcell doesn't know one of its names."
+        .Syntax => "Redcell can't make sense of this formula."
+    })
+}
+
+/// The first cell a formula reads that shows this error.
+priv fn source_of(d: Doc, reads: Vec<(u64, u64, Area)>, e: Error) -> Option<Pos> {
+    for r in reads {
+        let hit: Option<Pos> = .None
+        d.book.each_used(r.2) { q => if hit.is_none() && d.book.value(q) == .Err(e) { hit = .Some(q) } }
+        if hit.is_some() { return hit }
+    }
+    .None
+}
+
+/// The first single cell a formula reads whose value fits.
+priv fn lone(d: Doc, reads: Vec<(u64, u64, Area)>, fits: Value -> bool) -> Option<Area> {
+    for r in reads { if r.2.rows() == 1 && r.2.cols() == 1 && fits(d.book.value(r.2.first())) { return .Some(r.2) } }
+    .None
+}
